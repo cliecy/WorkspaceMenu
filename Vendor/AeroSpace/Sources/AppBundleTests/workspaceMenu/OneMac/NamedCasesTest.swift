@@ -2216,6 +2216,27 @@ import Testing
         }
     }
 
+    /// A bubble of a browser lies on its window: a download, or a question whether the page may do something. The window server has it in front,
+    /// Accessibility knows nothing of it, and the keys are in the window. `close` closes that window.
+    @Test(arguments: [1, 15, 40], [100, 700]) func e60ABubbleLiesOnTheWindow(_ cost: Int, _ pause: Int) {
+        for beside in [0, 1] {
+            on(world([takes(cost.ms), usual], [w(0, 1), w(beside, 1), w(1, 2)])) { run in
+                run.does("click -1; wait \(1500 + cost * 25); bubble 5000; wait \(pause); close; wait 3000")
+                #expect(Set(run.gone) == [1], "\(beside == 0 ? "the same app" : "another one") beside it: \(run.gone)")
+            }
+        }
+    }
+
+    /// A program draws a frame around each window, right above it. It is no app, and nobody means a frame.
+    @Test(arguments: [1, 15, 40]) func e61AFrameIsDrawnAroundTheWindow(_ cost: Int) {
+        var world = world([takes(cost.ms), usual], [w(0, 1), w(1, 1), w(1, 2)])
+        world.habits.drawsFrames = true
+        on(world) { run in
+            run.does("click -1; wait \(1500 + cost * 25); close; wait 3000; close; wait 3000")
+            #expect(Set(run.gone) == [1, 2], "\(run.gone)")
+        }
+    }
+
     /// tabs-3. The app is slow and asks "Save?", and the person presses the key again while its window is still in front. Nothing else closes.
     @Test(arguments: [1, 15, 40, 60, 100], [true, false]) func e56ASecondCloseWhileTheAppAsks(_ cost: Int, _ isSameApp: Bool) {
         for pause in stride(from: 100, through: 2500, by: 150) {

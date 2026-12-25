@@ -40,6 +40,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case open(app: Int), close(Int), minimise(Int), restore(Int)
     /// The app in front opens a dialog over its window.
     case dialog
+    /// The window with the keys shows a bubble for so many milliseconds.
+    case bubble(Int)
     /// An app that didn't run is started, one like this one. It is busy with itself for so many milliseconds, and its first window shows so long after it came.
     case launch(app: Int, ms: Int, shows: Int)
     /// Native fullscreen, of the window with the keys.
@@ -112,6 +114,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "letGo": .letGo
             case "open": .open(app: number(0))
             case "dialog": .dialog
+            case "bubble": .bubble(number(0))
             case "launch": .launch(app: number(0), ms: number(1), shows: number(2))
             case "shut": .close(number(0))
             case "minimise": .minimise(number(0))
@@ -198,6 +201,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .letGo: "let go"
             case .open(let app): "app \(app) opens a window"
             case .dialog: "the app in front opens a dialog"
+            case .bubble(let ms): "the window in front shows a bubble for \(ms) ms"
             case .launch(let app, let ms, let shows): "an app like app \(app) is started, is busy for \(ms) ms and shows its window after \(shows) ms"
             case .close(let window): "window \(window) closes"
             case .minimise(let window): "window \(window) goes to the Dock"
@@ -724,6 +728,7 @@ final class MacRun {
                 let x = min(max(below.shown.midX - size.width / 2, area.minX), area.maxX - size.width), y = min(max(below.shown.minY + 60, area.minY), area.maxY - size.height)
                 let frame = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
                 judge.opensDialog(mac.open(app, frame, isDialog: true).id, at: frame, isRace: isRace)
+            case .bubble(let ms): if let window = mac.keyWindow, isInView(window), isShown(window) { mac.showsBubble(over: window, for: ms.ms) }
             case .launch(let number, let ms, let shows):
                 guard let like = app(number), mac.apps.count(where: { !$0.hasEnded }) < 9, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
                 calls()

@@ -116,6 +116,7 @@ extension MacWorld {
         world.habits.focusFollowsPointer = random.number(0 ... 7) == 0
         world.habits.allowsPictures = random.number(0 ... 1) == 0
         world.habits.pointerFollows = random.pick([.nothing, .display, .display, .window])
+        world.habits.drawsFrames = random.number(0 ... 11) == 0
         world.displays = FakeMac.Display.settled(frames.enumerated().map { index, frame in
             FakeMac.Display(UInt32(index + 1), frame, menuBar: index == 0 || hasSeparateSpaces ? (frame.width == own.width ? 33 : 25) : 0, dock: index == 0 ? dock : .none)
         })
@@ -380,7 +381,8 @@ extension MacSequence {
                     // From the Dock or by its name. Some wait for it, others go on
                     let busy = random.pick([150, 300, 600, 1200])
                     steps += [.launch(app: random.number(0 ... 4), ms: busy, shows: max(20, busy + random.pick([-100, -20, 30, 300, 900]))), pause()]
-                case ..<85: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                case ..<84: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                case 84: steps += [.bubble(random.pick([1500, 5000])), .wait(random.pick([300, 900])), random.pick([.key("close"), .key("workspace \(workspace())"), .key("focus --boundaries all-monitors-outer-frame \(side())")]), pause()]
                 // They clear up
                 case 85: for _ in 0 ..< random.number(2 ... 3) { steps += [random.pick([.key("close"), .key("close"), .close(front)]), .wait(random.pick([300, 500, 900, 1500]))] }
                 // One goes, and with a launcher they open another one

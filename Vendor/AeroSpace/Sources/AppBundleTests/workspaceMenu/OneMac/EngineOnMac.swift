@@ -323,7 +323,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         NativeTabsServer(
             shown: { [mac, sabotage] in
                 mac.main.spend(mac.pick(mac.habits.thinks))
-                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) } + [Self.foreign])
+                var shown = Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) })
+                shown.insert(Self.foreign)
+                for window in mac.bubbles.keys { shown.insert(UInt64(FakeMac.bubbles + window)) }
+                if mac.habits.drawsFrames { for window in mac.windows.values where window.isOnScreen { shown.insert(UInt64(FakeMac.frames + window.id)) } }
+                return shown
             },
             frames: { [mac] ids in
                 Dictionary(uniqueKeysWithValues: ids.compactMap { id in mac.windows[UInt32(id.rawId)].flatMap { $0.place == .closed ? nil : (id, $0.shown) } })
@@ -333,6 +337,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 var windows = Dictionary(uniqueKeysWithValues: mac.windows.values.filter { $0.app.pid == pid && ($0.place != .closed || $0.stillSeen != nil) }
                     .map { (OpaqueWindowId(UInt64($0.id)), (frame: $0.shown, isOnScreen: $0.stillSeen ?? $0.isOnScreen)) })
                 if mac.apps.contains(where: { $0.pid == pid && $0.traits.hasHiddenWindow }) { windows[OpaqueWindowId(9_000_000 + UInt64(pid))] = (CGRect(x: 10, y: 10, width: 600, height: 400), false) }
+                for window in mac.windows.values where window.app.pid == pid { if let frame = mac.bubble(over: window) { windows[OpaqueWindowId(UInt64(FakeMac.bubbles + window.id))] = (frame, true) } }
                 return windows
             },
         )

@@ -149,6 +149,9 @@ final class FakeMac: @unchecked Sendable {
         var focusFollowsPointer = false
         /// The person has allowed the program to record the screen.
         var allowsPictures = false
+        /// A program draws a frame around each window, as people with tiles like to have it. It is no app, and its windows lie right above the
+        /// others.
+        var drawsFrames = false
         var coversAfter = 8.ms ... 16.ms
     }
 
@@ -563,11 +566,44 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) + viewRows } },
-            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed || $0.stillSeen != nil }.map(row) } },
+            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).flatMap { above($0) + [row($0)] } + viewRows } },
+            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { id -> [String: Any]? in
+                if id >= Self.frames { return order.filter(isListed).lazy.flatMap(above).first { $0[kCGWindowNumber as String] as? Int == Int(id) } }
+                return windows[id].flatMap { $0.place != .closed || $0.stillSeen != nil ? row($0) : nil }
+            } } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
         )
+    }
+
+    // MARK: What lies on a window
+
+    /// The numbers of the windows that are no windows for Accessibility. Those of the windows that they lie on are added.
+    static let frames: UInt32 = 920_000, bubbles: UInt32 = 930_000
+    /// Windows that show a bubble, and until when: a download of a browser, a question whether a page may do something, the words that a field
+    /// suggests. It is a window of the app right above the other one, it never has the keys, and Accessibility names no window for it.
+    private(set) var bubbles: [UInt32: Micro] = [:]
+
+    func showsBubble(over window: FakeWindow, for time: Micro) {
+        let until = clock.now + time
+        bubbles[window.id] = until
+        trace.add("window \(window.id) shows a bubble")
+        later(time) { [self] in
+            guard bubbles[window.id] == until else { return }
+            bubbles[window.id] = nil
+            trace.add("the bubble of window \(window.id) goes")
+        }
+    }
+
+    func bubble(over window: FakeWindow) -> CGRect? {
+        guard bubbles[window.id] != nil, isListed(window), !isOutOfSight(window.own) else { return nil }
+        let frame = drawn(window)
+        return CGRect(x: frame.maxX - min(360, frame.width), y: frame.minY + min(70, frame.height / 2), width: min(340, frame.width), height: 190)
+    }
+
+    private func above(_ window: FakeWindow) -> [[String: Any]] {
+        (habits.drawsFrames ? [Self.row(Self.frames + window.id, 90, layer: 0, drawn(window).insetBy(dx: -4, dy: -4), "borders")] : [])
+            + (bubble(over: window).map { [Self.row(Self.bubbles + window.id, window.app.pid, layer: 0, $0, window.app.name)] } ?? [])
     }
 
     private func row(_ window: FakeWindow) -> [String: Any] {
