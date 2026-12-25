@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 // Everything a shortcut can do, in one list: each binding of the config (all key modes, main first) and each action of
 // WorkspaceMenu. Settings, the panel that shows while a modifier is held, and the mouse buttons all read it, so a new line
@@ -76,6 +77,7 @@ struct ShortcutCatalogue {
         /// The key as the user's keyboard labels it, and its name in AeroSpace's notation. Empty without a shortcut.
         let key: String
         let keyName: String
+        let isArrow: Bool
         let title: String
         /// What it does, to tell apart the user's own commands that have the same name.
         let action: String
@@ -98,6 +100,7 @@ struct ShortcutCatalogue {
             flags = Shortcut.modifiers(aerospace: notation)
             keyName = notation.split(separator: "-").last.map(String.init) ?? notation
             key = shortcut?.keyDisplay ?? keyName.uppercased()
+            isArrow = Self.isArrow(shortcut)
             title = ShortcutSheet.title(commands, unified: unified, note: note)
             action = commands.contains(where: CommandName.isCustom) ? commands.joined(separator: "\n") : title
             let words = commands.map(ConfigActionMap.tokens)
@@ -117,6 +120,7 @@ struct ShortcutCatalogue {
             flags = shortcut?.flags ?? []
             key = shortcut?.keyDisplay ?? ""
             keyName = shortcut?.aerospace?.split(separator: "-").last.map(String.init) ?? key
+            isArrow = Self.isArrow(shortcut)
             title = ShortcutTitles.title(for: action, unified: unified)
             self.action = title
             if let name = ShortcutTitles.workspace(action, "workspace.go.") {
@@ -166,7 +170,14 @@ struct ShortcutCatalogue {
             return nil
         }
 
-        var isArrow: Bool { BindingText.directions.contains(keyName) }
+        /// Whether the keyboard has another letter on this key than the config calls it.
+        var isLabelledOtherwise: Bool {
+            key.count == 1 && keyName.count == 1 && key.first!.isASCII && key.first!.isLetter && key.lowercased() != keyName.lowercased()
+        }
+
+        private static func isArrow(_ shortcut: Shortcut?) -> Bool {
+            shortcut.map { [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].contains(Int($0.keyCode)) } ?? false
+        }
 
         /// More used actions first, then by modifiers and key. Numeric, so F2 comes before F10.
         static func inOrder(_ a: Entry, _ b: Entry) -> Bool {
@@ -244,6 +255,13 @@ struct ShortcutCatalogue {
         config("main").first { $0.notation.flatMap(Shortcut.init(aerospace:)) == shortcut }?.id
             ?? entries.first { $0.mode == nil && !$0.key.isEmpty && $0.notation.flatMap(Shortcut.init(aerospace:)) == shortcut }?.id
             ?? .press(shortcut)
+    }
+
+    /// Keys that were recorded for the app in front, and have since become a shortcut: pressing them does that now. The shortcut
+    /// never presses a button or makes a gesture, so it ends there.
+    func note(_ action: MouseButtonAction) -> String? {
+        guard case .press(let keys) = action, let title = title(self.action(for: keys)), self.action(for: keys) != action else { return nil }
+        return tr("\(keys.display) is your shortcut for “\(title)”, so it does that", "\(keys.display) 是「\(title)」的快捷键，按下后会执行它")
     }
 
     /// The config's keys that focus a window in each direction, letters before arrows.

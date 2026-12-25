@@ -30,7 +30,9 @@ final class ConfigService: ObservableObject {
 
     @Published private(set) var state: State = .loading
     /// The settings as the user sees them: what is on disk plus edits that are still being saved.
-    @Published private(set) var config = WorkspaceConfig()
+    @Published private(set) var config = WorkspaceConfig() {
+        willSet { KeyNotation.current = newValue.keys }
+    }
     @Published private(set) var choices: [MonitorChoice] = []
     @Published private(set) var saving = false
     /// The file changed outside WorkspaceMenu while edits were pending, so it was not reloaded silently.

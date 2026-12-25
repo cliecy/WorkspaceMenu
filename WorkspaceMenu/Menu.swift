@@ -526,7 +526,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 self?.syncMouseButtons()
             }
         }.store(in: &observers)
-        model.config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        model.config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.engine.mode == .integrated else { return }
                 if HotkeyCenter.shared.deduplicateDefaultsAgainstConfig() > 0 {

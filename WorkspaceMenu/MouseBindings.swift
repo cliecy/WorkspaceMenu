@@ -13,7 +13,7 @@ enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .workspaces: return tr("Switch workspaces", "切换工作区")
+        case .workspaces: return tr("Workspaces", "切换工作区")
         case .forwardOnly: return tr("Forward only", "仅前进键")
         case .custom: return tr("Custom", "自定义")
         case .off: return tr("Off", "关闭")
@@ -292,11 +292,29 @@ enum MouseButtonAction: Hashable, Sendable {
     }
 }
 
+/// A stored dictionary of strings. One broken value costs that value, not all the others.
+struct StoredStrings: Decodable {
+    let values: [String: String]
+
+    private struct Value: Decodable {
+        let text: String?
+        init(from decoder: Decoder) throws { text = try? decoder.singleValueContainer().decode(String.self) }
+    }
+
+    init(from decoder: Decoder) throws {
+        values = try decoder.singleValueContainer().decode([String: Value].self).compactMapValues(\.text)
+    }
+}
+
 /// What all buttons do.
 struct MouseButtonBindings: Equatable, Codable, Sendable {
     /// The three usual buttons by themselves are only here while they do something. Another trigger is here as long as it has a
     /// row, and four directions as long as they are switched on.
     private var actions: [MouseSlot: MouseButtonAction] = [:]
+    /// What this version doesn't know, such as an action of a newer one. It does nothing and is stored again as it was.
+    private var unknown: [String: String] = [:]
+
+    static func == (a: Self, b: Self) -> Bool { a.actions == b.actions }
 
     static let workspaces = MouseButtonBindings(back: .previousWorkspace, forward: .nextWorkspace)
     static let forwardOnly = MouseButtonBindings(forward: .nextWorkspace)
@@ -311,7 +329,10 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
 
     subscript(slot: MouseSlot) -> MouseButtonAction {
         get { actions[slot] ?? .passThrough }
-        set { actions[slot] = newValue == .passThrough && slot.direction == nil && slot.trigger.isUsual ? nil : newValue }
+        set {
+            unknown[slot.rawValue] = nil
+            actions[slot] = newValue == .passThrough && slot.direction == nil && slot.trigger.isUsual ? nil : newValue
+        }
     }
 
     /// The click of a button by itself.
@@ -331,13 +352,17 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     func has(_ trigger: MouseTrigger) -> Bool { trigger.isUsual || actions.keys.contains { $0.trigger == trigger } }
 
     mutating func add(_ trigger: MouseTrigger) { if !has(trigger) { actions[MouseSlot(trigger)] = .passThrough } }
-    mutating func remove(_ trigger: MouseTrigger) { actions = actions.filter { $0.key.trigger != trigger } }
+    mutating func remove(_ trigger: MouseTrigger) {
+        actions = actions.filter { $0.key.trigger != trigger }
+        unknown = unknown.filter { MouseSlot(rawValue: $0.key)?.trigger != trigger }
+    }
 
     func hasDirections(_ trigger: MouseTrigger) -> Bool { MouseDirection.allCases.contains { actions[MouseSlot(trigger, $0)] != nil } }
 
     /// Nil switches the directions off.
     mutating func setDirections(_ trigger: MouseTrigger, _ directions: [MouseDirection: MouseButtonAction]?) {
         for direction in MouseDirection.allCases {
+            unknown[MouseSlot(trigger, direction).rawValue] = nil
             actions[MouseSlot(trigger, direction)] = directions.map { $0[direction] ?? .passThrough }
         }
         if !trigger.isUsual, actions[MouseSlot(trigger)] == nil { actions[MouseSlot(trigger)] = .passThrough }
@@ -379,17 +404,22 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     // know as a normal click, and doesn't look at the other keys.
 
     init(from decoder: Decoder) throws {
-        for (key, value) in try decoder.singleValueContainer().decode([String: String].self) {
-            guard let slot = MouseSlot(rawValue: key) else { continue }
+        for (key, value) in try decoder.singleValueContainer().decode(StoredStrings.self).values {
+            guard let slot = MouseSlot(rawValue: key) else {
+                unknown[key] = value
+                continue
+            }
             // Unknown values (a removed action, a typo, a newer version) keep the normal click.
             let action = MouseButtonAction(rawValue: value).flatMap { $0.isAvailable(integrated: true) ? $0 : nil }
             self[slot] = action ?? .passThrough
+            if action == nil { unknown[key] = value }
         }
     }
 
     func encode(to encoder: Encoder) throws {
         var stored = Dictionary(uniqueKeysWithValues: actions.map { ($0.key.rawValue, $0.value.rawValue) })
         for button in MouseButton.usual { stored[button.rawValue] = self[button].rawValue }
+        stored.merge(unknown) { $1 }
         var container = encoder.singleValueContainer()
         try container.encode(stored)
     }

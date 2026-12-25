@@ -157,12 +157,34 @@ func testMouseShortcuts() {
     check(MouseCapture.trigger(5, [.control, .capsLock])?.rawValue == "ctrl-button5" && MouseCapture.trigger(3, .command) == nil
           && MouseCapture.trigger(0, .option) == nil && MouseCapture.trigger(1, []) == nil, "Which buttons can be taken")
 
+    // Keys that became a shortcut after they were recorded: the row says so. Pressing them runs that shortcut, and no shortcut
+    // presses a button or makes a gesture, so it can't go round.
+    let copy = MouseButtonAction.press(Shortcut(aerospace: "cmd-c")!)
+    check(own.note(copy) == nil && own.note(chord("alt-h")) == nil && own.note(.shortcut("undo")) == nil, "Nothing to say")
+    var taken = config
+    taken["cmd-c"] = ["focus left"]
+    check(catalogue(taken).note(copy) == "⌘C is your shortcut for “Focus the window left”, so it does that", "\(catalogue(taken).note(copy) ?? "nil")")
+    check(catalogue(app: ["undo": Shortcut(aerospace: "cmd-c")!]).note(copy)?.contains("⌘C") == true, "WorkspaceMenu's own too")
+    check(catalogue(taken).action(for: Shortcut(aerospace: "cmd-c")!) == chord("cmd-c"), "Recorded now, it is the config's")
+
+    // Arrow keys in the list
+    let ids = choices.map(\.id)
+    check(MouseActionList.next(nil, from: ids[4], by: 1, in: ids) == ids[4] && MouseActionList.next(nil, from: copy, by: -1, in: ids) == ids[0], "Where they begin")
+    check(MouseActionList.next(ids[4], from: ids[0], by: 1, in: ids) == ids[5] && MouseActionList.next(ids[0], from: ids[0], by: -1, in: ids) == ids[0]
+          && MouseActionList.next(ids.last, from: ids[0], by: 1, in: ids) == ids.last && MouseActionList.next(nil, from: copy, by: 1, in: []) == nil, "Not past the ends")
+
     // A press is down and up, with its own modifiers only. Nothing is sent here.
     let events = KeySender.events(Shortcut(aerospace: "ctrl-up")!)
     check(events.map(\.type) == [.keyDown, .keyUp] && events.allSatisfy {
         $0.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_UpArrow) && $0.flags.contains([.maskControl, .maskSecondaryFn, .maskNumericPad])
             && $0.flags.isDisjoint(with: [.maskCommand, .maskAlternate, .maskShift])
     }, "⌃↑ as a keyboard sends it")
+    for keys in ["cmd-c", "alt-shift-5", "ctrl-alt-cmd-shift-f5", "a"] {
+        let shortcut = Shortcut(aerospace: keys)!, events = KeySender.events(shortcut)
+        let own = CGEventFlags(rawValue: UInt64(shortcut.flags.rawValue)), all: CGEventFlags = [.maskCommand, .maskAlternate, .maskShift, .maskControl]
+        // No event for a modifier: what the user holds stays held, and nothing is let go for them
+        check(events.map(\.type) == [.keyDown, .keyUp] && events.allSatisfy { $0.flags.intersection(all) == own }, "\(keys), down before up, with its own modifiers")
+    }
     check(KeySender.flags(Shortcut(aerospace: "cmd-c")!) == .maskCommand && KeySender.flags(Shortcut(aerospace: "f5")!) == .maskSecondaryFn, "fn only where it belongs")
 
     // A separate AeroSpace: no layout actions, but its config's keys.
@@ -172,6 +194,9 @@ func testMouseShortcuts() {
     testStrokes()
     testPointerMovement()
     testMouseModel()
+    testMouseUpdate()
+    testPointerHolder()
+    testEveryButton()
 }
 
 // MARK: Directions
@@ -270,6 +295,80 @@ private func testMouseModel() {
     second.setMouseSideButtons(.custom)
     second.removeMouse(extra)
     check(!second.mouseBindings.has(extra) && second.feedback.performUndo() && second.mouseBindings[MouseSlot(extra)] == chord("alt-h"), "Undo")
+}
+
+/// From 2.1.3: the same buttons do the same, and nothing is written until the user changes something.
+@MainActor
+private func testMouseUpdate() {
+    let all = ["pass", "previous", "next", "last-workspace", "hold-shortcuts", "key:panel"] + ModeAction.bindable.map { "key:\($0.key)" }
+    let custom = all.map { ["back": $0, "forward": "next", "middle": "pass"] } + all.map { ["back": "pass", "forward": "last-workspace", "middle": $0] }
+    for (mode, values) in [("workspaces", nil), ("forwardOnly", nil), ("off", nil), (nil, nil)] + custom.map({ ("custom", $0 as [String: String]?) }) as [(String?, [String: String]?)] {
+        let suite = "WorkspaceMenuMouseTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let data = values.map { try! JSONEncoder().encode($0) }
+        if let mode { defaults.set(mode, forKey: AppModel.mouseSideButtonsKey) }
+        if let data { defaults.set(data, forKey: AppModel.mouseButtonsKey) }
+        let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
+        check(model.mouseSideButtons.rawValue == mode ?? "workspaces", "Preset \(mode ?? "none")")
+        if let values { check(stored(model.mouseBindings) == values, "The same actions: \(values)") }
+        check(model.trackpadBindings == .off, "The trackpad stays off")
+        check(defaults.string(forKey: AppModel.mouseSideButtonsKey) == mode && defaults.data(forKey: AppModel.mouseButtonsKey) == data
+              && defaults.object(forKey: AppModel.trackpadModeKey) == nil && defaults.object(forKey: AppModel.trackpadGesturesKey) == nil, "Nothing is written")
+    }
+
+    // One broken value costs only that value, and what a newer version stored stays for it
+    let mixed = #"{"back":"key:undo","forward":7,"middle":["x"],"button5":"fly","alt-back":"next","alt-back.left":"dance","wheel.up":"next"}"#
+    guard var bindings = decode(mixed) else { return check(false, "One broken value took all settings along") }
+    check(bindings[.back] == .shortcut("undo") && bindings[.forward] == .passThrough && bindings[slot("alt-back")] == .nextWorkspace, "The good ones stay")
+    check(bindings.has(MouseTrigger(button: MouseButton(number: 5)!)), "A button with an unknown action keeps its row")
+    check(stored(bindings) == ["back": "key:undo", "forward": "pass", "middle": "pass", "button5": "fly", "alt-back": "next", "alt-back.left": "dance",
+                               "wheel.up": "next"], "Kept: \(stored(bindings))")
+    bindings[slot("button5")] = .previousWorkspace
+    bindings.remove(MouseTrigger(button: .back, modifiers: .option))
+    check(stored(bindings) == ["back": "key:undo", "forward": "pass", "middle": "pass", "button5": "previous", "wheel.up": "next"], "Until the user changes it: \(stored(bindings))")
+    for broken in ["", "[]", "7", "{", #"{"back":}"#] { check(decode(broken) == nil, "Not settings at all: \(broken)") }
+}
+
+/// The pointer goes back to where it was, also at the end, unless that place is gone.
+@MainActor
+private func testPointerHolder() {
+    let holder = PointerHolder()
+    var warps: [CGPoint] = []
+    holder.warp = { warps.append($0) }
+    holder.isOnDisplay = { $0.x < 1000 }
+    let usual = holder.pause
+    holder.release()
+    check(warps.isEmpty, "Nothing held, nothing moved")
+    holder.hold(at: CGPoint(x: 5, y: 6))
+    holder.release()
+    check(warps == [CGPoint(x: 5, y: 6)] && holder.pause == usual, "Back at once, and macOS listens to the mouse as before")
+    holder.hold(at: CGPoint(x: 5, y: 6))
+    holder.hold(at: CGPoint(x: 7, y: 8))
+    holder.release()
+    holder.release()
+    check(warps.count == 2 && warps[1] == CGPoint(x: 7, y: 8) && holder.pause == usual, "Where move-mouse put it")
+    holder.hold(at: CGPoint(x: 2000, y: 6))
+    holder.release()
+    check(warps.count == 2 && holder.pause == usual, "Its display is gone")
+}
+
+/// Buttons 3 to 32, as mice count them.
+@MainActor
+private func testEveryButton() {
+    check([-1, 0, 1, 32, 99].allSatisfy { MouseButton(number: $0) == nil }, "Never left and right")
+    for number in Int64(2)...31 {
+        guard let button = MouseButton(number: number) else { return check(false, "Button \(number + 1)") }
+        for modifiers in [MouseModifiers(), .option, [.control, .option, .shift]] {
+            let trigger = MouseTrigger(button: button, modifiers: modifiers)
+            check(MouseTrigger(rawValue: trigger.rawValue) == trigger && !trigger.title.isEmpty, trigger.rawValue)
+            var bindings = MouseButtonBindings()
+            bindings[MouseSlot(trigger)] = .nextWorkspace
+            check(MouseSideButtons.action(buttonNumber: number, bindings: bindings, modifiers: CGEventFlags(rawValue: UInt64(modifiers.flags.rawValue)), enabled: true) == .nextWorkspace
+                  && MouseSideButtons.action(buttonNumber: number == 31 ? 2 : number + 1, bindings: bindings, modifiers: [], enabled: true) == nil, "Only its own button: \(trigger.rawValue)")
+        }
+        check(CGMouseButton(rawValue: UInt32(number)) != nil, "macOS can be asked whether it is down")
+    }
 }
 
 // MARK: A made-up mouse
@@ -378,7 +477,8 @@ func testMouseGestures() async {
     var bindings = MouseButtonBindings(back: chord("alt-1"), forward: .nextWorkspace)
     bindings.setDirections(MouseTrigger(button: .back), [.left: chord("alt-h"), .down: chord("alt-j"), .up: chord("alt-k"), .right: .press(Shortcut(aerospace: "cmd-c")!)])
     bindings.setDirections(MouseTrigger(button: .middle), [.left: chord("alt-h"), .right: chord("alt-l")]) // Its click stays normal
-    let mouse = Mouse(bindings)
+    let mouse = Mouse(bindings), displays = NotificationCenter()
+    mouse.controller.displays = displays
     func expect(_ done: [String], _ app: [String] = [], _ message: String, line: UInt = #line) async {
         let result = await mouse.result()
         check(result == (done, app), "\(message): \(result)", line: line)
@@ -475,6 +575,8 @@ func testMouseGestures() async {
     let ends: [(String, () async -> Void)] = [
         ("sleep", { await post(NSWorkspace.willSleepNotification) }),
         ("user switch", { await post(NSWorkspace.sessionDidResignActiveNotification) }),
+        ("displays asleep", { await post(NSWorkspace.screensDidSleepNotification) }),
+        ("display change", { await Task.detached { displays.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }.value }),
         ("pause", { mouse.sync(false) }),
         ("setting", { mouse.bindings[.forward] = .previousWorkspace; mouse.sync() }),
     ]
@@ -489,6 +591,21 @@ func testMouseGestures() async {
         mouse.sync()
         idle(name)
     }
+    // The same while the shortcuts show, and with a button that has no directions
+    var plain = mouse.bindings
+    plain[.middle] = .holdShortcuts
+    plain.setDirections(MouseTrigger(button: .middle), nil)
+    (plain, mouse.bindings) = (mouse.bindings, plain)
+    mouse.sync()
+    for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        mouse.press(middle)
+        await post(name)
+        mouse.release(middle)
+        await expect(["show", "hide"], [], "Hidden with \(name.rawValue)")
+        idle(name.rawValue)
+    }
+    mouse.bindings = plain
+    mouse.sync()
     // Something else changes, but not the buttons.
     mouse.press(back)
     mouse.sync()
