@@ -6,9 +6,10 @@ import argparse, json, os, pathlib, plistlib, shutil, subprocess, sys, threading
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(here / "local"), str(here)]
+from drive import CHROMIUM
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander"]
+PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome"]
 WORK = pathlib.Path("/tmp/lab/features")
 ACTS = WORK / "acts"
 KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
@@ -93,6 +94,45 @@ class App(Lines):
         since = len(self.events)
         self.tell("list")
         return self.wait(lambda e: e["e"] == "list", since)
+
+
+class Chrome:
+    """One window of the real browser, with a profile of its own. It says nothing itself: whether the window is there is asked of the window
+    manager. All windows are of one process, as for a person."""
+    process, profile = None, None
+
+    def __init__(self, lab, ws):
+        self.lab, self.ws, self.events = lab, ws, []
+        self.open()
+
+    def windows(self):
+        rows = (r.split(" ", 1) for r in self.lab.cli("list-windows", "--all", "--format", "%{window-id} %{app-bundle-id}").splitlines())
+        return {int(w) for w, bundle in rows if bundle.strip() == "com.google.Chrome"}
+
+    def open(self):
+        before = self.windows()
+        if not Chrome.process:
+            Chrome.profile = f"/tmp/lab/chromium-{time.time_ns()}"
+        page = WORK / "page.html"
+        page.write_text("<title>Lab</title><body style='background: rgb(60, 90, 230)'>")
+        started = subprocess.Popen(
+            [CHROMIUM, f"--user-data-dir={Chrome.profile}", f"--app=file://{page}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+             "--password-store=basic", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--window-size=700,500"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Chrome.process = Chrome.process or started  # A later one hands its page to the first and ends
+        if self.lab.until(lambda: self.windows() - before, 30) is None:
+            raise RuntimeError("the browser showed no window")
+        self.ids = {1: max(self.windows() - before)}
+        self.lab.m.place(self.ids[1], self.ws)
+
+    def look(self):
+        return {"windows": {n: w for n, w in self.ids.items() if w in self.windows()}}
+
+    def stop(self):
+        if Chrome.process:
+            Chrome.process.kill()
+            Chrome.process.wait(10)
+        Chrome.process = None
 
 
 class Lab:
@@ -437,26 +477,43 @@ class Lab:
 
     # ---- close must not reach a window that somebody else has open
 
-    def bystander(self):
+    def clicks(self):
+        self.bystander(steps=False, clicks=True)
+
+    def chrome(self):
+        self.bystander(browser=True, clicks=True)
+
+    def bystander(self, browser=False, steps=True, clicks=False):
         """The steps of 26 December, 04:40, after which a window of the owner was gone. c is alone on workspace 3, in view on the main
         display, and had the focus before; d is on a hidden workspace, e on the one the test uses, out of view meanwhile."""
+        kind = "browser windows" if browser else "bystanders"
         self.displays("1280x800@right")
-        others = {"c": self.app("c", "3"), "d": self.app("d", "4"), "e": self.app("e", "5")}
+        others = {}
+        for name, ws in (("c", "3"), ("d", "4"), ("e", "5")):
+            others[name] = Chrome(self, ws) if browser else self.app(name, ws)
+            if browser:
+                self.apps.append(others[name])
+        time.sleep(1)
         rows = {}
 
         def stamp():
             return time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
 
-        def spared(row, fault=None):
-            """Nothing of the others has closed, been asked to or got a key."""
+        def spared(row, fault=None, but=None):
+            """Nothing of the others has closed, been asked to or got a key. but: the one that was meant to close"""
             faults = [fault] if fault else []
             for name, app in others.items():
                 mark = getattr(app, "mark", 0)
                 app.mark = len(app.events)
                 bad = [(e["e"], e.get("n", e.get("code"))) for e in app.events[mark:app.mark] if e["e"] in ("asked", "closed", "key")]
-                if bad:
+                there = app.look()["windows"]
+                if browser and not there:
+                    bad = ["its window is gone"]
+                if bad and name != but:
                     faults.append(f"BYSTANDER {name}: {bad}, before {stamp()}")
-                if not app.look()["windows"]:
+                if not there and browser:
+                    app.open()
+                elif not there:
                     since = len(app.events)
                     app.tell("open")
                     ids = app.wait(lambda e: e["e"] == "opened", since)["windows"]
@@ -492,7 +549,7 @@ class Lab:
         closed = lambda app: [e["n"] for e in app.of("closed")]
         w = lambda: self.key(KEY["w"], "alt")
         seconds = {}
-        for i in range(self.tries):
+        for i in range(self.tries if steps else 0):
             try:
                 begin()
                 b, a = new("b"), None
@@ -529,10 +586,11 @@ class Lab:
                 spared("a round that broke off", str(e))
                 end(*[x for x in self.apps if x not in others.values()])
             time.sleep(0.5)
-        print("     what the two keys of step 3 closed:", seconds, flush=True)
+        if steps:
+            print("     what the two keys of step 3 closed:", seconds, flush=True)
         # Keys at the moments in which there is no window of the workspace in front to close
         for name, wait in (("the moment the app is killed", 0), ("30 ms after it was killed", 0.03), ("150 ms after it was killed", 0.15), ("1 s after it was killed", 1)):
-            for i in range(max(5, self.tries // 3)):
+            for i in range(max(5, self.tries // 3) if steps else 0):
                 try:
                     begin()
                     a = new("a", closing=300 if i % 2 else 0)
@@ -548,7 +606,7 @@ class Lab:
                 except Exception as e:
                     spared("a round that broke off", str(e))
                     end(*[x for x in self.apps if x not in others.values()])
-        for i in range(max(5, self.tries // 3)):
+        for i in range(max(5, self.tries // 3) if steps else 0):
             try:
                 begin()
                 a = new("a", closing=300)
@@ -562,8 +620,43 @@ class Lab:
             except Exception as e:
                 spared("a round that broke off", str(e))
                 end(*[x for x in self.apps if x not in others.values()])
+        # A click on c, which is on the other display, while the window that was in front may still be closing; then no key, or one more
+        middle = "go 960 560"
+        for wait in (0.03, 0.15, 0.4) if clicks else ():
+            for gap in (None, 0.03, 0.1, 0.3, 1):
+                what = f"close, a click on a window of the other display {wait * 1000:.0f} ms later, " + ("no more keys" if gap is None else f"close again {gap * 1000:.0f} ms after it")
+                got = {}
+                for i in range(max(5, self.tries // 5)):
+                    try:
+                        begin()
+                        a = new("a", tabs=3, closing=300 if i % 2 else 0)
+                        time.sleep(0.5)
+                        at = stamp()
+                        w()
+                        time.sleep(wait)
+                        self.hands.do(middle)
+                        self.hands.do("down 0")
+                        self.hands.do("up 0")
+                        if gap is not None:
+                            time.sleep(gap)
+                            w()
+                        time.sleep(1.8)
+                        gone = not others["c"].look()["windows"]
+                        result = f"tabs {closed(a)}" + (", the clicked window" if gone else "")
+                        got[result] = got.get(result, 0) + 1
+                        # Right after the click either may be in front still. From 300 ms on it is the clicked one.
+                        right = [([3], False)] if gap is None else [([3], True)] if gap >= 0.3 else [([3], True), ([3, 2], False)]
+                        fault = None if (closed(a), gone) in right else f"first key at {at}: closed {result}"
+                        if not fault and gap is None and self.focused() != others["c"].ids[1]:
+                            fault = f"first key at {at}: the click did not give the window the focus, {self.focused()} has it"
+                        end(a)
+                        spared(what, fault, None if gap is None else "c")
+                    except Exception as e:
+                        spared("a round that broke off", str(e))
+                        end(*[x for x in self.apps if x not in others.values()])
+                print(f"     {what}: {got}", flush=True)
         for name, tries in rows.items():
-            self.row(f"bystanders: {name}", tries)
+            self.row(f"{kind}: {name}", tries)
         self.clear()
         self.away()
 
