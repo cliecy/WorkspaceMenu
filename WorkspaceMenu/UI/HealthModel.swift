@@ -150,8 +150,9 @@ final class HealthModel: ObservableObject {
         case .connecting:
             rows.append(HealthCheck(id: "engine", status: .idle, title: engine, detail: tr("Connecting…", "正在连接…")))
         case .problem(let sentence):
+            // Without the permission nothing can bring them back
             rows.append(HealthCheck(id: "engine", status: .error, title: engine, detail: sentence, fix: .reconnect,
-                                    fixTitle: tr("Reconnect", "重新连接"), link: context.integrated ? .bringWindowsBack : nil,
+                                    fixTitle: tr("Reconnect", "重新连接"), link: context.integrated && context.accessibility ? .bringWindowsBack : nil,
                                     linkTitle: tr("Quit and bring back lost windows", "退出并找回看不见的窗口")))
         }
 

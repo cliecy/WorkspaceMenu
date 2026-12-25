@@ -805,7 +805,13 @@ func testHealthChecks() {
     check(rows[0].status == .error && rows[0].fix == .openAccessibility, "Missing permission is an error with a fix")
     check(rows[1].status == .error && rows[1].detail == "AeroSpace isn't running." && rows[1].fix == .reconnect,
           "Engine problems show the sentence")
-    check(rows[1].link == (context.integrated ? .bringWindowsBack : nil), "Only our own engine leaves windows that need bringing back")
+    check(rows[1].link == nil, "Without the permission no window can be brought back")
+    for integrated in [true, false] {
+        var other = context
+        (other.accessibility, other.integrated) = (true, integrated)
+        check(health.checks(other).first { $0.id == "engine" }?.link == (integrated ? .bringWindowsBack : nil),
+              "Only our own engine leaves windows that need bringing back")
+    }
     check(rows[2].status == .error && rows[2].detail == "Line 12: Invalid value" && rows[2].fix == .openConfig,
           "A broken config opens in the editor")
     check(rows[4].status == .info && rows[4].detail.contains("6"), "Stage Manager names the tiling workspace")

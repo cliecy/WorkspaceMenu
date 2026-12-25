@@ -54,6 +54,6 @@ This builds for your Mac, installs `~/Applications/WorkspaceMenu.app` (keeping a
 
 ## Quit or uninstall
 
-Click **Quit** in the panel, or press **`⌘Q`** in the panel or main window. Built-in tiling stops and all managed windows return into view (Stage Manager is restored if WorkspaceMenu turned it off). With a **Separate AeroSpace app**, AeroSpace keeps running unless you choose **Quit AeroSpace…** in **Settings → General** and confirm.
+Click **Quit** in the panel, or press **`⌘Q`** in the panel or main window. Built-in tiling stops and all managed windows return into view (Stage Manager is restored if WorkspaceMenu turned it off). This needs the permission, so quit before you remove it; otherwise the windows of other workspaces stay at the edge of the screen. With a **Separate AeroSpace app**, AeroSpace keeps running unless you choose **Quit AeroSpace…** in **Settings → General** and confirm.
 
 To uninstall, [undo any optional shortcuts](../examples/README.md#undo--恢复) and move `WorkspaceMenu.app` to the Trash. Keep your `aerospace.toml` if you still use standalone AeroSpace.

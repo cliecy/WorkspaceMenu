@@ -416,6 +416,7 @@ Everything is as it was: each window is in its workspace, in the same place and 
 
   Each window goes to where it was noted last, or to the middle of its display. Windows you can see are not touched. If WorkspaceMenu runs but its tiling engine doesn't, **Settings → Health → Tiling engine** offers the same as **Quit and bring back lost windows**.
 - **While the screen is locked** (or another user is at the Mac), macOS shows WorkspaceMenu no windows, so the note stays as it was. If WorkspaceMenu starts behind the lock screen, all of the above happens after you unlock, once your windows are back; a window that doesn't return holds up the others for 12 seconds at most. If it quits while the screen is locked, macOS may not let it move hidden windows back; the next launch does.
+- **Without the permission** WorkspaceMenu can't move any window, also when it quits. Allow it again first. If it has already quit, start it and allow it: the windows go back to their places as after any other start.
 
 ---
 

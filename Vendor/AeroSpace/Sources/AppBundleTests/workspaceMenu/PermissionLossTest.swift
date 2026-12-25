@@ -330,7 +330,9 @@ struct PermissionLossTest {
     /// If none does, the windows of the other workspaces stay in the corner. The next start with the permission finds them
     /// there, as after a crash, and brings each to its place.
     @Test(arguments: Loss.allCases) func theNextStartBringsBackWhatQuittingCouldNot(loss: Loss) async throws {
-        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")], floating: ["c"])
+        let bench = try await makeBench([("a", "1"), ("b", "2"), ("c", "2"), ("d", "3")])
+        bench.command("layout floating --window-id \(bench["c"].windowId.rawId)")
+        try await bench.settle()
         let places = try await visit(bench)
         takeAway(bench, loss)
         bench.refresh()
@@ -347,7 +349,7 @@ struct PermissionLossTest {
             for label in labels { #expect(bench[label].frame.cgRect == places[label], "\(label)") }
         }
         bench.quit()
-        #expect(!bench.windows.contains(where: \.isInCorner))
+        #expect(bench.windows.allSatisfy { !$0.isInCorner })
         try await bench.finish()
     }
 
@@ -451,13 +453,14 @@ struct PermissionLossTest {
         try await bench.settle()
         takeAway(bench, .everyAppRefuses)
         bench.command("workspace 2")
-        await hostAsks(bench, for: 60)
+        await bench.pass(5000)
+        #expect(globalFocus.workspace.name == "2" && WindowPermission.shared.isAway)
         bench.chooseApp(of: bench["settings"])
         await hostAsks(bench, for: 60)
         giveBack(bench)
         await hostAsks(bench)
         try await bench.settle()
-        #expect(bench.mac.front === bench["settings"] && globalFocus.windowOrNil === bench["settings"] && globalFocus.workspace.name == "1")
+        #expect(bench.mac.front === bench["settings"] && globalFocus.windowOrNil === bench["settings"] && globalFocus.workspace.name == "1", "\(bench.log.text)")
         try await bench.finish()
     }
 
