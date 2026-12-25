@@ -421,6 +421,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if act.closed.isEmpty, act.isCalm, let seen = act.seen, mac.windows[seen]?.place != .closed { find(.closesNone, at: act.at, "window \(seen) stays") }
         var meant = Set([act.seen, act.chosen].compactMap { $0 }.flatMap { [$0, tab(of: $0)] })
         if case .window(let window) = keys { meant.insert(window) }
+        // This one has opened by itself a moment ago. Nobody reacts that fast, so they pressed for the one before it
+        if let seen = act.seen, let opened = openedAt[seen], act.at - opened < 150.ms, let before = fronts.last(where: { $0.since < opened && $0.window != seen })?.window { meant.insert(before) }
         // Several presses, one after the other: for the next tab, if there is one. Else the program says which window is next
         let before = closedInRow[act.row, default: []].compactMap { mac.windows[$0] }, tabs = before.filter { $0.place == .closed }.compactMap { mac.tabAfter($0)?.id }
         meant.formUnion(tabs)
