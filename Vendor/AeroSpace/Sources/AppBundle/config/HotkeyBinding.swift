@@ -38,8 +38,9 @@ extension HotKey {
                         binding: binding.descriptionWithKeyNotation,
                     ))
                     let commands = config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
-                    if commands?.startsOthers != true { FocusOwner.shared.usedShortcut() }
-                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie(), picksWorkspace: commands?.picksWorkspace == true,
+                    // One that starts a program is what the user has done for it to come, also if Option was down before
+                    if commands?.startsOthers == true { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
+                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie(), picksWorkspace: commands?.picksWorkspace,
                                               picksFocus: commands?.picksFocus == true) { () throws in
                         _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
                             .run(.defaultEnv, .emptyStdin)

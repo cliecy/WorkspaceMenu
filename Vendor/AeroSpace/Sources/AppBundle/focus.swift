@@ -126,7 +126,7 @@ extension Workspace {
         return selected
     }
 
-    func toLiveFocus() -> LiveFocus {
+    @MainActor func toLiveFocus() -> LiveFocus {
         if let wd = desktopMRU {
             LiveFocus(windowOrNil: wd, workspace: self)
         } else {
