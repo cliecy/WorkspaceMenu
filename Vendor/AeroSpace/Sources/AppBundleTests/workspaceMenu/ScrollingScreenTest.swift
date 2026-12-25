@@ -58,6 +58,28 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// `on-focus-changed = ['move-mouse window-lazy-center']` runs before the pass that scrolls. The pointer goes where the
+    /// column will be, not to where it was on the strip: that may be on the next display.
+    @Test func thePointerGoesWhereTheColumnWillBe() async throws {
+        for displays in [[BenchDisplay].one, .sideBySide] {
+            let bench = try await bench(displays)
+            for label in ["a", "d", "b", "c", "a"] {
+                let window = bench[label]
+                #expect(window.focusWindow())
+                let target = try #require(await mouseTargetRect(window)).cgRect
+                bench.session("focus \(label)") {}
+                try await bench.settle()
+                #expect(faults(bench) == [])
+                let frame = window.frame.cgRect
+                #expect(abs(target.midX - frame.midX) <= 1 && abs(target.midY - frame.midY) <= 1, "\(label): \(target), but it is at \(frame)")
+            }
+            // One out of view that hasn't the focus: never beside the display
+            let target = try #require(await mouseTargetRect(bench["d"])).cgRect
+            #expect(bench["d"].isInCorner && displays[0].visibleRect.cgRect.contains(target))
+            try await bench.finish()
+        }
+    }
+
     /// The other columns follow the edge while it is dragged, nobody writes to the window under the mouse, and in the end
     /// every column is in its place.
     @Test func theOthersFollowADraggedEdge() async throws {

@@ -504,10 +504,8 @@ struct FramePlan {
                 note(window, Rect(place.stripFrame), Rect(place.stripFrame))
                 if window.isFullscreen { endFullscreen.append(window) }
                 if window.windowId == context.held { leftAlone.append(LeftAlone(window: window, reason: .heldByMouse)); continue }
-                var frame = place.stripFrame
-                if place.isParked { // Where it would be once it is scrolled in, and where it goes when the engine lets go
-                    frame.origin.x = min(max(frame.minX, context.area.minX), max(context.area.maxX - frame.width, context.area.minX))
-                }
+                // A parked one: where it would be once it is scrolled in, and where it goes when the engine lets go
+                let frame = place.isParked ? place.scrolledIn(context.area.cgRect) : place.stripFrame
                 slots.append(Slot(window: window, frame: Rect(frame), isFullscreen: false, isInView: !place.isParked || context.isPaused))
             }
         }
