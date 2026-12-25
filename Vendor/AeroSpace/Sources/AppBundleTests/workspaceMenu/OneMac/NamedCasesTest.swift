@@ -1071,6 +1071,59 @@ import Testing
         }
     }
 
+    /// Something in a menu opens another app, "Show in Finder" for example. That one is chosen. `later`: it takes its time.
+    @Test(arguments: [1, 40, 200], [1, 40]) func d12AnAppThatAMenuOpensIsFollowed(_ later: Int, _ cost: Int) {
+        for pause in [300, 2500] {
+            var next = takes(cost.ms)
+            next.comesAfter = later.ms ... later.ms
+            on(world([usual, next, usual], [w(0, 1), w(1, 2), w(2, 1)])) { run in
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); menu 1; wait 3000")
+                run.expect(2, 2)
+            }
+        }
+    }
+
+    /// The other side of d1. With Option held a click in the Dock hides the app in front, too, but the one that comes has been chosen.
+    @Test(arguments: [0, 40, 100, 200], [0, 15, 30]) func d15AClickInTheDockWithOptionIsFollowed(_ told: Int, _ seen: Int) {
+        for pause in [300, 2500] {
+            var world = world([usual, usual, usual], [w(0, 1), w(1, 2), w(2, 1)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, seen.ms)
+            on(world) { run in
+                run.does("workspace 2; wait 600; workspace 1; wait \(pause); dockOption 1; wait 3000")
+                #expect(run.mac.apps[0].isHidden)
+                run.expect(2, 2)
+            }
+        }
+    }
+
+    /// Somebody goes to an app and on to another one before the first has come. After Cmd-H macOS brings the first one, and that is
+    /// not the late answer to the request. `cost`: what a call takes in it. Seeds 10012, 10025 and 10309 at 400 ms.
+    @Test(arguments: [15, 40, 100, 200], ["click -3", "workspace 3"]) func d13AnAppHidesWhileAnotherIsStillToCome(_ cost: Int, _ next: String) {
+        for (seed, pause) in [40, 100, 200, 300, 400].enumerated() {
+            for (rest, seen, held) in [(100, 0, 60), (200, 15, 100), (300, 30, 60), (400, 15, 100), (600, 30, 100)] {
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)], displays: two)
+                (world.seed, world.habits.hidesWindowsAfter, world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (UInt64(seed + 1), seen.ms, 40.ms, held.ms)
+                on(world, known: "41: the app that Cmd-H brings is taken for the late one, and the hidden one shows again") { run in
+                    run.does("workspace 3; wait 600; workspace 2; wait 1500; workspace 1; wait \(pause); \(next); wait \(rest); hide 2; wait 3000")
+                    #expect(run.mac.apps[2].isHidden, "\(pause), \(rest)")
+                }
+            }
+        }
+    }
+
+    /// The other side of d13. Command is held and a key has gone down with it, but that was our shortcut, and it hides nothing. The app
+    /// from before comes late, and the keys go back at once.
+    @Test(arguments: [100, 200, 300]) func d14ALateAppMeetsAShortcutWithCommand(_ later: Int) {
+        var world = world([comes(later.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+        world.habits.holdsCommandForShortcuts = 500.ms
+        on(world) { run in
+            run.does("workspace 3; wait 2000; workspace 1; wait 30; workspace 2; wait 3000")
+            run.expect(2, 2)
+            let came = run.time(of: "in front: app0, window 1") ?? 0, again = run.time(of: "focus: window 2 sent") ?? 0
+            #expect(came > 2000 && came ..< came + 20 ~= again, "\(came), \(again)")
+        }
+    }
+
     /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
     /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
     @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
@@ -1368,6 +1421,8 @@ extension MacRun {
     fileprivate func window(_ id: UInt32) -> FakeWindow { mac.windows[id]! }
     /// The workspace that it is on.
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
+    /// When the log said this last, in ms.
+    fileprivate func time(of end: String) -> Double? { mac.trace.text.split(separator: "\n").last { $0.hasSuffix(end) }.flatMap { Double($0.prefix { $0 != " " }) } }
     /// How often its app was asked to raise it.
     fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }

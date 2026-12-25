@@ -13,8 +13,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case wait(Int)
     // The person
     case click(Int), clickLate(Int)
-    /// Cmd-Tab, or a click in the Dock.
-    case pick(app: Int, isDock: Bool)
+    /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
+    case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
     case drag(Int, x: Int, y: Int)
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
@@ -57,6 +57,8 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "clickLate": .clickLate(number(0))
             case "tab": .pick(app: number(0), isDock: false)
             case "dock": .pick(app: number(0), isDock: true)
+            case "dockOption": .pick(app: number(0), isDock: true, hidesOther: true)
+            case "menu": .pick(app: number(0), isDock: false, isMenu: true)
             case "drag": .drag(number(0), x: number(1), y: number(2))
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
@@ -100,7 +102,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
-            case .pick(let app, let isDock): "\(isDock ? "Dock" : "Cmd-Tab") to app \(app)"
+            case .pick(let app, let isDock, let isMenu, let hides): "\(isDock ? "Dock" : isMenu ? "something in a menu" : "Cmd-Tab") to app \(app)\(hides ? " with Option" : "")"
             case .drag(let window, let x, let y): "drag window \(window) by \(x),\(y)"
             case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
             case .letGo: "let go"
@@ -325,8 +327,8 @@ final class MacRun {
         }
         switch step {
             case .key(let raw):
+                if let time = mac.habits.holdsCommandForShortcuts { mac.pressCommand(holdingFor: time) } else { mac.pressKey() }
                 judge.presses(raw)
-                mac.pressKey()
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
@@ -344,11 +346,12 @@ final class MacRun {
                 press(on: window)
                 mac.pass(60.ms)
                 letGo()
-            case .pick(let number, let isDock):
+            case .pick(let number, let isDock, let isMenu, let hidesOther):
                 // Also to a window in native fullscreen whose Space isn't in front
                 guard let app = app(number), !app.isHidden, app !== mac.front, let window = app.mainWindow, window.isOnScreen || window.place == .fullscreen else { break }
+                let other = mac.front
                 judge.picks(window.id)
-                if isDock {
+                if isDock || isMenu {
                     mac.moveHand(isDown: true)
                     mac.tell("person") { $0.buttonDown(on: nil) }
                 } else {
@@ -356,10 +359,14 @@ final class MacRun {
                     mac.pressCommand(holdingFor: 0)
                 }
                 mac.pass(mac.pick(5.ms ... 30.ms))
-                if isDock { letGo() }
+                if isDock || isMenu { letGo() }
                 // Our program may have raised another window of it just now. Then it comes with that one
                 if let now = app.mainWindow, now !== window { judge.picks(now.id) }
                 mac.comesToFront(app)
+                if hidesOther, let other {
+                    judge.hides(other)
+                    mac.hide(other)
+                }
             case .drag(let number, let x, let y):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }
                 grabs(window, x, y)

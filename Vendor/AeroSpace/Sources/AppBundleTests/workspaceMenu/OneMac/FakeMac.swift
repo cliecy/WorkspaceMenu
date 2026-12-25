@@ -109,6 +109,8 @@ final class FakeMac: @unchecked Sendable {
         var holdsCommandFor: Micro?
         /// Another program closes, hides and quits, and nobody presses or clicks anything.
         var isDoneByProgram = false
+        /// The engine's own shortcuts are with Command, too, and it stays down this long. Nil: they are with Option.
+        var holdsCommandForShortcuts: Micro?
         /// Command stays down from one shortcut to the next one: Cmd-W, and then only Tab.
         var keepsCommand = false
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
