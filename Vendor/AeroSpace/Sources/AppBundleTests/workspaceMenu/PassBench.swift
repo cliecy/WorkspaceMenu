@@ -295,6 +295,8 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
     fileprivate unowned let bench: PassBench
 
     @MainActor var answers: Answers = .after(0) { didSet { handleNext() } }
+    /// How long an answer takes to reach the engine. What it says can be over by then.
+    @MainActor var answersTravel = 0
     /// This many requests from now on fail: frames are not taken and reads return nothing.
     @MainActor var failures = 0
     /// How long each single call of a frame write takes: reading, the size, the position. The window list shows what is
@@ -456,7 +458,11 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
                     isOver = true
                     continuation.resume(with: result)
                 }
-                send(job, forgotten: { end(.failure(CancellationError())) }) { job in end(job.isCancelled ? .failure(CancellationError()) : .success(answer())) }
+                send(job, forgotten: { end(.failure(CancellationError())) }) { [self] job in
+                    if job.isCancelled { return end(.failure(CancellationError())) }
+                    let said = answer()
+                    if answersTravel == 0 { end(.success(said)) } else { bench.clock.after(answersTravel) { end(.success(said)) } }
+                }
                 if !isOver { bench.clock.after(1000, isLimit: true) { if !job.isCancelled { job.cancel(); end(.success(silence)) } } }
             }
         } onCancel: {
