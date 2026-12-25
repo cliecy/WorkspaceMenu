@@ -1801,7 +1801,8 @@ import Testing
         window.tabs = 4
         on(world([takes(cost.ms), usual], [window, w(1, 1)])) { run in
             run.does("click -4; wait \(1500 + cost * 25)")
-            let front = run.mac.changeTab(run.mac.keyWindow!, isNew: false).id
+            let old = run.mac.keyWindow!, front = run.mac.changeTab(old, isNew: false).id
+            run.judge.changesTab(old.id, front)
             run.does("wait \(200 + cost * 10)")
             #expect(globalFocus.windowOrNil?.windowId.rawId == UInt64(front))
         }

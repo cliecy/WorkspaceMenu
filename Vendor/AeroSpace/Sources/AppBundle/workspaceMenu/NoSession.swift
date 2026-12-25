@@ -36,10 +36,11 @@ func runCommandSession<T>(
     _ token: RunSessionGuard,
     picksWorkspace: WorkspacePick? = nil,
     picksFocus: Bool = false,
+    closes: Bool = false,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     do {
-        return try await runLightSession(event, token, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
+        return try await runLightSession(event, token, picksWorkspace: picksWorkspace, picksFocus: picksFocus, closes: closes, body: body)
     } catch is WindowPermissionMissing { // Before anything has begun
         return try await NoSession.run(event, body)
     }
