@@ -2569,7 +2569,7 @@ import Testing
         if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling] }
         on(world) { run in
             run.does("click -1; wait 2500")
-            func shown() -> [CGRect] { ([1, 2, 5] as [UInt32]).map { run.window($0).shown } }
+            @MainActor func shown() -> [CGRect] { ([1, 2, 5] as [UInt32]).map { run.window($0).shown } }
             let before = shown()
             run.does("dockTo 1; wait 2500")
             run.expect(1, 1)

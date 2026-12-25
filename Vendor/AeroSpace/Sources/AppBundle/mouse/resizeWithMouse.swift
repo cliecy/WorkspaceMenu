@@ -71,7 +71,7 @@ func windowResized(_ window: Window?, of pid: pid_t, _ notif: String) async thro
             tell(nil)
         }
         Task.startUnstructured { @MainActor in
-            tell((try? await window.getAxRect(.cancellable)) ?? nil)
+            tell((try? await window.askAxRect(.cancellable)) ?? nil)
             limit.cancel()
         }
     }

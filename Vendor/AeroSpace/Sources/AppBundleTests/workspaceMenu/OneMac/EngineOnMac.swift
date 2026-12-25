@@ -829,8 +829,9 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
-        return try await engineApp.frame(of: number, cm)
+        return try await askAxRect(cm)
     }
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await engineApp.frame(of: number, cm) }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }
