@@ -672,18 +672,19 @@ struct FocusBenchTest {
         let lookup = PointerLookup()
         var asked: [(place: Point, tell: @Sendable (Bool?) -> Void)] = [], answers: [Int: Bool?] = [:]
         lookup.look = { place, tell in MainActor.assumeIsolated { asked.append((place, tell)) } }
-        var tasks: [Task<Void, Never>] = []
         for step in 0 ..< 50 {
-            tasks.append(Task { answers[step] = await lookup.isOverWindow(Point(x: CGFloat(step), y: 0)) })
+            Task { answers[step] = await lookup.isOverWindow(Point(x: CGFloat(step), y: 0)) }
             await Task.yield()
         }
-        while answers.count < 48 { await Task.yield() }
-        #expect(asked.map(\.place.x) == [0])
-        asked[0].tell(true)
-        while asked.count < 2 { await Task.yield() }
-        #expect(asked.map(\.place.x) == [0, 49])
-        asked[1].tell(true)
-        for task in tasks { await task.value }
+        // Every wait has an end, so that a fault makes this fail and not hang
+        func wait(_ isDone: () -> Bool) async { for _ in 0 ..< 100_000 where !isDone() { await Task.yield() } }
+        var told = 0
+        for places in [[0], [0, 49]] as [[CGFloat]] {
+            await wait { asked.count >= places.count && answers.count >= 47 + places.count }
+            #expect(asked.map(\.place.x) == places)
+            while told < asked.count { asked[told].tell(true); told += 1 }
+        }
+        await wait { answers.count == 50 }
         #expect(answers.filter { $0.value == true }.keys.sorted() == [0, 49])
     }
 
