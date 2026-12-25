@@ -241,6 +241,13 @@ class Judging(unittest.TestCase):
         scene = {**TWO, "workspaces": {**places, "2": {**places["2"], "windows": {B: wide}}}}
         r = judged(recording([(0.02, B, wide), (0.06, A, OUT)]) + BOTH, scene)
         self.assertEqual((r["ok"], r["other"]), (True, []))
+        # The same when the switch is on the display it reaches into
+        there = [win(1, B, wide), win(1, A, OUT), {"t": 1, "e": "front", "pid": 13}, {"t": 1, "e": "top", "w": 3}, *BOTH]
+        come = [win(10.02, 4, FAR), win(10.03, 3, FAR_OUT), {"t": 10.03, "e": "front", "pid": 14}, {"t": 10.03, "e": "top", "w": 4}]
+        to = {"to": "4", "path": ["4"], "before": {"0": "2", "1": "3"}, "after": {"0": "2", "1": "4"}}
+        self.assertEqual(judged(there + come, scene, **to)["left_over"], 0)
+        self.assertEqual(judged(there + come + [win(10.04, B, [300, 30, 1100, 770])], scene, **to)["left_over"], 1)
+        self.assertEqual(judged(there + come[:1] + come[2:], scene, **to)["left_over"], 1)  # The old one of this display
         # Anywhere else it is one, at the end and on the way
         for steps in ([(0.02, B, [300, 30, 1100, 770]), (0.06, A, OUT)], [(0.02, B, [300, 30, 1100, 770]), (0.05, B, wide), (0.06, A, OUT)]):
             self.assertIn("b showed up on display 2", judged(recording(steps) + BOTH, scene)["other"])

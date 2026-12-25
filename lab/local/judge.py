@@ -276,7 +276,8 @@ def switch(events, app_events, scene, w):
     d = scene["workspaces"][w["to"]]["display"]
     display = scene["displays"][d]
     place = scene["workspaces"][w["to"]]
-    scene = {**scene, "screen": display["screen"], "points": display["points"]}
+    scene = {**scene, "screen": display["screen"], "points": display["points"],
+             "beside": {i: rect for p in scene["workspaces"].values() if p["display"] != d for i, rect in p["windows"].items()}}
     if place.get("front"):  # Another program's tiny window has the keyboard there: that is how it should look again
         scene["windows"] = {**scene["windows"], place["focus"]: {**scene["windows"][place["focus"]], "pid": place["front"]}}
     events = on(everything, d)

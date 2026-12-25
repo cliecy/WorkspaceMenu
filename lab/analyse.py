@@ -171,7 +171,9 @@ def switch(events, app_events, scene, go, end, target, start=None):
     result["in_corner"] = sum("in corner" in w["wrong"] for w in windows)
     result["off"] = sum(bool(set(w["wrong"]) & {"wrong place", "wrong size"}) for w in windows)
     others = [w for w in scene["windows"] if w not in place["windows"]]
-    result["left_over"] = sum(w in final and not parked(final[w], screen) for w in others)
+    # `beside`: places on the other displays. A window at its own place there may be wide enough to reach into this one
+    beside = scene.get("beside", {})
+    result["left_over"] = sum(w in final and not parked(final[w], screen) and not (w in beside and near(final[w], beside[w], 2)) for w in others)
     back = lambda w: sum(parked(a, screen) and not parked(b, screen) for a, b in pairs([s[w] for t, s in steps if go < t <= end and w in s]))
     result["bounced"] = any(w["visits"] > 1 for w in windows) or any(back(w) for w in others if w in first and not parked(first[w], screen))
     leaves = [next((t for t, s in steps if go < t <= end and w in s and parked(s[w], screen)), None)
