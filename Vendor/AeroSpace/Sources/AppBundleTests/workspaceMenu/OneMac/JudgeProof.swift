@@ -94,6 +94,20 @@ import Testing
         #expect(fault == .none || outcome.findings.contains { [.homes, .shown].contains($0.question) }, "\(outcome.findings)\n\(outcome.log)")
     }
 
+    /// The fingers have pictures of a row, and those stand still (1). Or they stay up when the fingers have gone and the windows are there (2).
+    @Test(arguments: 0 ... 2) func findsPicturesThatDontFollow(_ fault: Int) {
+        var world = MacWorld.scrolling
+        (world.habits.covers, world.habits.swipesPictures) = (.works, true)
+        let sabotage = Sabotage(hasRun: { engine, _ in
+            engine.motion?.isLame = fault == 1
+            engine.motion?.isStuck = fault == 2
+        })
+        let steps: [MacStep] = [.key("focus right"), .wait(2000), .point(0), .panAndHold(-400, ms: 400), .wait(300), .lift, .wait(6000)]
+        let outcome = MacSequence(world: world, steps: steps).run(sabotage, isTraced: true)
+        #expect(outcome.findings.isEmpty == (fault == 0), "\(outcome.findings)\n\(outcome.log)")
+        #expect(fault == 0 || outcome.findings.contains { $0.question == (fault == 1 ? .fingers : .cover) }, "\(outcome.findings)\n\(outcome.log)")
+    }
+
     /// A window as wide as its display, and another display beside it. As soon as the fingers have the row it goes to its corner.
     @Test func findsARowThatLeavesItsDisplayEmpty() {
         var world = MacWorld.perfect(displays: [.wide, .right], windows: [.init(app: 0, workspace: 1), .init(app: 1, workspace: 3)])

@@ -92,6 +92,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         CloseHides.shared.reset()
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
+        swipesPictures = mac.habits.swipesPictures || ProcessInfo.processInfo.environment["WM_HUNT_PICTURES"] != nil
         RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
@@ -354,7 +355,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },
         )
-        SwitchMotion.style = mac.habits.covers != .none ? .slide : mac.habits.glides ? .soft : .off
+        SwitchMotion.style = mac.habits.covers != .none && !(mac.habits.swipesPictures && mac.habits.glides) ? .slide : mac.habits.glides ? .soft : .off
         SwitchMotion.reducesMotion = { [mac] in mac.habits.reducesMotion }
         if let motion { outside.motion = { $0.makeMotion(host: motion, blur: NoBlur()) } }
         return outside

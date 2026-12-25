@@ -48,6 +48,12 @@ final class PanJudge: @unchecked Sendable {
         /// The fingers since then.
         var way: [(at: Micro, x: CGFloat)]
         var end: (at: Micro, x: CGFloat, speed: CGFloat)?
+        /// Since when the fingers have pictures of it, and where they were at that time. What they had gone before that isn't made up for.
+        var pictures: (since: Micro, from: ClosedRange<CGFloat>)?
+        /// So much of their way may be missing.
+        var slack: CGFloat { pictures.map { $0.from.upperBound - $0.from.lowerBound } ?? 0 }
+        /// The person has done something else since then, and that is for what is there, not for a picture of it.
+        var actedAt: Micro?
         /// The engine has let go of it.
         var isLost = false
         /// Something else has happened since it began: a key, a click, a window that came or went. That may end it.
@@ -105,10 +111,11 @@ final class PanJudge: @unchecked Sendable {
     func moves(to x: CGFloat) { if let row { self.row!.way.append((mac.clock.now, x - row.start)) } }
     func isTaken() { row?.isLost = true }
     func isMixed() { row?.isMixed = true }
+    func acts() { if row?.end == nil, row?.actedAt == nil { row?.actedAt = mac.clock.now } }
 
     func ends(x: CGFloat, speed: CGFloat) {
         moves(to: x)
-        if let row { self.row!.end = (mac.clock.now, x - row.start, speed) }
+        if let row { self.row!.end = (mac.clock.now, x - row.start - (row.pictures.map { ($0.from.lowerBound + $0.from.upperBound) / 2 } ?? 0), speed) }
     }
 
     func isOver() { row = nil }
@@ -118,6 +125,8 @@ final class PanJudge: @unchecked Sendable {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
         if mac.covers[row.display] != nil { return } // Nobody sees the windows, and the pictures go with the fingers
         let now = mac.clock.now
+        if let shift = mac.rowShifts[row.display] { return looksAtPictures(shift) }
+        if row.pictures != nil { return } // They have gone before the fingers have. `SwitchJudge` knows whether they may
         looksForEmptiness(row, need, isAway)
         for window in mac.order where window.isOnScreen && window.place == .desktop {
             guard let start = row.frames[window.id] else { continue }
@@ -142,6 +151,23 @@ final class PanJudge: @unchecked Sendable {
             if by > self.row!.worst?.by ?? 3 { self.row!.worst = (by, window.id, now) }
         }
     }
+
+    /// The windows stand still meanwhile, and the pictures of them go with the fingers.
+    private func looksAtPictures(_ shift: CGFloat) {
+        let now = mac.clock.now, x = row!.way.last!.x
+        var pictures = row!.pictures ?? (since: now, from: x ... x)
+        // The engine takes them with the next picture of the display, or the one after that
+        if now - pictures.since <= Self.pace { pictures.from = min(pictures.from.lowerBound, x) ... max(pictures.from.upperBound, x) }
+        row!.pictures = pictures
+        let from = now - Self.pace, before = row!.way.last { $0.at <= from }?.x ?? 0
+        let places = ([before] + row!.way.filter { $0.at > from }.map(\.x)).flatMap { [$0 - pictures.from.lowerBound, $0 - pictures.from.upperBound] }.map(row!.shift)
+        if places.contains(where: { isOpen(row!, at: $0) }) { return }
+        let least = min(places.map(\.lowerBound).min()!, now - pictures.since <= 2 * Self.pace ? 0 : .infinity), most = max(places.map(\.upperBound).max()!, now - pictures.since <= 2 * Self.pace ? 0 : -.infinity)
+        let by = max(least - shift, shift - most, 0)
+        if by > row!.worst?.by ?? 3 { row!.worst = (by, 0, now) }
+    }
+    /// Two pictures of the display, and the main thread that has to hear of the fingers in between.
+    static let pace = 2 * 17.ms + 10.ms
 
     /// So much of the display the columns cover when the row has gone that far. Beside another display macOS would show a column there as well,
     /// so it counts only while most of it is here, and without separate Spaces not at all.

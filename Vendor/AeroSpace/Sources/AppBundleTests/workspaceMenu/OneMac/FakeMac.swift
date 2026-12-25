@@ -153,6 +153,8 @@ final class FakeMac: @unchecked Sendable {
         var focusFollowsPointer = false
         /// The person has allowed the program to record the screen.
         var allowsPictures = false
+        /// The fingers move pictures of a row, and its windows stand still until they let go. Needs pictures: `covers`.
+        var swipesPictures = false
         /// A program draws a frame around each window, as people with tiles like to have it. It is no app, and its windows lie right above the
         /// others.
         var drawsFrames = false
@@ -724,12 +726,24 @@ final class FakeMac: @unchecked Sendable {
         later(pick(habits.coversAfter)) { [self] in
             let isUp = habits.covers == .works && !isLocked && program != nil
             for display in asked where isUp && displays.contains(where: { $0.id == display }) {
-                covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide, number: number)
+                covers[display] = Cover(since: rowShifts[display] == nil ? covers[display]?.since ?? clock.now : clock.now, stillAt: clock.now + Self.coverSlide, number: number)
+                rowShifts[display] = nil
                 trace.add("pictures cover display \(display)")
             }
             if isUp { watcher?.screenChanged() }
             main.post("cover") { answer(isUp) }
         }
+    }
+
+    /// The fingers have pictures of a row, by display: how far right of its place it is drawn. Nil: they have none, or have let go of them.
+    private(set) var rowShifts: [UInt32: CGFloat] = [:]
+
+    func movesPictures(of display: UInt32, to shift: CGFloat?) {
+        if rowShifts[display] == shift { return }
+        if shift == nil || rowShifts[display] == nil { trace.add(shift == nil ? "the fingers let go of the pictures on display \(display)" : "the fingers have pictures on display \(display)") }
+        rowShifts[display] = shift
+        if shift == nil, covers[display] != nil { covers[display] = Cover(since: clock.now, stillAt: clock.now, number: covers[display]!.number) }
+        watcher?.screenChanged()
     }
 
     /// The pictures beside a scrolling row, by the windows that they show.
@@ -759,6 +773,7 @@ final class FakeMac: @unchecked Sendable {
     @discardableResult
     func uncover(_ display: UInt32) -> Bool {
         guard covers.removeValue(forKey: display) != nil else { return false }
+        rowShifts[display] = nil
         trace.add("the pictures over display \(display) go")
         watcher?.screenChanged()
         return true

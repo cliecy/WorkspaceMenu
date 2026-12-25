@@ -3187,6 +3187,76 @@ import Testing
         }
     }
 
+    // MARK: A row that the fingers move as pictures
+
+    /// A row of four columns, more than the display shows, and pictures of it for the fingers. `isSoft`: with the soft style they are only for those.
+    private func held(_ cost: Int, isSoft: Bool) -> MacWorld {
+        var world = world([takes(cost.ms), usual, takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 1), w(3, 1), w(4, 2)])
+        world.layouts = [1: .scrolling]
+        (world.habits.covers, world.habits.glides, world.habits.swipesPictures) = (.works, isSoft, true)
+        return world
+    }
+
+    /// No window is asked for anything while the fingers are there. The pictures go with them, and when they have let go the windows are in their
+    /// places before the pictures go.
+    @Test(arguments: [1, 40, 120], [false, true]) func h1TheFingersMovePictures(_ cost: Int, _ isSoft: Bool) {
+        for (way, time, rest) in [(-900, 700, 0), (-300, 120, 0), (-2400, 900, 300), (700, 500, 0), (-2, 200, 0)] {
+            on(held(cost, isSoft: isSoft)) { run in
+                run.does("click -1; wait 2000")
+                @MainActor func asked() -> [Int] { ([1, 2, 3, 4] as [UInt32]).map { run.window($0).positions } }
+                let before = asked()
+                run.does("panHold \(way) \(time)")
+                #expect(run.mac.rowShifts.count == 1 && asked() == before, "\(run.mac.rowShifts), \(asked()), \(before)")
+                run.does("wait \(rest); lift; wait 3000")
+                #expect(run.mac.covers.isEmpty)
+            }
+        }
+    }
+
+    /// Anything else that they do meanwhile is for what is there, and not for a picture of it.
+    @Test(arguments: [1, 40, 120], ["focus right", "focus left", "workspace 2", "close", "move left", "resize width +150", "click 1", "tab 4"]) func h2SomethingElseEndsIt(_ cost: Int, _ what: String) {
+        for isSoft in [false, true] {
+            on(held(cost, isSoft: isSoft)) { run in
+                run.does("click -1; wait 2000; panHold -500 300; \(what); wait 1500")
+                #expect(run.mac.rowShifts.isEmpty)
+                run.does("lift; wait 3000")
+                #expect(run.mac.covers.isEmpty)
+            }
+        }
+    }
+
+    /// The fingers rest, and say nothing more for a long time. Or their end is never heard.
+    @Test(arguments: [1, 40, 120], [false, true]) func h3TheFingersRest(_ cost: Int, _ isSoft: Bool) {
+        on(held(cost, isSoft: isSoft)) { run in
+            run.does("click -1; wait 2000; panHold -700 400; wait 4000")
+            #expect(run.mac.covers.isEmpty)
+            run.does("panHold -300 200; wait 300; lift; wait 3000")
+            #expect(run.mac.covers.isEmpty)
+        }
+    }
+
+    /// Something happens by itself while they have it.
+    @Test(arguments: [1, 40], ["open 1", "shut 2", "shut 3", "lock 2000", "tabItself 2", "minimise 2", "hide 1", "mission 1500", "quits 1", "native"]) func h4SomethingHappensMeanwhile(_ cost: Int, _ what: String) {
+        for isSoft in [false, true] {
+            on(held(cost, isSoft: isSoft)) { run in
+                run.does("click -1; wait 2000; panHold -500 300; \(what); wait 400; panHold -200 200; lift; wait 4000")
+                #expect(run.mac.covers.isEmpty)
+            }
+        }
+    }
+
+    /// One swipe after the other, and right after the last one a shortcut.
+    @Test(arguments: [1, 40, 120], [20, 100, 300]) func h5OneSwipeAfterTheOther(_ cost: Int, _ pause: Int) {
+        for isSoft in [false, true] {
+            for last in ["wait 0", "workspace 2", "focus left"] {
+                on(held(cost, isSoft: isSoft)) { run in
+                    run.does("click -1; wait 2000; pan -400 120 0; wait \(pause); pan -400 120 0; wait \(pause); pan 600 160 0; wait \(pause); \(last); wait 3500")
+                    #expect(run.mac.covers.isEmpty)
+                }
+            }
+        }
+    }
+
     // MARK: An app that is started
 
     /// How long it is busy with itself, and when its first window shows: a little before it answers, a little after, long after, and long before.

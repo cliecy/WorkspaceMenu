@@ -53,10 +53,14 @@ final class MotionOnMac: MotionHosting {
     }
 
     func hold(_ plan: MotionPlan, in scene: MotionScene, deadline: ContinuousClock.Instant) async -> CGFloat? {
-        await begin([plan], in: scene, deadline: deadline)[plan.display] == .covered ? 0 : nil
+        guard await begin([plan], in: scene, deadline: deadline)[plan.display] == .covered else { return nil }
+        mac.movesPictures(of: plan.display, to: 0)
+        return 0
     }
-    func travel(_: CGFloat, on _: CGDirectDisplayID, at _: TimeInterval) {}
-    func letGo(_: CGDirectDisplayID, velocity _: CGFloat) {}
+    /// A fault: the pictures don't go with the fingers.
+    var isLame = false
+    func travel(_ points: CGFloat, on display: CGDirectDisplayID, at _: TimeInterval) { if mac.rowShifts[display] != nil, !isLame { mac.movesPictures(of: display, to: points) } }
+    func letGo(_ display: CGDirectDisplayID, velocity _: CGFloat) { mac.movesPictures(of: display, to: nil) }
     func freshen(_: [MotionWindow]) {}
 
     /// The pictures of this Mac have no places in between.

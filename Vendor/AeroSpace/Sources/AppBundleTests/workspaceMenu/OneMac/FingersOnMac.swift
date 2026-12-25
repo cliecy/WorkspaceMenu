@@ -21,6 +21,8 @@ import Common
     private let mac: FakeMac
     private var row = Row.none, x: CGFloat = 0, heardAt: Micro = 0
     private var isHeld: Bool { if case .held = row { true } else { false } }
+    /// In seconds since the Mac started, as the trackpad says it.
+    private var time: TimeInterval { TimeInterval(mac.clock.now) / 1_000_000 }
 
     init(_ mac: FakeMac) { self.mac = mac }
 
@@ -32,12 +34,13 @@ import Common
             case .began:
                 letsGo(.cancelled)
                 row = .none
+                workspaceMenuFingersDown(at: pointer)
                 asks(at: pointer)
             case .moved:
                 switch row {
                     case .none, .lost: break
                     case .awaited(let place): asks(at: place)
-                    case .held(let place, let start): if workspaceMenuStripPan(.changed, translation: x - start, velocity: speed, at: place) != .taken { row = .lost }
+                    case .held(let place, let start): if workspaceMenuStripPan(.changed, translation: x - start, velocity: speed, at: place, time: time) != .taken { row = .lost }
                 }
             case .lifted, .cancelled:
                 // Not as an argument of `hasHeard`: it would happen only if somebody listens
@@ -60,7 +63,7 @@ import Common
     }
 
     private func asks(at place: CGPoint) {
-        switch workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: place) {
+        switch workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: place, time: time) {
             case .taken:
                 row = .held(place, start: x)
                 watches()
@@ -73,7 +76,7 @@ import Common
         defer { row = .lost }
         guard case .held(let place, let start) = row else { return false }
         let isEnd = if case .ended = end { true } else { false }
-        return workspaceMenuStripPan(end, translation: isEnd ? x - start : 0, velocity: speed, at: place) == .taken
+        return workspaceMenuStripPan(end, translation: isEnd ? x - start : 0, velocity: speed, at: place, time: time) == .taken
     }
 }
 

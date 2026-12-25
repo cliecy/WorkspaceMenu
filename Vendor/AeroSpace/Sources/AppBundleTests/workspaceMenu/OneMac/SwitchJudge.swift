@@ -1143,6 +1143,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         // Until it can be seen in the window list nothing helps
         if isHeard { unheard = unheard.filter { now - $0.value.at < 300.ms } }
         fingers.isMixed()
+        if isPlain { fingers.acts() }
         if piece == nil {
             screenBefore = screen
             piece = Piece(since: now, isPlain: isPlain, lastAct: now)
@@ -1179,6 +1180,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Between two steps. If everything is at rest, the piece is over.
     @MainActor func looksAround() {
         judgeCovers()
+        judgeHold()
         if piece != nil, isAtRest { rests() }
     }
 
@@ -1511,7 +1513,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let worst = row.worst, !row.isMixed else { return }
         // Another program has set the flag again meanwhile, and the window slides. The next ones have to wait for that
         let isSurprised = (mac.windows[worst.window]?.surprisedAt).map { worst.at - $0 < 1000.ms } ?? false
-        find(.fingers, at: worst.at, "window \(worst.window) is \(Int(worst.by)) points away from where they have it", isExcused: piece?.isHard ?? false || isSurprised)
+        find(.fingers, at: worst.at, "\(worst.window == 0 ? "the row in pictures" : "window \(worst.window)") is \(Int(worst.by)) points away from where they have it", isExcused: piece?.isHard ?? false || isSurprised)
     }
 
     /// Everything is at rest, and nothing else has happened since they were lifted.
@@ -1533,7 +1535,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         // From beyond its end it comes back in any case
         let (least, most) = row.ends, room = least <= most ? least ... most : 0 ... 0
         let thrown = row.shift(end.x + end.speed * 0.15).clamped(to: room), widest = frames.values.map(\.width).max() ?? 0, away = max(thrown.lowerBound - gone, gone - thrown.upperBound)
-        if away > widest + 2 { find(.fingers, at: end.at, "the row stops \(Int(away)) points away from where they have thrown it", isExcused: isExcused) }
+        if away > widest + 2 + row.slack { find(.fingers, at: end.at, "the row stops \(Int(away)) points away from where they have thrown it", isExcused: isExcused) }
         // A quick swipe goes on by one at least: the row does, or the focus in it
         guard abs(end.speed) >= 250, end.x * end.speed > 0, let before = row.focus.flatMap(row.columns.firstIndex), let now = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ row.columns.firstIndex(of: $0.number) }) else { return }
         let side: CGFloat = end.x < 0 ? -1 : 1, isLast = side < 0 ? row.frames[row.columns[before]]!.maxX >= row.frames.values.map(\.maxX).max()! - 2 : row.frames[row.columns[before]]!.minX <= row.frames.values.map(\.minX).min()! + 2
@@ -1546,8 +1548,24 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// When the covers began that have been found already.
     private var covers: Set<Micro> = []
 
+    /// Pictures that the fingers have hide what somebody may want to click or type into. So they go soon after the fingers have said something last, and
+    /// after anything else that is done.
+    private func judgeHold() {
+        for display in mac.rowShifts.keys.sorted() {
+            guard let cover = mac.covers[display], !covers.contains(cover.since) else { continue }
+            let row = fingers.row.flatMap { $0.display == display ? $0 : nil }, since = max(cover.since, row?.way.last?.at ?? 0)
+            // The engine lets go 1.5 s after the last word, and hears that a key was pressed with the next picture
+            let what: String? = if mac.clock.now - since > 2200.ms { "after the last word of the fingers" }
+                else if let actedAt = row?.actedAt, mac.clock.now - max(actedAt, cover.since) > 700.ms { "after something else was done" }
+                else { nil }
+            guard let what else { continue }
+            covers.insert(cover.since)
+            find(.cover, at: since, "the row in pictures stays on display \(display) \(what)")
+        }
+    }
+
     private func judgeCovers() {
-        for (id, cover) in mac.covers where mac.clock.now - cover.since > 4500.ms && covers.insert(cover.since).inserted { find(.cover, at: cover.since, "on display \(id)") }
+        for (id, cover) in mac.covers where mac.rowShifts[id] == nil && mac.clock.now - cover.since > 4500.ms && covers.insert(cover.since).inserted { find(.cover, at: cover.since, "on display \(id)") }
     }
 
     private func endMoment() {
@@ -1566,6 +1584,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write) {
         guard piece != nil else { return }
+        if let row = fingers.row, row.end == nil, !row.isLost, !row.isMixed, let pictures = row.pictures, mac.rowShifts[row.display] != nil, row.frames[window.id] != nil, mac.clock.now - pictures.since > 50.ms + need(window.id) {
+            find(.fingers, "window \(window.id) is asked for another place while they have pictures of its row")
+        }
         if held?.window == window.id { held!.isContested = true }
         var count = piece!.writes[window.id] ?? (0, 0, 0)
         let isInView = isWanted(window.id), isRefused: Bool
