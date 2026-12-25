@@ -58,8 +58,8 @@ enum GlobalObserver {
                         !CloseHides.shared.keepsHidden(pid: $0.pid, isHidden: $0.isHidden)
                     }
                     if !answersClose,
-                       // WorkspaceMenu: the focus stays with it unless the user has gone on
-                       let w = [globalFocus.windowOrNil, prevFocus?.windowOrNil].compactMap({ $0 }).first(where: { $0.app.isHidden }),
+                       // WorkspaceMenu: not if the user has gone on since
+                       let w = FocusOwner.shared.lostToHiding,
                        // "Hide others" (cmd-alt-h) -> don't force focus
                        // "Hide app" (cmd-h) -> force focus
                        unhidable.count(where: { $0.isHidden }) == 1

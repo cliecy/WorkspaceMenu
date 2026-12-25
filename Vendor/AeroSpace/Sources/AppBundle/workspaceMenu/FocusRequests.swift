@@ -51,6 +51,8 @@ struct FocusRequests {
         /// The user brought this app to the front, with Cmd-Tab for example. The model follows once the app has said
         /// which window it has. There is no target until then.
         fileprivate(set) var app: Int32?
+        /// The model has gone where macOS was already.
+        fileprivate(set) var isFollowed = false
         /// It was sent once more because it hadn't come.
         fileprivate(set) var isRepeated = false
         /// How often the empty desktop was sent for once more because it hadn't come.
@@ -148,6 +150,12 @@ struct FocusRequests {
     private(set) var newest: Request?
     /// The last window that was followed came to the front because the user did something, as far as anybody can tell.
     private(set) var isUsersChoice = false
+    /// The user has done something since the window with the keyboard went, or has chosen an app that hasn't said its window yet.
+    var isGoingOn: Bool {
+        hasActedSinceEnd || hasNewChoice && choice != nil || newest?.app != nil && newest?.state == .sent
+    }
+    /// The focus is on a window that nobody has chosen, and the user has done nothing since.
+    var isPickedForUser: Bool { !isUsersChoice && !isUnasked && choice == nil && newest?.isFollowed == true }
     /// When a command last asked for the focus. Nil once macOS or the user has chosen and nothing is on its way any more.
     private(set) var askedAt: ContinuousClock.Instant?
     private var front: Front?
@@ -166,6 +174,8 @@ struct FocusRequests {
     private var heardEnd: Target?
     /// The user has pressed Command or clicked after that window had gone. That isn't the Command of ⌘W, but may be the one of ⌘Tab.
     private var hasActedSinceEnd = false
+    /// `choice` is from then, and what macOS picked meanwhile has come.
+    private var hasNewChoice = false
     private var count = 0
     /// The command or read that made the last decision, and when it did.
     private var decidedBy = 0
@@ -391,10 +401,12 @@ struct FocusRequests {
                 }
                 let actions = follow(window, read, isChosen: false)
                 choice = newChoice // The app of it is still to come
+                hasNewChoice = newChoice != nil
                 return actions
             }
             end = nil
             choice = newChoice
+            hasNewChoice = newChoice != nil
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
             return []
         }
@@ -480,7 +492,7 @@ struct FocusRequests {
         end = nil
         unexplained = nil
         if onTheWay.isEmpty { askedAt = nil }
-        newest = Request(target: window, number: nextNumber(), state: .confirmed)
+        newest = Request(target: window, number: nextNumber(), state: .confirmed, isFollowed: true)
         return [.withdraw, .follow(window.window)]
     }
 
@@ -632,7 +644,9 @@ struct FocusRequests {
         return before
     }
 
+    /// The app in front.
     var isByShortcut: Bool { front?.isByShortcut == true }
+    var isByItself: Bool { front?.isByItself == true }
 
     /// By now it has gone.
     mutating func leftHasGone(_ pid: Int32) { if front?.before?.pid == pid { front?.left = pid } }
@@ -649,14 +663,13 @@ struct FocusRequests {
         guard front?.left == pid else { return }
         front?.left = nil
         end = End(pid: pid, time: now, isAppGone: true)
-        choice = nil
+        if !hasActedSinceEnd { choice = nil } // Otherwise the next Command is down already
         if newest?.target?.pid == pid || newest?.app == front?.pid { newest?.state = .confirmed }
     }
 
     /// The same, when another window has been followed already. The focus has gone back from it.
     mutating func leftWasHidden(_ pid: Int32, now: ContinuousClock.Instant) {
-        end = End(pid: pid, time: now, isAppGone: true)
-        choice = nil
+        if choice == nil { end = End(pid: pid, time: now, isAppGone: true) } // Otherwise the user is about to go on
         unexplained = nil
         decidedAt = nextNumber()
     }
@@ -827,6 +840,7 @@ struct FocusRequests {
     /// Command, Control or Option went down.
     mutating func pressed(isCommand: Bool) {
         commandSince = nil
+        hasNewChoice = false
         if isCommand { end = nil }
         switch choice {
             case .app, nil, .key: choice = .key(isCommand: isCommand)

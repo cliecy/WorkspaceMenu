@@ -994,6 +994,24 @@ import Testing
         }
     }
 
+    /// What the person does right after Cmd-H is newer than that, also if macOS says later that the app is hidden.
+    @Test(arguments: ["workspace 4", "tab 3", "click -4"], [false, true]) func d8SomethingElseRightAfterCmdH(_ step: String, unhides: Bool) {
+        for (seed, pause) in [10, 40, 90, 150, 300].enumerated() {
+            for (told, seen) in [(0, 0), (100, 15), (250, 15), (250, 60)] {
+                var world = world([usual, usual, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(3, 4)], displays: FakeMac.Display.desk)
+                world.seed = UInt64(seed + 1)
+                (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter, world.habits.unhidesApps) = (told.ms, seen.ms, unhides)
+                world.habits.holdsCommandFor = 30.ms
+                on(world) { run in
+                    run.does("workspace 4; wait 600; workspace 2; wait 600; workspace 1; wait 600; click -1; wait 2000") // macOS goes on with 3
+                    run.does("hide 0; wait \(pause); \(step); wait 3000")
+                    #expect(run.shown == ["1", "4"], "\(pause) \(told) \(seen)")
+                    run.expect(4, 4)
+                }
+            }
+        }
+    }
+
     /// A click into its window, and Cmd-H soon after that. Seed 184, there with another tab in between.
     @Test(arguments: [100, 200, 500], [false, true]) func d3AnAppIsHiddenRightAfterAClick(_ pause: Int, isTabbed: Bool) {
         for (seed, cost) in [1, 40].enumerated() {

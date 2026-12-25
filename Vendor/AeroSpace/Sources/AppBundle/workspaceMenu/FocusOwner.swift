@@ -162,7 +162,7 @@ final class FocusOwner {
         }
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // On no Space, and nobody has said why: it can also have gone with ⌘H since the question above
-            if last.pid != window?.app.pid, Window.get(byId: last.window).map(isInDock) == true, await hides(last.pid) { requests.leftHasGone(last.pid) }
+            if requests.isByItself, last.pid != window?.app.pid, Window.get(byId: last.window).map(isInDock) == true, await hides(last.pid) { requests.leftHasGone(last.pid) }
             if requests.leftOffScreen(report(window)) == last.pid {
                 requests.leftIsHidden(last.pid, now: now)
             } else {
@@ -198,6 +198,13 @@ final class FocusOwner {
     private func leavesScreen(_ id: OpaqueWindowId, within limit: Duration) async -> Bool {
         guard let window = Window.get(byId: id), !window.inNativeSpace else { return false }
         return await becomes(within: limit) { SwitchDriver.shared.isOffScreen(window.number) }
+    }
+
+    /// The window of a hidden app that would have the focus if nobody had hidden it.
+    var lostToHiding: Window? {
+        if requests.isGoingOn { return nil }
+        let window = globalFocus.windowOrNil, isHidden = window?.app.isHidden == true
+        return isHidden ? window : requests.isPickedForUser ? prevFocus?.windowOrNil?.takeIf { $0.app.isHidden } : nil
     }
 
     /// macOS says only now that this app is hidden, and what came after it has been followed. Nobody has chosen that, so all displays
