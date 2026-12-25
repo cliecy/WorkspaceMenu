@@ -553,6 +553,26 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// The question what is under the pointer blocks its thread while the app there hangs (focus-6, threads-4).
+    @Test func theQuestionsAboutThePointerDoNotPileUp() async {
+        let lookup = PointerLookup()
+        var asked: [(place: Point, tell: @Sendable (Bool?) -> Void)] = [], answers: [Int: Bool?] = [:]
+        lookup.look = { place, tell in MainActor.assumeIsolated { asked.append((place, tell)) } }
+        var tasks: [Task<Void, Never>] = []
+        for step in 0 ..< 50 {
+            tasks.append(Task { answers[step] = await lookup.isOverWindow(Point(x: CGFloat(step), y: 0)) })
+            await Task.yield()
+        }
+        while answers.count < 48 { await Task.yield() }
+        #expect(asked.map(\.place.x) == [0])
+        asked[0].tell(true)
+        while asked.count < 2 { await Task.yield() }
+        #expect(asked.map(\.place.x) == [0, 49])
+        asked[1].tell(true)
+        for task in tasks { await task.value }
+        #expect(answers.filter { $0.value == true }.keys.sorted() == [0, 49])
+    }
+
     // MARK: - Slow and doubtful apps
 
     /// The app in front hangs, and the user wants to get away from it (threads-2).
