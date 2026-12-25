@@ -94,10 +94,13 @@ jobs:
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           bash scripts/build.sh native
           ditto -c -k --keepParent build/WorkspaceMenu.app app.zip
+      - run: cp app.zip "$NAME.app.zip"
+        env:
+          NAME: ${{ matrix.build.name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-${{ matrix.build.name }}
-          path: app.zip
+          path: ${{ matrix.build.name }}.app.zip
           retention-days: 14
 
   # The checks of lab/local with the test apps, in every switch style. Before `measure`, so never more than 2 Macs at once.
@@ -123,10 +126,10 @@ jobs:
         run: |
           bash lab/setup-mac.sh report
           bash lab/setup-mac.sh settings
-          for zip in apps/app-*/app.zip; do
-              name=$(basename "$(dirname "$zip")")
-              ditto -x -k "$zip" "/tmp/lab/builds/${name#app-}"
+          find apps -name '*.app.zip' | while read -r zip; do  # A single artifact comes without a folder of its own
+              ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
           done
+          ls /tmp/lab/builds/*
       - name: Gate
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
@@ -170,10 +173,10 @@ jobs:
           bash lab/setup-mac.sh report
           bash lab/setup-mac.sh settings
           python3 -B lab/make_apps.py /tmp/lab/bin
-          for zip in apps/app-*/app.zip; do
-              name=$(basename "$(dirname "$zip")")
-              ditto -x -k "$zip" "/tmp/lab/builds/${name#app-}"
+          find apps -name '*.app.zip' | while read -r zip; do  # A single artifact comes without a folder of its own
+              ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
           done
+          ls /tmp/lab/builds/*
       - name: Switch
         env:
           KINDS: ${{ matrix.job.kinds }}
