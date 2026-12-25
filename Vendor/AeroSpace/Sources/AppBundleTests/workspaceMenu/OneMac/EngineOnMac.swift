@@ -205,12 +205,14 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         )
     }
 
+    /// Other programs have windows, too: the Finder's desktop, for example. So a list without any of ours isn't empty.
+    private static let foreign = UInt64(UInt32.max)
     /// `NativeTabsServer.live`. It is asked once in each pass, so the pass takes its time here.
     private var tabs: NativeTabsServer {
         NativeTabsServer(
             shown: { [mac, sabotage] in
                 mac.main.spend(mac.pick(mac.habits.thinks))
-                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) })
+                return Set(mac.windows.values.filter { sabotage.isOnASpace($0, $0.stillSeen ?? (($0.place == .desktop || $0.place == .fullscreen) && !$0.app.isHidden)) }.map { UInt64($0.id) } + [Self.foreign])
             },
             frames: { [mac] ids in
                 Dictionary(uniqueKeysWithValues: ids.compactMap { id in mac.windows[UInt32(id.rawId)].flatMap { $0.place == .closed ? nil : (id, $0.shown) } })

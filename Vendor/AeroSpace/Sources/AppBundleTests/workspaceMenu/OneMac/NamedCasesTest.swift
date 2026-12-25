@@ -1708,6 +1708,33 @@ import Testing
         }
     }
 
+    /// 49, seed 10195. An app with tabs is hidden, some time after its tab has changed, and comes back. The tab behind is still behind, and takes
+    /// no space. The engine can look at the windows at any moment: after macOS has said that the app is hidden and before they are put away, and
+    /// before the engine has them back. A slow app may not have said by then that it has another tab.
+    @Test(arguments: [1, 40], [100, 500]) func j49ATabStaysBehindWhileItsAppIsHidden(_ cost: Int, _ pause: Int) {
+        for told in [0, 4, 20, 100] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, 15.ms)
+            (world.habits.readsList, world.habits.thinks) = (1.ms ... 3.ms, 300 ... 2.ms)
+            on(world) { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(pause); hide front; wait 1500; unhide 0; wait 3000")
+                #expect(run.window(4).shown.width > 900, "\(cost) ms per call, told after \(told) ms")
+            }
+        }
+    }
+
+    /// 50, seed 20839. A slow app asks "Save?" before it closes its window. It keeps the keys, because the person has to answer.
+    /// `count`: its windows. The more there are, the longer it takes to say that this one is still there.
+    @Test(arguments: [1, 40, 70, 100], [1, 2, 3]) func j50ASlowAppAsksBeforeItCloses(_ cost: Int, _ count: Int) {
+        var app = takes(cost.ms)
+        app.asksBeforeClosing = true
+        let world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (1 ..< count).map { _ in w(0, 3) })
+        on(world, known: cost < 100 ? nil : "50: the window beside it has the keys after a second") { run in
+            run.does("click -1; wait \(1500 + cost * 25); close; wait 4000")
+            run.expect(1, 1)
+        }
+    }
+
     /// 48, seed 20573. The last window of an app closes, the app stays in front, and it opens another one, as with a welcome window. The app
     /// says that it has the keyboard, and the window list has it a little later: between two looks, for example. It gets its place all the same.
     @Test(arguments: [1, 40]) func j48AWindowIsListedBetweenTwoLooks(_ cost: Int) {
