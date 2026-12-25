@@ -91,9 +91,11 @@ fi
 out="build/release-$version"
 mkdir -p "$out"
 
-# published, draft or none
-state=$(gh release list -R "$repo" --limit 1000 --json tagName,isDraft --jq "[.[] | select(.tagName == \"$tag\") | .isDraft]
-          | if any(not) then \"published\" elif length > 0 then \"draft\" else \"none\" end")
+state_now() {  # published, draft or none
+    gh release list -R "$repo" --limit 1000 --json tagName,isDraft --jq "[.[] | select(.tagName == \"$tag\") | .isDraft]
+        | if any(not) then \"published\" elif length > 0 then \"draft\" else \"none\" end"
+}
+state=$(state_now)
 if [[ $state == published ]]; then
     echo "==> $tag is already published. Checking the Homebrew cask"
     gh release download "$tag" -R "$repo" -p "$zip" -p "$zip.sha256" -D "$out" --clobber
@@ -146,7 +148,10 @@ echo "==> Signing (scripts/sign-package.sh release)"
 cp "$work/build/release-$version/$zip" "$work/build/release-$version/$zip.sha256" "$out/"
 (cd "$out" && shasum -a 256 -c "$zip.sha256")
 
+# While this waits or signs, a push to main can let the Release workflow finish the same draft with its own ZIP, which
+# has another checksum. Two tries must not mix.
 echo "==> Uploading to the draft release"
+[[ $(state_now) == draft ]] || die "$tag changed while this ran: the Release workflow goes on with it too. Nothing more done here. Run this again to finish or check it."
 gh release upload "$tag" -R "$repo" --clobber "$out/$zip" "$out/$zip.sha256"
 check=$(mktemp -d)
 gh release download "$tag" -R "$repo" -p "$zip" -p "$zip.sha256" -D "$check"
@@ -161,6 +166,8 @@ echo "..."
 echo "Edit the draft notes at https://github.com/$repo/releases first if this release changes defaults or needs more upgrade notes."
 read -r -p "Publish WorkspaceMenu $version now? [y/N] " answer
 [[ $answer == [yY] ]] || { echo "Left as a draft. Re-run this script to publish. The next push to main publishes it too."; exit 0; }
+[[ $(state_now) == draft && $(gh release download "$tag" -R "$repo" -p "$zip.sha256" -O -) == "$(cat "$out/$zip.sha256")" ]] \
+    || die "$tag changed while this ran: the Release workflow goes on with it too. Nothing more done here. Run this again to finish or check it."
 gh release edit "$tag" -R "$repo" --draft=false --latest
 echo "Published https://github.com/$repo/releases/tag/$tag"
 update_cask

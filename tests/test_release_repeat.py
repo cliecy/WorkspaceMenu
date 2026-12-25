@@ -35,6 +35,11 @@ fail = hub / "fail"  # "release edit": this call fails once
 if fail.exists() and call.startswith(fail.read_text()):
     fail.unlink()
     sys.exit("HTTP 502")
+at = hub / "at"  # "release view": right before this call, the script `meanwhile` runs
+if at.exists() and call.startswith(at.read_text()):
+    at.unlink()
+    subprocess.run([sys.executable, hub / "meanwhile"], check=True)
+    state = json.loads((hub / "state.json").read_text())
 def opt(name, default=None):
     return a[a.index(name) + 1] if name in a else default
 def show(value):
@@ -76,7 +81,9 @@ elif a[:2] == ["release", "upload"]:
             shutil.copy(f, hub / "assets")
 elif a[:2] == ["release", "download"]:
     for i, x in enumerate(a):
-        if x == "-p":
+        if x == "-p" and opt("-O") == "-":
+            print((hub / "assets" / a[i + 1]).read_text(), end="")
+        elif x == "-p":
             to = Path(opt("-D")) / a[i + 1]
             if to.exists() and "--clobber" not in a:
                 sys.exit(f"{to} already exists")
@@ -110,6 +117,23 @@ CASK = 'cask "workspacemenu" do\n  version "%s"\n  sha256 "%s"\n\n  url "x"\nend
 
 # Everything that can fail between the signed ZIP and the published release.
 CALLS = ["release create", "push the tag", "release upload", "release download", "release edit"]
+
+# The workflow publishes 2.1.1 with a ZIP that it signed itself.
+OTHER_ZIP = '''
+import hashlib, json, os
+from pathlib import Path
+hub = Path(os.environ["HUB"])
+state = json.loads((hub / "state.json").read_text())
+for r in state["releases"]:
+    r["isLatest"] = r["tagName"] == "v2.1.1"
+    r["isDraft"] = False
+(hub / "state.json").write_text(json.dumps(state))
+folder = hub / "assets"
+folder.mkdir(parents=True, exist_ok=True)
+name = "WorkspaceMenu-2.1.1-macOS-universal.zip"
+(folder / name).write_text("the workflow's ZIP")
+(folder / (name + ".sha256")).write_text(hashlib.sha256(b"the workflow's ZIP").hexdigest() + "  " + name + "\\n")
+'''
 
 
 class Hub:
@@ -323,6 +347,26 @@ class Repeat(unittest.TestCase):
         self.assertEqual(self.hub.release_sh(answers="y\n").returncode, 0)
         self.assert_out(self.hub)
         self.assertTrue(self.hub.state["releases"][0]["body"].endswith("Edited."))
+
+    @unittest.skipUnless(shutil.which("plutil"), "release.sh needs macOS")
+    def test_the_workflow_finishes_it_while_release_sh_waits(self):
+        """A push to main lets the workflow go on with the draft of release.sh. Its ZIP has another checksum, so
+        release.sh must neither replace the published files nor give Homebrew its own checksum."""
+        def check(call):
+            hub = Hub(self)
+            (hub.root / "meanwhile").write_text(OTHER_ZIP, encoding="utf-8")
+            (hub.root / "at").write_text(call, encoding="utf-8")
+            done = hub.release_sh()
+            self.assertNotEqual(done.returncode, 0, call)
+            self.assertIn("changed while this ran", done.stderr, call)
+            zip_file = next((hub.root / "assets").glob("*.zip"))
+            self.assertEqual(zip_file.read_text(encoding="utf-8"), "the workflow's ZIP", call)
+            self.assertEqual(hub.load()["tap_prs"], [], call)
+            done = hub.release_sh()
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assert_out(hub, call)
+
+        self.each(["run download", "release view"], check)
 
     def test_a_withdrawn_release_does_not_come_back_by_itself(self):
         """Somebody deletes a bad release. The tag stays, and the next push must leave it at that."""
