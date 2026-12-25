@@ -344,7 +344,8 @@ final class RefreshOwner {
     private func isThere(_ window: Window, _ answer: RefreshRequests.Answer) {
         guard case .has(let has, _, _) = answer.windows, let status = has[window.windowId] else { return }
         let wasOut = window.lifeStatus == .dead
-        window.lifeStatus = status
+        // Its app doesn't say that it is the tab behind another one
+        window.lifeStatus = NativeTabs.shared.isLeftOut(window.windowId) ? .invisible : status
         guard wasOut, let workspace = window.nodeWorkspace else { return }
         if before[workspace.name]?.restore() == true { before[workspace.name] = nil } else { giveSpaceBack(to: window) }
         workspace.normalizeContainers()
