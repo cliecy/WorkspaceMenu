@@ -80,7 +80,10 @@ final class MacWindow: Window {
         unbindFromParent()
     }
 
-    override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
+    override func getTitle(_ cm: CancellationMode) async throws -> String {
+        if await !WindowPermission.shared.mayAsk { return "" } // WorkspaceMenu: `list-windows` also asks outside a session
+        return try await macApp.getAxTitle(windowId, cm) ?? ""
+    }
 
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == true }
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }

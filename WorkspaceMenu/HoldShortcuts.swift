@@ -495,7 +495,8 @@ protocol HoldKeyTapping: AnyObject {
 }
 
 /// Hears of the keyboard before other apps' taps can drop an event. Listen-only: it cannot change or stop one, and
-/// it never looks at which key it was. It needs no permission beyond Accessibility.
+/// it never looks at which key it was. Up to macOS 27.2 the permission to move windows covers it. From 27.3 on macOS is
+/// reported to want Input Monitoring for it as well; without that there is no tap, and the monitors do the work.
 @MainActor
 final class HoldKeyTap: HoldKeyTapping {
     enum Event {

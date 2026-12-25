@@ -10,7 +10,8 @@ var isLeftMouseButtonDown: Bool { unsafe mouseForTests?.isLeftButtonDown ?? (NSE
 func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
     try await (!window.isHiddenInCorner && // Don't allow to resize/move windows of hidden workspaces
         isLeftMouseButtonDown &&
-        (currentlyManipulatedWithMouseWindowId == nil || window.windowId == currentlyManipulatedWithMouseWindowId))
+        (currentlyManipulatedWithMouseWindowId == nil || window.windowId == currentlyManipulatedWithMouseWindowId) &&
+        WindowPermission.shared.mayRun()) // WorkspaceMenu: the next line asks the app in front
         .andAsync { @Sendable @MainActor in try await getNativeFocusedWindow(.cancellable) == window }
 }
 

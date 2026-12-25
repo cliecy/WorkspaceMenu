@@ -425,7 +425,8 @@ final class SwitchDriver {
     private static let echo: Duration = .milliseconds(300)
 
     private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool) {
-        guard let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
+        // When quitting it is tried all the same: a window in its corner has no other chance
+        guard WindowPermission.shared.mayAsk || state.hasQuit, let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
             return later { $0.tell(.answered(number, .failed)) }
         }
         outside.note(window, wanted)
@@ -459,8 +460,7 @@ final class SwitchDriver {
                         noteSize(request.window, frame?.size)
                         let isHidden = state.windows[request.window]?.ask?.goal == .hidden
                         tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
-                    case .failed, .withdrawn: tell(.answered(request.number, .failed))
-                    case .gone: tell(.answered(request.number, .gone))
+                    case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
                     // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
                     case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
@@ -587,14 +587,17 @@ final class SwitchDriver {
         var reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
         // It may be Mission Control, whose frames must not become a window's own place. The whole list tells
         if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }
-        for id in sight.sizesToAsk {
-            guard let window = windows[id] else { continue }
-            outside.askSize(window) { [self] in
-                sight.appSays(id, $0)
-                lookSoon()
+        // Without the permission no app can say it. The look that follows its return asks them
+        if WindowPermission.shared.mayAsk {
+            for id in sight.sizesToAsk {
+                guard let window = windows[id] else { continue }
+                outside.askSize(window) { [self] in
+                    sight.appSays(id, $0)
+                    lookSoon()
+                }
             }
+            if sight.hasSuspects { lookAtRest() }
         }
-        if sight.hasSuspects { lookAtRest() }
         guard let seen = reading.seenOrNil else { return tell(.looked(nil)) }
         if !isForTheseDisplays(seen) {
             takeDisplays()
@@ -658,6 +661,12 @@ final class SwitchDriver {
 
     func locked() { tell(.lock) }
     func woke() { tell(.wake) }
+    /// Apps that refused us may answer again.
+    func tryAgain() {
+        if plan == nil { return } // Nothing has been asked for yet
+        sizedFor = [:]
+        tell(.tryAgain)
+    }
 
     /// `frames` go before what the owner wants. Needs no answer on the main thread, and never takes longer than `timeout`.
     func quit(_ frames: [UInt32: CGRect], timeout: Duration) {
@@ -720,6 +729,18 @@ final class SwitchDriver {
         if it.goal == .hidden || it.isFromHome, let home = it.home { return Rect(home.frame) }
         if it.ask != nil, case .at(let frame) = it.goal { return Rect(frame) }
         return it.seen.map { Rect($0) }
+    }
+
+    /// Where it was seen last, and where it was asked to go. If it leaves the screen on its way, it can be at either.
+    func places(of id: UInt32) -> [CGRect] {
+        guard let it = state.windows[id] else { return [] }
+        let from = it.seen ?? it.ask?.from
+        let goal: CGRect? = switch it.goal {
+            case .at(let frame): frame
+            case .hidden: corners[id].map { CGRect(origin: $0.asCGPoint, size: slots[id] ?? from?.size ?? .zero) }
+            case nil: nil
+        }
+        return [from, goal].compactMap { $0 }
     }
 
     /// Its app has made it too small to work in, and nobody has asked for that.

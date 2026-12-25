@@ -73,7 +73,7 @@ final class SavedPlaces {
     private var screens: [CGRect] { globalUnsortedMonitorInfos.map(\.rect.cgRect) }
     /// The numbers of all windows on any Space. One that has closed is on none, also if its app keeps it. Nil if nobody
     /// knows, or if the engine has its own numbers.
-    private var shownWindows: Set<UInt64>? { experimentalNativeTabs ? nil : server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
+    var shownWindows: Set<UInt64>? { experimentalNativeTabs ? nil : server?.shown().flatMap { $0.isEmpty ? nil : $0 } }
     var isRunning: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     /// The apps that were launched a short while ago, whether or not they have a window yet.
     var startingApps: () -> Set<String> = {

@@ -27,6 +27,7 @@ import Common
 @MainActor func mouseMoved(to location: Point, isOverWindow: @escaping @Sendable (Point) async -> Bool?) {
     focusFollowsTask?.cancel()
     guard let token: RunSessionGuard = .isServerEnabled else { return }
+    if !WindowPermission.shared.mayRun() { return } // WorkspaceMenu: the task asks every app the mouse passes
     let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
     focusFollowsTask = Task.startUnstructured { @MainActor in
         try checkCancellation(.cancellable)

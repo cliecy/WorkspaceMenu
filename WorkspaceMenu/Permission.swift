@@ -7,16 +7,61 @@ import ApplicationServices
 /// limited to chosen apps. `AXIsProcessTrusted()` is already true when one app is allowed, but a tiling window
 /// manager has to reach every app's windows, so the check asks for all of them.
 enum Permission {
+    enum Access: Equatable {
+        case none
+        /// Only the apps the user chose, from macOS 27.3. The windows of the others could not be moved out of the way,
+        /// so tiling doesn't start.
+        case chosenApps
+        case all
+    }
+
     static var trusted: Bool { AXIsProcessTrustedWithOptions(options(prompt: false)) }
+
+    static var access: Access { access(all: trusted, any: AXIsProcessTrusted(), pane: .current) }
+
+    static func access(all: Bool, any: @autoclosure () -> Bool, pane: Pane) -> Access {
+        if all { return .all }
+        return pane == .protectionOverride && any() ? .chosenApps : .none
+    }
+
+    /// Whether an app lets WorkspaceMenu in now. macOS can go on saying yes for a while after the permission has gone. For when
+    /// there is no engine, which knows more apps.
+    static func isConfirmed() async -> Bool {
+        guard trusted else { return false }
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }.prefix(5).map(\.processIdentifier)
+        return await Task.detached {
+            apps.contains { pid in
+                let app = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(app, 0.5)
+                var role: CFTypeRef?
+                return AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success
+            }
+        }.value
+    }
 
     /// Puts WorkspaceMenu in the permission list. macOS 27.3 shows no dialog for this; the app only appears
     /// under "Recently Requested".
     static func request() { _ = AXIsProcessTrustedWithOptions(options(prompt: true)) }
 
-    /// System Settings names the pane System & App Protection Override from macOS 27.3.
-    static var protectionOverride: Bool {
-        if #available(macOS 27.3, *) { return true }
-        return false
+    /// Where System Settings keeps the permission. macOS 27.0 renamed Accessibility, and 27.3 split that pane in two:
+    /// the one called Accessibility since then is only for assistive apps.
+    enum Pane: CaseIterable {
+        case accessibility, deviceControl, protectionOverride
+
+        static var current: Pane {
+            if #available(macOS 27.3, *) { return .protectionOverride }
+            if #available(macOS 27.0, *) { return .deviceControl }
+            return .accessibility
+        }
+
+        var name: String {
+            switch self {
+            case .accessibility: return tr("Accessibility", "辅助功能")
+            case .deviceControl: return tr("Device Control and Data Access", "设备控制和数据访问")
+            case .protectionOverride: return tr("System & App Protection Override", "系统与App保护覆盖")
+            }
+        }
     }
 
     private static func options(prompt: Bool) -> CFDictionary {
@@ -28,7 +73,7 @@ enum Permission {
     /// `kAXTrustedCheckOptionTargetBundleIdentifier` and `kAXTrustedCheckTargetAllApplications`, read at run time
     /// because they are missing from SDKs before macOS 27.3. Both are nil on earlier systems.
     private static let allApplications: (key: String?, value: String?) = {
-        guard protectionOverride,
+        guard Pane.current == .protectionOverride,
               let bundle = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString)
         else { return (nil, nil) }
         func constant(_ name: String) -> String? {
@@ -37,6 +82,52 @@ enum Permission {
         }
         return (constant("kAXTrustedCheckOptionTargetBundleIdentifier"), constant("kAXTrustedCheckTargetAllApplications"))
     }()
+}
+
+/// Why WorkspaceMenu can't move windows.
+enum AccessProblem: CaseIterable {
+    case notAllowed
+    /// From macOS 27.3: the user allowed only some apps.
+    case chosenApps
+    /// Another version took this one's place on disk. macOS keeps apps from the running one until it restarts, whatever
+    /// System Settings shows.
+    case replaced
+
+    static var current: AccessProblem { of(Permission.access, isReplaced: AppFiles.replaced) }
+
+    static func of(_ access: Permission.Access, isReplaced: Bool) -> AccessProblem {
+        isReplaced ? .replaced : access == .chosenApps ? .chosenApps : .notAllowed
+    }
+}
+
+/// What the user has heard of a missing permission, from one look at it to the next.
+///
+/// macOS has been seen to say no for a moment with the permission in place. So a permission that goes while windows are
+/// managed is reported when the next look finds it missing too, or at once when a shortcut does nothing because of it. Its
+/// return is reported only if the user knew it was gone.
+struct PermissionWait: Equatable {
+    enum Message { case lost, reason }
+
+    private(set) var since: Date?
+    private(set) var isKnown = false
+    private var hasExplained = false
+
+    /// A look found it missing. Returns what to say now.
+    mutating func missing(wasManaging: Bool, now: Date) -> Message? {
+        let isFirst = since == nil, wasKnown = isKnown
+        since = since ?? now
+        isKnown = isKnown || !isFirst || !wasManaging
+        return isKnown && !wasKnown && !isFirst ? .lost : nil
+    }
+
+    /// A shortcut did nothing because of it. The first one gets the reason. After that the user knows, and the menu bar shows it.
+    mutating func shortcutRefused() -> Message? {
+        defer { (isKnown, hasExplained) = (true, true) }
+        return hasExplained ? nil : isKnown ? .reason : .lost
+    }
+
+    /// macOS can go on saying no after it was allowed. Nobody can tell from here, and a restart helps then.
+    func offersRestart(now: Date) -> Bool { since.map { now.timeIntervalSince($0) >= 10 } ?? false }
 }
 
 /// A permission the guide helps with: where it lives in System Settings, what to do there, and how to tell it is on.
@@ -61,21 +152,30 @@ enum GuidedPermission: Equatable {
         }
     }
 
-    /// Screen Recording may only work after WorkspaceMenu starts again; Apple doesn't say when, so the guide offers it.
-    var offersRestart: Bool { self == .screenRecording }
-
     /// What to do in the pane. Asking for the permission already puts WorkspaceMenu in the list, switched off, so
     /// turning it on comes first; from macOS 27.3 the Accessibility request only lists it under Recently Requested,
-    /// so there it has to be added. Both panes add an app with + below the list, which opens a file picker; before
-    /// macOS 27.3 the Accessibility list also takes a dropped app.
-    static func steps(_ permission: GuidedPermission, protectionOverride: Bool) -> String {
+    /// so there it has to be added. Both panes add an app with + below the list, which opens a file picker. On macOS 27.3
+    /// it opens a menu first, which offers the recently requested apps (one report). Before that the Accessibility list also
+    /// takes a dropped app.
+    static func steps(_ permission: GuidedPermission, pane: Permission.Pane, access: Permission.Access = .none) -> String {
         switch permission {
-        case .accessibility where protectionOverride:
-            return tr("1. Click + below the list (then Choose App… if a menu opens).\n2. Drag this icon into the window that opens, then click Add.\n3. Choose Override System Protections, confirm each item and enter your password. Tiling has to reach every app's windows.",
-                      "1. 点击列表下方的 +（如弹出菜单，再选「选取App…」）。\n2. 把这个图标拖进打开的窗口，然后点「添加」。\n3. 选择「覆盖系统保护」，逐项确认并输入密码。平铺需要控制所有 App 的窗口。")
+        case .accessibility where pane == .protectionOverride:
+            var steps = [
+                tr("Click + below the list and pick WorkspaceMenu.", "点击列表下方的 +，选择 WorkspaceMenu。"),
+                tr("If it isn't offered, choose Choose App…, drag this icon into the window that opens and click Add.",
+                   "如果没有列出，选「选取App…」，把这个图标拖进打开的窗口，再点「添加」。"),
+                // Apple's support article 149699 calls the button Bypass System Protections; the screen says Override.
+                tr("Choose Override System Protections (or Bypass System Protections), not the highlighted Choose Apps. Confirm each item and enter your password. Tiling has to reach every app's windows.",
+                   "选择「覆盖系统保护」（也可能写作「绕过系统保护」），不要选高亮的「选取App」，然后逐项确认并输入密码。平铺需要控制所有 App 的窗口。"),
+            ]
+            if access == .chosenApps {
+                steps.insert(tr("WorkspaceMenu is only allowed to control the apps you chose. Select it in the list and click − to remove it.",
+                                "目前只允许 WorkspaceMenu 控制你选取的 App。在列表里选中它，点 − 删掉。"), at: 0)
+            }
+            return steps.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n")
         case .accessibility:
-            return tr("Turn WorkspaceMenu on in the Accessibility list. If it isn't there, drag this icon into the list and turn it on.",
-                      "在「辅助功能」列表里打开 WorkspaceMenu 的开关。如果列表里没有，把这个图标拖进列表再打开开关。")
+            return tr("Turn WorkspaceMenu on in the \(pane.name) list. If it isn't there, drag this icon into the list and turn it on.",
+                      "在「\(pane.name)」列表里打开 WorkspaceMenu 的开关。如果列表里没有，把这个图标拖进列表再打开开关。")
         case .screenRecording:
             return tr("1. If WorkspaceMenu is in the list, turn it on.\n2. If it isn't, click + below the list, drag this icon into the window that opens, click Open and turn it on.",
                       "1. 如果列表里有 WorkspaceMenu，打开它的开关。\n2. 如果没有，点击列表下方的 +，把这个图标拖进打开的窗口，点「打开」后打开开关。")
@@ -84,8 +184,12 @@ enum GuidedPermission: Equatable {
 
     /// After moving from another copy (a local build, an older release) its entry stays in the list and its switch can
     /// look on without working for this one. Only then does it need removing and adding again.
-    static func oldEntry(_ permission: GuidedPermission) -> String {
+    static func oldEntry(_ permission: GuidedPermission, pane: Permission.Pane) -> String {
         switch permission {
+        // Apple describes no switch in the list of macOS 27.3: an app in it is allowed.
+        case .accessibility where pane == .protectionOverride:
+            return tr("If WorkspaceMenu is already in the list but tiling doesn't work, select it, click − to remove it, then add it again.",
+                      "如果 WorkspaceMenu 已经在列表里，平铺却不起作用，选中它点 − 删掉，再重新添加。")
         case .accessibility:
             return tr("If its switch was already on but tiling doesn't work, select WorkspaceMenu, click − to remove it, then add it again.",
                       "如果开关本来就开着，平铺却不起作用，选中 WorkspaceMenu 点 − 删掉，再重新添加。")
@@ -95,9 +199,17 @@ enum GuidedPermission: Equatable {
         }
     }
 
-    static var restartCaption: String {
-        tr("If pictures don't show right after you turn it on, restart WorkspaceMenu. Windows go back to their workspaces.",
-           "刚打开开关后如果看不到画面，请重新启动 WorkspaceMenu。窗口会回到原来的工作区。")
+    /// Screen Recording may only work after WorkspaceMenu starts again; Apple doesn't say when. For Accessibility macOS's
+    /// answer can be an old one.
+    static func restartCaption(_ permission: GuidedPermission) -> String {
+        switch permission {
+        case .accessibility:
+            return tr("If tiling doesn't go on a few seconds after you allowed it, restart WorkspaceMenu.",
+                      "如果授权几秒后平铺还没有继续，请重新启动 WorkspaceMenu。")
+        case .screenRecording:
+            return tr("If pictures don't show right after you turn it on, restart WorkspaceMenu. Windows go back to their workspaces.",
+                      "刚打开开关后如果看不到画面，请重新启动 WorkspaceMenu。窗口会回到原来的工作区。")
+        }
     }
 
     static var restartButton: String { tr("Restart WorkspaceMenu", "重新启动 WorkspaceMenu") }
@@ -107,11 +219,12 @@ enum GuidedPermission: Equatable {
         case button(String)
     }
 
-    /// What the guide shows beside the icon: the steps, the line about an old entry and, where it helps, a restart.
-    func rows(protectionOverride: Bool) -> [Row] {
-        var rows: [Row] = [.text(Self.steps(self, protectionOverride: protectionOverride), secondary: false),
-                           .text(Self.oldEntry(self), secondary: true)]
-        if offersRestart { rows += [.text(Self.restartCaption, secondary: true), .button(Self.restartButton)] }
+    /// What the guide shows beside the icon: the steps, the line about an old entry and, where it may help, a restart.
+    func rows(pane: Permission.Pane, access: Permission.Access = .none, offersRestart: Bool) -> [Row] {
+        var rows: [Row] = [.text(Self.steps(self, pane: pane, access: access), secondary: false)]
+        // Limited to chosen apps, the entry works and the steps already say to remove it.
+        if self != .accessibility || access != .chosenApps { rows.append(.text(Self.oldEntry(self, pane: pane), secondary: true)) }
+        if offersRestart { rows += [.text(Self.restartCaption(self), secondary: true), .button(Self.restartButton)] }
         return rows
     }
 }
@@ -126,23 +239,30 @@ final class PermissionGuide {
     private var panel: NSPanel?
     private(set) var shown: GuidedPermission?
     private var wanted: () -> Bool = { true }
+    private var allowed: () -> Bool = { false }
+    private var offersRestart: () -> Bool = { true }
     private var restart: (() -> Void)?
     private var timer: Timer?
+    /// What it was written for.
+    private var written: (access: Permission.Access, offersRestart: Bool) = (.none, false)
     /// System Settings was seen running since the guide opened, so its quitting closes the guide.
     private var settingsSeen = false
     /// Increments on every show, so a placement retry for an older show never moves the panel.
     private var generation = 0
 
-    /// `wanted` false closes the guide (pictures turned off); `restart` backs the restart button where there is one.
-    func show(_ permission: GuidedPermission, wanted: @escaping () -> Bool = { true }, restart: (() -> Void)? = nil) {
+    /// `wanted` false closes the guide (pictures turned off); `allowed` says when it is done, by default once macOS says
+    /// so; `restart` backs the restart button, which is there as soon as `offersRestart` says so.
+    func show(_ permission: GuidedPermission, wanted: @escaping () -> Bool = { true }, allowed: (() -> Bool)? = nil,
+              offersRestart: @escaping () -> Bool = { true }, restart: @escaping () -> Void) {
         let panel = self.panel ?? make()
         self.panel = panel
         shown = permission
         self.wanted = wanted
+        self.allowed = allowed ?? { permission.allowed }
+        self.offersRestart = offersRestart
         self.restart = restart
         settingsSeen = false
-        panel.contentView = Self.content(for: permission, target: self, action: #selector(restartPressed))
-        panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
+        fill(panel, permission, Permission.access, offersRestart())
         generation += 1
         place(panel, generation: generation, attempts: 10)
         panel.orderFrontRegardless()
@@ -150,6 +270,13 @@ final class PermissionGuide {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
+    }
+
+    private func fill(_ panel: NSPanel, _ permission: GuidedPermission, _ access: Permission.Access, _ offersRestart: Bool) {
+        written = (access, offersRestart)
+        panel.contentView = Self.content(for: permission, access: access, offersRestart: offersRestart, target: self,
+                                         action: #selector(restartPressed))
+        panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
     }
 
     /// Closes the guide, or only when it shows this permission.
@@ -166,12 +293,15 @@ final class PermissionGuide {
     }
 
     private func check() {
-        guard let shown, panel?.isVisible == true else { return close() }
+        guard let shown, let panel, panel.isVisible else { return close() }
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty
         settingsSeen = settingsSeen || running
-        if Self.shouldClose(allowed: shown.allowed, wanted: wanted(), settingsRunning: running, settingsSeen: settingsSeen) {
-            close()
+        if Self.shouldClose(allowed: allowed(), wanted: wanted(), settingsRunning: running, settingsSeen: settingsSeen) {
+            return close()
         }
+        // The user chose some apps, which takes other steps from here, or macOS has said no for a while.
+        let now = (access: Permission.access, offersRestart: offersRestart())
+        if shown == .accessibility, now != written { fill(panel, shown, now.access, now.offersRestart) }
     }
 
     @objc private func restartPressed() {
@@ -239,9 +369,9 @@ final class PermissionGuide {
         return panel
     }
 
-    /// The icon to drag, the steps, the line about an old entry and, where it helps, a restart.
-    static func content(for permission: GuidedPermission, target: AnyObject?, action: Selector?,
-                        protectionOverride: Bool = Permission.protectionOverride) -> NSView {
+    /// The icon to drag, the steps, the line about an old entry and, where it may help, a restart.
+    static func content(for permission: GuidedPermission, access: Permission.Access, offersRestart: Bool, target: AnyObject?,
+                        action: Selector?) -> NSView {
         let icon = AppIconDragView()
         icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.toolTip = tr("Drag into the list in System Settings", "拖进系统设置里的列表")
@@ -254,7 +384,7 @@ final class PermissionGuide {
             label.widthAnchor.constraint(equalToConstant: 320).isActive = true
             return label
         }
-        let rows: [NSView] = permission.rows(protectionOverride: protectionOverride).map { row in
+        let rows: [NSView] = permission.rows(pane: .current, access: access, offersRestart: offersRestart).map { row in
             switch row {
             case .text(let string, let secondary): return text(string, secondary: secondary)
             case .button(let title):

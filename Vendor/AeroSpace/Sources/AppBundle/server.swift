@@ -106,7 +106,7 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
 @MainActor
 private func runSocketCommand<T>(_ command: any Command, _ token: RunSessionGuard, body: @MainActor () async throws -> T) async throws -> T {
     if command.onlyReads { return try await body() }
-    let result = try await runLightSession(.socketServer(command.args), token, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, body: body)
+    let result = try await runCommandSession(.socketServer(command.args), token, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, body: body)
     await SwitchDriver.shared.focusSent() // Who asked may type next
     return result
 }
