@@ -858,7 +858,7 @@ struct RestartTest {
         try await bench.finish()
     }
 
-    enum Way: CaseIterable { case shortcut, click, dock }
+    enum Way: CaseIterable { case shortcut, click, dock, panel }
 
     /// Once the user has gone to another workspace, what opens there is theirs. Only an app that was already starting then
     /// surely wasn't started there.
@@ -883,6 +883,7 @@ struct RestartTest {
             case .shortcut: bench.command("workspace 8"); try await bench.settle()
             case .click: bench.click(bench["web"])
             case .dock: bench.chooseApp(of: bench["web"])
+            case .panel: FocusOwner.shared.choose(bench["web"])
         }
         try await bench.onePass()
         let front = way == .shortcut ? "8" : "7"
