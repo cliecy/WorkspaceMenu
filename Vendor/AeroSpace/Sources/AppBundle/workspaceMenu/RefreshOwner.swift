@@ -92,6 +92,7 @@ final class RefreshOwner {
     func request(_ subject: RefreshRequests.Subject, _ event: RefreshSessionEvent, _ time: RefreshRequests.Time = .now) {
         guard TrayMenuModel.shared.isEnabled else { return }
         self.event = event
+        if case .app(let pid) = subject, case .ax(kAXUIElementDestroyedNotification) = event { FocusOwner.shared.somethingClosed(in: pid) }
         requests.request(subject, time, now: now)
         step()
     }
@@ -251,7 +252,11 @@ final class RefreshOwner {
             for window in windows[pid] ?? [] {
                 switch doubts.find(window.windowId, in: answer, now: now) {
                     case .there:
-                        (closings[window.windowId], goneSince[window.windowId]) = (nil, nil)
+                        if closings.removeValue(forKey: window.windowId) != nil {
+                            FocusOwner.shared.staysOpen(window)
+                            unsettled.inDoubt.insert(pid) // What its app has said about the keys meanwhile wasn't listened to: "Save?" can be a window
+                        }
+                        goneSince[window.windowId] = nil
                         isThere(window, answer)
                     case .out where keepsPlace(window, answer), .gone where keepsPlace(window, answer): unsettled.inDoubt.insert(pid)
                     case .out:
@@ -296,17 +301,22 @@ final class RefreshOwner {
 
     /// The `close` command must never reach a window that the user doesn't mean. Pressed again before the last window has gone, it would
     /// close the one beside it, and right after another tab has come to the front the one behind that. It closes nothing then.
-    func mayClose(_ window: Window) -> Bool {
+    /// `isNamed`: the command says which one.
+    func mayClose(_ window: Window, isNamed: Bool = false) -> Bool {
         let pressed = FocusTurn.current?.time ?? now // An app that is slow can hold up the command for longer than the limit
         for (id, closing) in closings where id == window.windowId || closing.heir == window.windowId {
-            if pressed < closing.since + Self.closingLimit, closing.overAt.map({ pressed < $0 }) ?? true { return false }
+            if pressed < closing.overAt ?? closing.since + Self.closingLimit { return false }
         }
-        if FocusTurn.current?.wasThere(window) == false { return false }
+        if !isNamed, let turn = FocusTurn.current, !turn.wasThere(window) || !turn.isInFront(window) { return false }
         return window.app.isHidden || window.parent is MacosMinimizedWindowsContainer || NativeTabs.shared.isShown(window.windowId)
     }
 
+    /// A command has told its app to close it, and the app has said neither that it is gone nor that it stays.
+    func isStillClosing(_ id: OpaqueWindowId) -> Bool { closings[id].map { $0.overAt == nil } ?? false }
+
     /// `close`: the window counts as closed at once, unless another tab may take its place. If its app refuses, it comes back to it.
     func closing(_ window: Window, isAppQuitting: Bool = false) {
+        if window.parent is MacosPopupWindowsContainer { return } // It has no place, and no keys to hand on
         let id = window.windowId
         doubts.closing(id, now: now)
         FocusOwner.shared.closing(window)

@@ -1351,9 +1351,9 @@ final class PassBench {
     // MARK: What the engine does
 
     @discardableResult
-    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false,
+    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false, closes: Bool = false,
                  _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
-        start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body) }
+        start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, closes: closes, body: body) }
     }
 
     private func start(_ what: String, _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
@@ -1390,7 +1390,7 @@ final class PassBench {
         let number = wishes
         let command = parseCommand(raw).cmdOrDie
         FocusOwner.shared.usedShortcut()
-        return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { [self] in
+        return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { [self] in
             log.add(.runs(raw))
             let clicked = wish?.window, place = clicked?.nodeWorkspace
             let places = Dictionary(uniqueKeysWithValues: windows.map { (ObjectIdentifier($0), $0.nodeWorkspace) })
@@ -1565,7 +1565,7 @@ final class PassBench {
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
         if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
-        if isHeard { FocusOwner.shared.pressed(isCommand: true) }
+        if isHeard { (typedAt, _) = (clock.now, FocusOwner.shared.pressed(isCommand: true)) }
         mac.bringToFront(window)
     }
 
@@ -1715,6 +1715,9 @@ final class PassBench {
             FocusOwner.shared.commandChanged(isDown: false)
         }
     }
+
+    /// Tab with Command kept down. Nobody hears of it.
+    func pressTab() { typedAt = clock.now }
 
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
     func pressCmdH(saysSoAfter delay: Int = 0) {
