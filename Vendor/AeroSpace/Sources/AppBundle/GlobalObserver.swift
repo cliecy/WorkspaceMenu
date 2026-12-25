@@ -124,7 +124,10 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
-            guard let token: RunSessionGuard = .isServerEnabled else { return }
+            guard let token: RunSessionGuard = .isServerEnabled else {
+                Task.startUnstructured { @MainActor in try await resetManipulatedWithMouseIfPossible() } // The pause began while a window was in the hand
+                return
+            }
             let startedOnDesktop = pressedDesktop
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession

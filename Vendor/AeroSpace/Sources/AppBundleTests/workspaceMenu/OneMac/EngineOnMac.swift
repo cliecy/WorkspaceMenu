@@ -323,10 +323,10 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
     func buttonUp() {
-        guard TrayMenuModel.shared.isEnabled else { return }
+        let isEnabled = TrayMenuModel.shared.isEnabled
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
-            RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp)
+            if isEnabled { RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp) }
         }
     }
 

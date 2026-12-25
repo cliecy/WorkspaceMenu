@@ -1525,10 +1525,10 @@ import Testing
         }
     }
 
-    /// 45, seed 3703. With the other hand on the shortcut for the pause. Nobody hears then that the window is let go: it counts as held
-    /// until the next click, and stays in view on every workspace.
+    /// 45, seed 3703. With the other hand on the shortcut for the pause. The window is let go all the same, and doesn't stay in view on every
+    /// workspace.
     @Test(arguments: [true, false]) func j45ADragEndsWhilePaused(_ isFree: Bool) {
-        on(world([usual, usual], [w(0, 1, isFree ? free : nil), w(1, 2)]), known: "45: a drag that ends during a pause goes on") { run in
+        on(world([usual, usual], [w(0, 1, isFree ? free : nil), w(1, 2)])) { run in
             run.does("grab -1 60 60")
             run.pauses()
             run.does("wait 300; letGo; wait 500; resume; wait 1500; workspace 2; wait 1500")
