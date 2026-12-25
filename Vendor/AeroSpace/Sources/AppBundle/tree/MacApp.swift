@@ -118,11 +118,17 @@ final class MacApp: AbstractApp {
             (refreshObs, notices.filter { $0 != kAXMainWindowChangedNotification || experimentalNativeTabs }),
         ]
         let needed = try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
-        guard !experimentalNativeTabs, case .succ(let subscriptions) = needed, !subscriptions.isEmpty else { return needed }
-        // On its own: one refusal or late answer takes back everything that was asked for together. An app without it is managed all the same
-        switch try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, [(refreshObs, [kAXMainWindowChangedNotification])]) {
-            case .succ(let more): return .succ(subscriptions + more)
-            case .timeout: return .succ(subscriptions)
+        if experimentalNativeTabs { return needed }
+        return try withExtra(needed) { try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, [(refreshObs, [kAXMainWindowChangedNotification])]) }
+    }
+
+    /// WorkspaceMenu: asked for on its own, because one refusal or late answer takes back everything that was asked for together. An app
+    /// without the extra notice is managed all the same.
+    static func withExtra<T>(_ needed: ResOrTimeout<[T]>, _ ask: () throws -> ResOrTimeout<[T]>) rethrows -> ResOrTimeout<[T]> {
+        guard case .succ(let all) = needed, !all.isEmpty else { return needed }
+        return switch try ask() {
+            case .succ(let more): .succ(all + more)
+            case .timeout: needed
         }
     }
 
