@@ -13,7 +13,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 |---|---|---|
 | start | opens 6 test apps on up to 4 empty workspaces, two per display if there are, then looks at every workspace once | 20 s |
 | `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already | 90 s |
-| `burst` | 50 quick bursts with the real shortcuts, each judged 2.5 s after its last key | 150 s |
+| `burst` | 50 quick bursts with the real shortcuts, Option let go between the keys, and 30 with Option held down, in rows of their own; each judged 2.5 s after its last key. Then Option twice, 1 s, Option twice again, 3 times: an assistant's window that this opens and closes may change nothing | 250 s |
 | `keys` | F20, which types nothing, every 15 ms during 20 switches: which test window gets it; 5 times on an empty workspace | 30 s |
 | `move` | test windows moved with and without following, a free one, one closed, one that opens while a program asks `list-windows` every 70 ms; the chat app coming forward 0.3 s after a key and later; a click | 90 s |
 | `load` | `switch` again while 8 cores are busy | 90 s |
@@ -29,16 +29,19 @@ With two displays every row says which one it is about, each is judged by its ow
 - It checks that WorkspaceMenu runs before every shortcut, and that it answers before every burst.
 - No Cmd-Tab is pressed, because it could bring up any app: `move` brings a test app forward through the system instead, as a click in the Dock does.
 - It never closes, moves or resizes a window that isn't its own. Its apps open on a workspace that is in front and empty.
-- It reads no window titles. Colours come from a stream with only the test apps and WorkspaceMenu in it; 12 single points per display are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
+- It reads no window titles, only the names WorkspaceMenu gives its own overlays. Colours come from a stream with only the test apps, WorkspaceMenu and the wallpaper in it; 12 single points per display are read and the picture is dropped. While that runs, macOS shows its recording dot. Without the permission this check is "not measured", and no question comes up.
+- Option is never left down: it is let go at every end and stop, and by itself after 3 s.
 - At the end, also after a stop, it ends the apps it started by their process ids and brings back the workspaces and the window from before. If WorkspaceMenu is paused or closed at that moment because of `life`, it is resumed or started first. After a person's touch it only switches back if a test workspace is still in front. The apps also end by themselves when the gate is gone.
 
 ## Reading the table
 
 - Numbers are the checks of the switching plan. Two numbers are the median and the value 95 of 100 stay under.
 - What passed stands in one line per group; `table-full.md` has every row.
-- "a to b" is a range. Under load the recorder is sometimes held up, and what it sees next happened somewhere in that pause. A check fails only if even the lower end is over the limit, and is "not measured" if the limit lies inside the range. A switch is left out only if one pause hides all of it. Where only a pause shorter than one picture leaves room for a bare desktop, the check passes.
+- "a to b" is a range. Under load the recorder is sometimes held up, and what it sees next happened somewhere in that pause. A check fails only if even the lower end is over the limit, and is "not measured" if the limit lies inside the range. A switch is left out only if one pause hides all of it. 
 - "too few" or "(few)" passed, but with fewer switches than the check asks for. "not measured" is never a pass.
 - Expected places are what each workspace showed on its first visit, so a window that is already wrong then is only mentioned below the table.
+- **Bare desktop** is decided by the colours: a point shows the wallpaper's own colour, which is read once per display at the start. Other people's windows are not in the pictures, so over them the list of windows has to have no window at that point as well. What only the list suggests stands in the line "possible by the window list", which never fails. Recordings from before the wallpaper was in the pictures have black in its place.
+- **Covers**: a window of WorkspaceMenu over the display for longer than 4.5 s is not the cover of a switch but was left there; it fails with its name and layer. "WorkspaceMenu Motion" is always in the list, also with nothing drawn, so only the colours say when it is used, and not to the millisecond.
 - With a cover over the display, checks 1, 2 and 4 are judged as somebody in front of it sees them: what happens under the cover counts when it goes. Check 3 is then the time under the cover.
 - The test apps are plain AppKit apps. A pass on them says nothing certain about Slack, Chrome, QQ or WeChat; the rows about the owner's windows do.
 

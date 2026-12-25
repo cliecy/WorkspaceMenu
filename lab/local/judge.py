@@ -6,19 +6,48 @@ import analyse
 from analyse import middle, p95
 
 MOST_COVER = 4500
+AT_REST = "WorkspaceMenu Motion"  # The slide overlay stays in the list with nothing drawn; only the colours say when it is used
 
 
 def covers(events, end):
-    """[(on, off)]: when the window manager's own cover lay over the display."""
-    out, on = [], None
+    """[(on, off, which window)]: when a window of the window manager itself lay over the display."""
+    out, on = [], {}
     for e in events:
-        if e["e"] == "cover":
+        if e["e"] == "cover" and e.get("name") != AT_REST:
+            key = e["d"], e.get("w")
             if e["on"]:
-                on = e["t"]
-            elif on is not None:
-                out.append((on, e["t"]))
-                on = None
-    return out + ([(on, end)] if on is not None else [])
+                on.setdefault(key, (e["t"], f"'{e['name']}' (layer {e['layer']})" if e.get("name") else f"a window without a name (layer {e['layer']})" if "layer" in e else "its name was not recorded"))
+            elif key in on:
+                since, name = on.pop(key)
+                out.append((since, e["t"], name))
+    return sorted(out + [(since, end, name) for since, name in on.values()])
+
+
+SHORTEST_COVER = 0.06  # s; pictures follow the window list by up to two of them, which is no cover yet
+
+
+def drawn_covers(shown, steps, scene, blank, frame):
+    """[(on, off, name)] by colour: where a point shows something that is neither the empty desktop nor the test window
+    that is there by the list, something lies on top."""
+    colours = {i: w["color"] for i, w in scene["windows"].items() if w.get("color")}
+    out = []
+    for a, b, c in shown:
+        state = analyse.at(steps, a)
+        strange = 0
+        for i, point in enumerate(scene["points"]):
+            there = [colours[w] for w, rect in state.items() if w in colours and analyse.covers(rect, point)]
+            strange += blank[i] is not None and not is_blank(c[i], blank[i]) and not any(max(abs(x - y) for x, y in zip(c[i], k)) <= 12 for k in there)
+        if strange * 4 >= len(scene["points"]):
+            if out and a - out[-1][1] <= 1.5 * frame:
+                out[-1][1] = b
+            else:
+                out.append([a, b])
+    return [(a, b, "seen by its colours") for a, b in out if b - a >= SHORTEST_COVER]
+
+
+def standing(cover):
+    """Whether this is no cover of a switch but a window that was left there."""
+    return (cover[1] - cover[0]) * 1000 > MOST_COVER
 
 
 def under(cover, t):
@@ -53,7 +82,7 @@ def compact(events, start):
                 state.pop(str(w), None)
             state |= e["w"]
         elif e["e"] in ("front", "top", "seen", "cover"):
-            last[e["e"]] = e
+            last[e["e"], e.get("d"), e.get("w") if e["e"] == "cover" else None] = e
     return [{"t": start - 1, "e": "win", "w": state, "gone": []}, *sorted(last.values(), key=lambda e: e["t"]), *rest]
 
 
@@ -104,8 +133,7 @@ def elsewhere(events, scene, w, d):
     bare = analyse.uncovered(steps, w["start"], w["end"], display["points"], whole=False)
     if bare:
         during.append(f"desktop bare for {bare} ms")
-    if any(c[1] > w["start"] for c in covers(on(events, d), w["end"])):
-        during.append("a cover came up")
+    during += [f"a cover came up: {c[2]}" for c in scene["covers"][d] if w["start"] < c[0] < w["end"] and not standing(c)]
     return during, atend
 
 
@@ -145,18 +173,72 @@ def bare_bounds(steps, start, end, points, before):
             if had and not has:
                 open_since = (p, t)
             elif has and not had and open_since:
-                surely.append((open_since[1], p))
-                maybe.append((open_since[0], t))
+                surely.append((open_since[1], p, point))
+                maybe.append((open_since[0], t, point))
             elif has and had and not has & had:
-                maybe.append((p, t))
+                maybe.append((p, t, point))
             had = has
-    def length(spans):
-        total, reached = 0, start
-        for a, b in sorted(spans):
-            total += max(0, b - max(a, reached))
-            reached = max(reached, b)
-        return round(total * 1000, 1)
-    return length(surely), length(maybe)
+    return surely, maybe
+
+
+def length(spans):
+    """ms that the spans cover together."""
+    total, reached = 0, 0
+    for a, b, *_ in sorted(spans):
+        total += max(0, b - max(a, reached))
+        reached = max(reached, b)
+    return round(total * 1000, 1)
+
+
+def is_blank(color, blank):
+    return bool(color) and blank is not None and max(abs(x - y) for x, y in zip(color, blank)) <= 8
+
+
+def pictures(events, start, end):
+    """[(from, to, colours)] of one display."""
+    seen = [e for e in events if e["e"] == "seen" and e["t"] <= end]
+    return [(max(a["t"], start), b, a["c"]) for a, b in zip(seen, [e["t"] for e in seen[1:]] + [end]) if b > start]
+
+
+def bare_by_colour(shown, surely, maybe, points, blank, frame, own, cover, start, end):
+    """(ms for sure, whether more is possible). What the pictures show decides about each moment in which the window list
+    leaves room for a bare desktop:
+    - something is drawn at that point in every picture of that moment: not bare
+    - the empty desktop is drawn there, and the list has no window there for longer than one picture: bare
+    - else: possible. The owner's windows are not in the pictures, so there the empty desktop alone proves nothing.
+    Between test apps the pictures alone are enough."""
+    sure, possible = [], False
+    index = {tuple(p): i for i, p in enumerate(points)}
+    for a, b, point in maybe:
+        i = index[tuple(point)]
+        # What happens between two pictures is only seen in the next one
+        following = next((t for t, _, _ in shown if a < t <= a + frame + 0.002), None)
+        since = following if following is not None else a
+        if since >= b:
+            since = a if following is None else None
+        looks = [] if since is None else [(max(x, since), min(y, b)) for x, y, c in shown if y > since and x < b and is_blank(c[i], blank[i])]
+        if not looks:
+            continue
+        certain = next(((x, y) for x, y, q in surely if q == point and x >= a and y <= b), (0, 0))
+        if certain[1] - certain[0] > frame:
+            sure += [(max(x, certain[0]), min(y, certain[1])) for x, y in looks if min(y, certain[1]) > max(x, certain[0])]
+        elif b - a > frame:
+            possible = True
+    if own and shown:
+        lit = [i for i in range(len(points)) if own(shown[0][2][i]) and own(shown[-1][2][i])]
+        sure += [(x, y) for x, y, c in shown if any(is_blank(c[i], blank[i]) for i in lit)]
+    # The cover itself shows an empty desktop: a gap between two pages is over in one picture. Only where neither page has a hole.
+    for a, b, _ in cover:
+        run = None
+        for x, y, c in shown + [(end, end, None)]:
+            empty = c and x >= a + frame and y <= b and sum(is_blank(k, blank[i]) for i, k in enumerate(c)) * 4 >= len(points)
+            if empty and run is None:
+                run = x
+            elif not empty and run is not None:
+                if x - run > 1.5 * frame:
+                    sure.append((run, x))
+                run = None
+    return length(sure), possible
 
 
 def switch(events, app_events, scene, w):
@@ -172,7 +254,19 @@ def switch(events, app_events, scene, w):
     events = on(everything, d)
     app_events = [e for e in app_events if e["t"] <= w["end"]]
     raw = analyse.switch(events, app_events, scene, w["go"], w["end"], w["to"], w["start"])
-    cover = [c for c in covers(events, w["end"]) if c[1] > w["start"]]
+    if "covers" not in scene:
+        scene["covers"] = [covers(on(everything, n), w["end"]) for n in range(len(scene["displays"]))]
+    frame, shown_colours = 1 / display["hz"], []
+    blank = scene["blank"].get(str(d)) if "blank" in scene else [[0, 0, 0]] * len(scene["points"])  # Older recordings had no wallpaper in the pictures
+    if not blank:
+        scene["eyes"] = False
+    cover = [(a, min(b, w["end"]), name) for a, b, name in scene["covers"][d] if b > w["start"] and a < w["end"] and not standing((a, b))]
+    by_colour = False
+    if scene.get("eyes"):
+        shown_colours = pictures(events, w["start"], w["end"])
+        if not cover:
+            cover = drawn_covers(shown_colours, analyse.timeline(events, scene["windows"]), scene, blank, frame)
+            by_colour = bool(cover)
     r = analyse.switch(lifted(events, cover), app_events, scene, w["go"], w["end"], w["to"], w["start"]) if cover else raw
     r["display"], r["hz"] = d, display["hz"]
     look = looks(events, w["go"])
@@ -187,9 +281,18 @@ def switch(events, app_events, scene, w):
     seen_first = span(min(x["shown"] for x in arrived)) if arrived else None
     r["together"] = between(span(max(x["placed"] for x in arrived)), seen_first) if len(arrived) > 1 else None  # One window is always together
     r["old_after"] = between(span(r["old_gone"]), seen_first) if r["old_gone"] is not None and seen_first else None
-    seen = lifted(events, cover)
+    seen = events if shown_colours else lifted(events, cover)  # The colours know themselves what lay on top
     p_of = lambda t: w["go"] + span(round((t - w["go"]) * 1000, 1))[0] / 1000
-    r["bare_span"] = bare_bounds(analyse.timeline(seen, scene["windows"]), w["start"], w["end"], scene["points"], p_of)
+    spans = bare_bounds(analyse.timeline(seen, scene["windows"]), w["start"], w["end"], scene["points"], p_of)
+    r["bare_span"] = (length(spans[0]), length(spans[1])) if spans else None  # By the window list alone
+    r["bare_sure"], r["bare_maybe"] = None, bool(spans) and r["bare_span"][1] > frame * 1000
+    if scene.get("eyes"):
+        ends = [analyse.at(analyse.timeline(events, scene["windows"]), t) for t in (w["start"], w["end"])]
+        whole = len(analyse.resting(ends, scene["points"])) == len(scene["points"])
+        lab = lambda c: any(max(abs(x - y) for x, y in zip(c, k)) <= 40 for k in scene["colors"]) if c else False
+        if shown_colours:
+            r["bare_sure"], r["bare_maybe"] = bare_by_colour(shown_colours, *(spans or ([], [])), scene["points"], blank, frame,
+                                                             lab if w.get("group", "own") != "owner" else None, cover if scene.get("wallpaper") and whole else [], w["start"], w["end"])
     r["slide_unsure"] = [role for role, x in r["windows"].items() if x["shown"] is not None and x["steps"] < 2 and x["shown"] - span(x["shown"])[0] > HIDES_A_SLIDE]
     # In front means this window, not just its app
     focus = scene["workspaces"][w["to"]]["focus"]
@@ -203,12 +306,12 @@ def switch(events, app_events, scene, w):
         frames = analyse.timeline(events, mine)
         base = analyse.at(frames, w["start"])
         moved = next((t for t, state in frames if t > w["start"] and state != base), None)
-        inside = [e for e in events if e["e"] == "seen" and under(cover, e["t"])]
-        lab = lambda c: bool(c) and max(c) > 40
-        r["cover"] = {"longest": round(max(b - a for a, b in cover) * 1000), "count": len(cover), "in_time": moved is None or cover[0][0] <= moved + 0.001,
-                      "drawn": all(lab(c) for e in inside for c in e["c"]) if inside and scene.get("eyes") else None}
-    if not scene.get("eyes"):
-        r["seen_bare"] = None
+        drawn = None
+        if scene.get("eyes") and shown_colours:
+            inside = [c for a, b, _ in cover for x, y, c in shown_colours if y > a + frame * 1.5 and x < b - frame]
+            drawn = all(any(blank[i] is not None and not is_blank(k, blank[i]) for i, k in enumerate(c)) for c in inside) if inside else None
+        r["cover"] = {"longest": round(max(b - a for a, b, _ in cover) * 1000), "count": len(cover), "by_colour": by_colour,
+                      "in_time": moved is None or cover[0][0] <= moved + 0.001, "drawn": drawn}
     other = [elsewhere(everything, scene, w, n) for n in range(len(scene["displays"])) if n != d]
     r["other"] = [f for during, atend in other for f in during + atend] if other else None
     r["other_end"] = [f for _, atend in other for f in atend]
@@ -216,7 +319,7 @@ def switch(events, app_events, scene, w):
     if w.get("kind") == "focus":  # The workspace was visible already: nothing may move anywhere
         frames = analyse.timeline(everything, scene["windows"])
         base = analyse.at(frames, w["start"])
-        r["moved"] = any(state != base for t, state in frames if w["start"] < t <= w["end"]) or any(e["e"] == "cover" and e["on"] and e["t"] > w["start"] for e in everything)
+        r["moved"] = any(state != base for t, state in frames if w["start"] < t <= w["end"]) or any(w["start"] < c[0] < w["end"] and not standing(c) for some in scene["covers"] for c in some)
     r["wrong_ws"] = w.get("model", w["to"]) != w["to"]
     r["ok"] = r["ok"] and not r["wrong_ws"] and not r["other_end"]
     return {**w, **r}
@@ -264,10 +367,8 @@ def switch_rows(found, title, need, hz=60):
     if not found:
         return []
     of = len(found)
-    bare = [w["bare_span"] for w in seen if w["bare_span"] is not None]
-    # Bare for sure fails. Perhaps bare for less than one picture passes: nobody can have seen more than one.
-    sure, perhaps = [b for b in bare if b[0] > 0], [b for b in bare if not b[0] and b[1] > frame]
-    longest = max(sure or perhaps, key=lambda b: b[1], default=None)
+    bare = [w["bare_sure"] for w in seen if w["bare_sure"] is not None]
+    perhaps = [w for w in seen if w["bare_maybe"] and not w["bare_sure"]]
     kinds = {}
     for w in seen:
         for role, x in w["windows"].items():
@@ -277,10 +378,9 @@ def switch_rows(found, title, need, hz=60):
                 k[1] += 1
     slid = ", ".join(f"{k} {a} of {b}" for k, (a, b) in sorted(kinds.items()) if a)
     late = lambda key: [w[key] for w in seen]
-    pixels = [w["seen_bare"] for w in seen if w["seen_bare"] is not None]
     a = {"group": title}
     rows = [
-        count(f"1 Bare desktop, {title}", "0", len(sure), len(bare), need, f", longest {text(*longest)} ms" if longest else "", len(perhaps), **a),
+        count(f"1 Bare desktop, {title}", "0", sum(b > 0 for b in bare), len(bare), need, f", longest {max(bare):g} ms" if any(bare) else "", **a),
         count(f"2 Slides, {title}", "0", sum(k for k, _ in kinds.values()), sum(k for _, k in kinds.values()), need, f" ({slid})" if slid else "", sum(len(w["slide_unsure"]) for w in seen), **a),
         times(f"3 First new window, {title}", late("first"), 65, 100, need, **a),
         times(f"4 New ones together, {title}", late("together"), 60, 60, need // 3, "95 % 60 ms", **a),
@@ -290,14 +390,20 @@ def switch_rows(found, title, need, hz=60):
         count(f"9 Hidden windows seen, or shown ones in a corner, {title}", "0", sum(bool(w["left_over"] or w["in_corner"]) for w in found), of, need, **a),
         count(f"- Place, size or order wrong, {title}", "0", sum(bool(w["off"]) for w in found), of, need, **a),
     ]
-    if any(w["group"] == "own" for w in found):
-        rows.insert(1, count(f"1 Bare desktop by colour, {title}", "0", sum(b > 0 for b in pixels), len(pixels), need, f", longest {max(pixels):g} ms" if any(pixels) else "", **a))
-    if any(w["cover"] for w in found):
-        c = [w["cover"] for w in found if w["cover"]]
-        drawn = [x["drawn"] for x in c if x["drawn"] is not None]
-        rows += [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in c), of, need, **a),
+    if perhaps:
+        most = max((w["bare_span"] or (0, 0) for w in perhaps), key=lambda x: x[1])
+        rows.insert(1, [f"1 Bare desktop possible by the window list, {title}", f"{len(perhaps)} of {len(seen)}, longest {text(*most)} ms", "only a hint", "info", title])
+    listed = [w["cover"] for w in found if w["cover"] and not w["cover"]["by_colour"]]
+    if listed:
+        drawn = [x["drawn"] for x in listed if x["drawn"] is not None]
+        longest = max(x["longest"] for x in listed)
+        rows += [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a),
                  count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a),
-                 [f"12 Longest cover, {title}", f"{max(x['longest'] for x in c)} ms", f"{MOST_COVER} ms", "FAIL" if max(x["longest"] for x in c) > MOST_COVER else "pass", title]]
+                 [f"12 Longest cover, {title}", f"{longest} ms", f"{MOST_COVER} ms", "FAIL" if longest > MOST_COVER else "pass", title]]
+    # Pictures say that something lay on top, but not to the millisecond since when, so this is no judgement
+    coloured = [w["cover"]["longest"] for w in found if w["cover"] and w["cover"]["by_colour"]]
+    if coloured:
+        rows.append([f"12 Slide or blur seen by its colours, {title}", f"{len(coloured)} of {of}, median {middle(coloured):g} ms, longest {max(coloured)} ms", "only a hint", "info", title])
     if len(seen) < of:
         rows.append([f"- Hidden whole by one pause of the recorder, {title}", f"{of - len(seen)} of {of}", "left out above", "info", title])
     return rows
@@ -306,6 +412,10 @@ def switch_rows(found, title, need, hz=60):
 def rows(raw):
     """All rows of one run. `raw` is what gate.py writes."""
     out, displays = [], raw["displays"]
+    for d, some in enumerate(raw.get("covers", [])):
+        for a, b, name in [c for c in some if standing(c)][:4]:
+            # Without a name it may be the slide overlay at rest
+            out.append([f"12 A window stays over display {d + 1}: {name}", f"{b - a:.0f} s", f"{MOST_COVER / 1000:g} s", "FAIL" if name.startswith("'") else "info", "covers"])
     by = lambda part, group=None: [w for w in raw["switches"] if w["part"] == part and (group is None or w["group"] == group)]
     several = len(displays) > 1
     for part, more in (("switch", ""), ("load", " under load")):
@@ -326,13 +436,17 @@ def rows(raw):
             out.append(times(f"D The same: window in front{more}", [w["window_front"] for w in jumps], 60, 100, 10, **a))
     if "burst" in raw["parts"]:
         found, a = by("burst", "burst"), {"group": "bursts"}
+        held = [w for w in found if w.get("held")]
         for name in dict.fromkeys(w["burst"] for w in found):
             some = [w for w in found if w["burst"] == name]
             out.append(count(f"6 Last key wins, {name}", "0 wrong", sum(not w["ok"] for w in some), len(some), 1, **a))
-        out.append(count("6 Last key wins, all", "0 wrong", sum(not w["ok"] for w in found), len(found), 50, **a))
+        tapped = [w for w in found if not w.get("held")]
+        out.append(count("6 Last key wins, all", "0 wrong", sum(not w["ok"] for w in tapped), len(tapped), 50, **a))
+        if held:
+            out.append(count("6 Last key wins, all, Option held", "0 wrong", sum(not w["ok"] for w in held), len(held), 30, **a))
         if several:
             out.append(count("6 The other display after a burst", "0 wrong", sum(bool(w["other_end"]) for w in found), len(found), 50, **a))
-    return out + [[*r, "other parts"][:5] for r in raw.get("rows", [])]
+    return out + [[*r[:4], (r[4:] or [""])[0] or "other parts"] for r in raw.get("rows", [])]
 
 
 def table(label, now, other=None, then=None, short=True):

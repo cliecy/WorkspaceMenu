@@ -6,10 +6,12 @@ import gate, judge
 
 SCREEN, AREA = [0, 0, 1000, 800], [0, 30, 1000, 770]
 A, B = 1, 2
-SCENE = {"displays": [{"screen": SCREEN, "area": AREA, "points": [(500, 400)], "hz": 60}], "colors": [[200, 0, 0], [0, 0, 200]], "eyes": True,
+SCENE = {"displays": [{"screen": SCREEN, "area": AREA, "points": [(500, 400)], "hz": 60}], "colors": [[200, 0, 0], [0, 0, 200]], "eyes": False,
          "windows": {A: {"pid": 11, "role": "a", "silent": False}, B: {"pid": 12, "role": "b", "silent": False}},
          "workspaces": {"1": {"windows": {A: [0, 30, 1000, 770]}, "tiled": [], "focus": A, "display": 0},
                         "2": {"windows": {B: [0, 30, 1000, 770]}, "tiled": [], "focus": B, "display": 0}}}
+# With pictures: the first app is red, the second blue
+SEEN = {**SCENE, "eyes": True, "windows": {A: {**SCENE["windows"][A], "color": [200, 0, 0]}, B: {**SCENE["windows"][B], "color": [0, 0, 200]}}}
 # A second display to the right, with window 3 on workspace 3 in view and window 4 on workspace 4 hidden
 FAR, FAR_OUT = [1000, 30, 800, 570], [1799, 599, 800, 570]
 TWO = {**SCENE, "displays": [*SCENE["displays"], {"screen": [1000, 0, 800, 600], "area": [1000, 30, 800, 570], "points": [(1400, 300)], "hz": 120}],
@@ -82,15 +84,64 @@ class Judging(unittest.TestCase):
         bad = recording([(0.02, A, OUT), (0.06, B, [300, 30, 1000, 770]), (0.07, B, [100, 30, 1000, 770]), (0.08, B, IN)])
         self.assertGreater(judged(bad)["partly_bare"], 0)
         cover = [{"t": 10.01, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[90, 90, 90]]}]
-        r = judged(sorted(bad + cover, key=lambda e: e["t"]))
-        self.assertEqual((r["bare_span"], r["slides"], r["first"]), ((0, 0), 0, (52, 60)))
-        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "in_time": True, "drawn": True})
+        r = judged(bad + cover, SEEN)
+        self.assertEqual((r["bare_sure"], r["bare_maybe"], r["slides"], r["first"]), (0, False, 0, (52, 60)))
+        self.assertEqual(judged(bad + cover)["bare_span"], (0, 0))  # Without pictures the list alone says so
+        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "in_time": True, "drawn": True})
 
     def test_a_cover_that_comes_late_or_draws_nothing_fails(self):
         cover = [{"t": 10.05, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[0, 0, 0]]}]
-        r = judged(sorted(recording([(0.02, A, OUT), (0.1, B, IN)]) + cover, key=lambda e: e["t"]))
+        r = judged(recording([(0.02, A, OUT), (0.1, B, IN)]) + cover, SEEN)
         self.assertEqual((r["cover"]["in_time"], r["cover"]["drawn"]), (False, False))
         self.assertGreater(r["partly_bare"], 0)  # Between the first write and the cover
+
+    def test_each_display_keeps_its_own_cover(self):
+        # Both went up and down long before: neither may look as if it was still there
+        old = [{"t": 2 + d / 10 + (0 if up else 1), "e": "cover", "d": d, "w": 90 + d, "on": up, "name": "WorkspaceMenu Blur", "layer": 2} for d in (0, 1) for up in (True, False)]
+        events = judge.compact(sorted(recording(GOOD) + BOTH + old, key=lambda e: e["t"]), 9.5)
+        self.assertEqual([judge.covers(judge.on(events, d), 12) for d in (0, 1)], [[], []])
+        r = judged(recording(GOOD) + BOTH + old, TWO)
+        self.assertEqual((r["cover"], r["other"]), (None, []))
+        # The same for colours: one display's picture does not replace the other's
+        seen = [{"t": 2 + d, "e": "seen", "d": d, "c": [[d, d, d]]} for d in (0, 1)]
+        self.assertEqual([e["d"] for e in judge.compact(seen, 9.5) if e["e"] == "seen"], [0, 1])
+
+    def test_a_window_left_on_the_screen_is_named(self):
+        blur = {"t": 1, "e": "cover", "d": 0, "w": 90, "on": True, "name": "WorkspaceMenu Blur", "layer": 2}
+        rest = {**blur, "w": 91, "name": judge.AT_REST}
+        found = judge.covers([blur, rest], 90)
+        self.assertEqual(found, [(1, 90, "'WorkspaceMenu Blur' (layer 2)")])
+        out = judge.rows({"covers": [found], "displays": [{}], "switches": [], "parts": []})
+        self.assertEqual(out[0][0::3][:2], ["12 A window stays over display 1: 'WorkspaceMenu Blur' (layer 2)", "FAIL"])
+        # And it is not taken for the cover of every switch
+        bare = recording([(0.02, A, OUT), (0.06, B, IN)]) + [{"t": 10.025, "e": "seen", "d": 0, "c": [[0, 0, 0]]}, {"t": 10.065, "e": "seen", "d": 0, "c": [[0, 0, 200]]}]
+        r = judged(bare + [blur, rest], {**SEEN, "covers": [found]})
+        self.assertIsNone(r["cover"])
+        self.assertGreater(r["bare_sure"], 0)
+
+    def test_colours_decide_about_a_bare_desktop(self):
+        gap = recording([(0.02, A, OUT), (0.1, B, IN)])
+        wall, scene = [30, 90, 60], {**SEEN, "blank": {"0": [[30, 90, 60]]}, "wallpaper": True}
+        picture = lambda t, c: {"t": 10 + t, "e": "seen", "d": 0, "c": [c]}
+        drawn = [picture(0.022, [120, 120, 120]), picture(0.105, [0, 0, 200])]
+        for group in ("own", "owner"):
+            r = judged(gap + drawn, scene, group=group)  # The slide was drawn there all the time
+            self.assertEqual((r["bare_sure"], r["bare_maybe"]), (0, False), group)
+            r = judged(gap + [picture(0.022, wall), picture(0.105, [0, 0, 200])], scene, group=group)
+            self.assertGreater(r["bare_sure"], 50, group)
+        # Without pictures of that display nothing is said for sure
+        r = judged(gap + drawn, {**SEEN, "blank": {}})
+        self.assertEqual((r["bare_sure"], r["bare_maybe"]), (None, True))
+        names = {"names": {}}
+        out = {x[0]: x for x in judge.switch_rows([{**r, **names}], "g", 1)}
+        self.assertEqual((out["1 Bare desktop, g"][3], out["1 Bare desktop possible by the window list, g"][3]), ("not measured", "info"))
+
+    def test_a_slide_that_only_the_colours_show(self):
+        slide = [{"t": 10 + t, "e": "seen", "d": 0, "c": [c]} for t, c in ((0.02, [120, 120, 120]), (0.2, [0, 0, 200]))]
+        r = judged(recording(GOOD) + slide, SEEN)
+        self.assertEqual((r["cover"]["longest"], r["cover"]["by_colour"]), (180, True))
+        # When it came is not known to the millisecond, so nothing is judged by it
+        self.assertFalse([x for x in judge.switch_rows([{**r, "names": {}}], "g", 1) if x[0].startswith("12") and x[3] != "info"])
 
     def test_a_workspace_pulled_back_is_wrong(self):
         back = recording(GOOD + [(0.5, A, IN), (0.52, B, OUT)])
@@ -202,9 +253,18 @@ class FakeTool(gate.Tool):
         m = self.mac
         m.log.append(line)
         p = line.split("\t" if "\t" in line else " ")
-        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1]}.get(p[0])
+        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1]}.get(p[0])
         if tag:
             self.events.append({"t": self.t(), "e": "go", "tag": tag})
+        if p[0] == "hold":
+            m.held = p[1] == "on"
+        if p[0] == "key":
+            m.keys.append(m.held)
+        if p[0] == "tap" and m.overlay:
+            m.open = not m.open
+            self.events.append({"t": self.t(), "e": "above", "w": [999] if m.open else []})
+            if m.overlay == "bad":
+                m.go("6")
         if p[0] == "probe" and self.top:
             m.said.append({"t": self.t(), "e": "typed", "w": self.top, "v": "probe"})
         if p[0] == "click":
@@ -274,9 +334,10 @@ esac; done
 class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
-    def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False):
+    def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good"):
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
+        self.overlay, self.open, self.held, self.keys = overlay, False, False, []
         self.shown = ["6"] if len(displays) == 1 else ["1", "6"]
         self.windows = {100 + i: (ws, 900 + i, f"App{i}") for i, ws in enumerate(["1", "2", "3", "4", "9", "6"])}
 
@@ -390,11 +451,16 @@ class Flow(unittest.TestCase):
             real = [w for w in g.switches if w["kind"] == "switch"]
             self.assertEqual(sum(w["group"] == "own" for w in real), 64)
             self.assertGreaterEqual(sum(w["group"] == "owner" for w in real), 42)
-            self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 50)
+            self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 80)
+            self.assertEqual(sum(bool(w.get("held")) for w in g.switches), 30)
+            self.assertFalse(mac.held or mac.open)
+            self.assertIn("4-3-2-1-9, 40 ms, Option held | 0 of 10 | 0 wrong | pass", (g.out / "table-full.md").read_text())
             said += (g.out / "table-full.md").read_text()
             self.assertIn("6 Last key wins, all | 0 of 50 | 0 wrong | pass", said)
             self.assertNotIn("**FAIL**", said, said)
             self.assertNotIn("Wrong at the end", said)
+            self.assertIn("6 Last key wins, all, Option held | 0 of 30 | 0 wrong | pass", said)
+            self.assertIn("An overlay opened with Option twice and closed again changes nothing | 0 of 3 | 0 wrong | pass", said)
             for line in ("8 Started again: every window in its place", "7 A click on the other window counts", "5 On an empty workspace nobody gets the key"):
                 self.assertIn(line, said)
             if len(displays) == 2:
@@ -408,6 +474,20 @@ class Flow(unittest.TestCase):
         _, stopped, said = self.run_gate(Mac(PAIR), ["energy"])
         self.assertIsNone(stopped)
         self.assertRegex(said, r"13 WindowServer at rest \| .* % of a core, \d+ MB \|.*\| info")
+
+    def test_an_overlay_that_moves_the_workspace_is_found(self):
+        _, _, said = self.run_gate(Mac(overlay="bad"), ["burst"])
+        self.assertRegex(said, r"An overlay opened .* \| [1-3] of [1-3] \| 0 wrong \| \*\*FAIL\*\*")
+        _, _, said = self.run_gate(Mac(overlay=None), ["burst"])
+        self.assertRegex(said, r"An overlay opened .* \| – \| 0 wrong \| not measured")
+
+    def test_option_is_let_go_when_somebody_comes_back(self):
+        real = FakeTool.both
+        said = []
+        FakeTool.both = lambda tool, line: said.append(line)
+        self.addCleanup(setattr, FakeTool, "both", real)
+        self.run_gate(Mac(touched_at=5), ["burst"])
+        self.assertEqual(said[0], "hold off")
 
     def test_a_late_app_that_wins_is_found(self):
         _, _, said = self.run_gate(Mac(stubborn=False), ["move"])

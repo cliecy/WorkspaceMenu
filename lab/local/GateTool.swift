@@ -4,13 +4,14 @@
 //   gatetool order         the same for what is slow to read: the order of the windows, a cover, colours
 //   gatetool burn <pid>    keeps one core busy until that process ends
 // Commands: "track <window> ..." the windows to look at, "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
+// "hold on|off" keeps Option down between keys (let go by itself after 3 s and at the end), "tap <tag>" presses Option alone twice,
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
 // "assist <pid>" plays the second program that switches AXEnhancedUserInterface on after every activation,
 // "points <display> x,y ..." where colours are read, counted from its corner, "quit".
-// It never reads a window title. Colours come from a stream that contains the lab's own apps and the window manager's
-// cover only; single points of it are read and the picture is dropped.
+// It reads no window titles, only what the window manager calls its own overlays. Colours come from a stream that contains
+// the lab's own apps, the window manager and the wallpaper only; single points of it are read and the picture is dropped.
 import AppKit
 import ApplicationServices
 import ScreenCaptureKit
@@ -93,14 +94,16 @@ func frontPid() -> pid_t? {
     return pid
 }
 
-struct Seen { let id: Int, pid: Int, layer: Int, alpha: Double, rect: CGRect, on: Bool }
-/// Front to back. Titles are not asked for.
+struct Seen { let id: Int, pid: Int, layer: Int, alpha: Double, rect: CGRect, on: Bool, name: String }
+let restingOverlay = "WorkspaceMenu Motion"  // Always there, lets clicks through
+/// Front to back. Only the window manager's own windows get a name; nobody else's title is looked at.
 func list(_ options: CGWindowListOption) -> [Seen] {
-    (CGWindowListCopyWindowInfo([options, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
+    let wm = Int(shared.wm)
+    return (CGWindowListCopyWindowInfo([options, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
         guard let id = w["kCGWindowNumber"] as? Int, let pid = w["kCGWindowOwnerPID"] as? Int, let b = w["kCGWindowBounds"] as? NSDictionary,
               let r = CGRect(dictionaryRepresentation: b) else { return nil }
         return Seen(id: id, pid: pid, layer: w["kCGWindowLayer"] as? Int ?? 0, alpha: w["kCGWindowAlpha"] as? Double ?? 1, rect: r,
-                    on: (w["kCGWindowIsOnscreen"] as? Bool) ?? false)
+                    on: (w["kCGWindowIsOnscreen"] as? Bool) ?? false, name: pid == wm ? w["kCGWindowName"] as? String ?? "" : "")
     }
 }
 func ordinary(_ s: Seen) -> Bool { s.layer == 0 && s.rect.width > 80 && s.rect.height > 80 }
@@ -166,7 +169,7 @@ func watchPlaces() {
 /// What only the whole list of windows says: which are on screen, which one is on top, whether a cover is up. It takes
 /// several ms, so a process of its own does it and the places are never late because of it.
 func watchOrder() {
-    var top = -1, cover: Set<Int> = [], off: Set<Int> = []
+    var top = -1, cover: Set<[Int]> = [], off: Set<Int> = [], above: Set<Int> = []
     regularly(0.008, "order") { t, p in
         let shown = list(.optionOnScreenOnly), ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
         let away = shared.tracked.subtracting(ids)
@@ -175,13 +178,20 @@ func watchOrder() {
             off = away
         }
         let wm = Int(shared.wm), own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
+        var now: Set<[Int]> = []
         for (d, display) in shared.displays.enumerated() {
-            let covered = own.contains { let part = $0.rect.intersection(display); return !part.isNull && part.width * part.height > 0.6 * display.width * display.height }
-            if covered != cover.contains(d) {
-                if covered { cover.insert(d) } else { cover.remove(d) }
-                emit(["t": t, "p": p, "e": "cover", "d": d, "on": covered])
+            for w in own {
+                let part = w.rect.intersection(display), key = [d, w.id]
+                guard !part.isNull, part.width * part.height > 0.6 * display.width * display.height else { continue }
+                now.insert(key)
+                if !cover.contains(key) { emit(["t": t, "p": p, "e": "cover", "d": d, "w": w.id, "on": true, "name": w.name, "layer": w.layer]) }
             }
         }
+        for key in cover.subtracting(now) { emit(["t": t, "p": p, "e": "cover", "d": key[0], "w": key[1], "on": false]) }
+        cover = now
+        // Panels and overlays of other programs: only that they are there
+        let others = Set(shown.filter { $0.pid != wm && $0.layer > 0 && $0.alpha > 0.05 && $0.rect.width > 80 && $0.rect.height > 40 }.map(\.id))
+        if others != above { above = others; emit(["t": t, "p": p, "e": "above", "w": others.sorted()]) }
         if let pid = frontPid() {
             var w = shown.first { ordinary($0) && $0.pid == Int(pid) }?.id
             // Some helpers have the keyboard with a window of one point. Then the topmost real window beside it counts.
@@ -198,20 +208,24 @@ func watchOrder() {
 
 final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let lock = NSLock(), index: Int
-    var points: [(Int, Int)] = [], last = "", stream: SCStream?, tries = 0, wanted = false, seeing = false
+    var points: [(Int, Int)] = [], last = "", stream: SCStream?, tries = 0, turn = 0, wanted = false, seeing = false, wallpaper = false
     init(_ index: Int) { self.index = index }
     func begin() async {
-        lock.withLock { wanted = true; tries = 0 }
-        await start()
+        let turn = lock.withLock { () -> Int in wanted = true; tries = 0; self.turn += 1; return self.turn }
+        await start(turn)
     }
-    func start() async {
+    func start(_ turn: Int) async {
+        guard lock.withLock({ wanted && self.turn == turn }) else { return }
         // Asking without the permission would bring up the system's question, so this only looks whether it is there.
         guard CGPreflightScreenCaptureAccess() else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no permission"]) }
+        var made: SCStream?
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             let area = shared.displays[index], programs = shared.own.union([shared.wm])
             guard let display = content.displays.first(where: { $0.frame == area }) else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no display"]) }
-            let apps = content.applications.filter { programs.contains($0.processID) }
+            // The wallpaper has a program of its own. Not the Finder: its desktop shows file names.
+            let behind = content.applications.filter { $0.bundleIdentifier == "com.apple.wallpaper.agent" }
+            let apps = content.applications.filter { programs.contains($0.processID) } + behind
             let c = SCStreamConfiguration()
             c.width = display.width; c.height = display.height
             c.pixelFormat = kCVPixelFormatType_32BGRA
@@ -221,36 +235,43 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
             c.queueDepth = 6
             let s = SCStream(filter: SCContentFilter(display: display, including: apps, exceptingWindows: []), configuration: c, delegate: self)
             try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "eyes", qos: .userInteractive))
-            guard lock.withLock({ () -> Bool in if wanted { stream = s }; return wanted }) else { return }
+            guard lock.withLock({ () -> Bool in
+                guard wanted, self.turn == turn else { return false }
+                stream = s; wallpaper = !behind.isEmpty
+                return true
+            }) else { return }
+            made = s
             try await s.startCapture()
-        } catch { lost(error) }
+        } catch { lost(error, made, turn) }
     }
     func stop() async {
-        let s = lock.withLock { wanted = false; seeing = false; defer { stream = nil }; return stream }
+        let s = lock.withLock { wanted = false; turn += 1; seeing = false; defer { stream = nil }; return stream }
         try? await s?.stopCapture()
         emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "switched off"])
     }
     /// macOS cuts such a stream off now and then, also while it starts. A few more tries, each said in the recording.
-    func lost(_ error: Error) {
-        let again = lock.withLock { () -> Bool in
+    /// Both the start and the stream itself can say so; only the first counts, or two streams would run afterwards.
+    func lost(_ error: Error, _ of: SCStream?, _ turn: Int) {
+        let next = lock.withLock { () -> Bool? in
+            guard self.turn == turn, of == nil || stream === of else { return nil }
             seeing = false; last = ""; stream = nil; tries += 1
             return wanted && tries < 8
         }
+        guard let again = next else { return }
         emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "\((error as NSError).domain) \((error as NSError).code)", "again": again])
-        if again { Task { try? await Task.sleep(for: .milliseconds(300)); await start() } }
+        if again { Task { try? await Task.sleep(for: .milliseconds(300)); await start(turn) } }
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        guard lock.withLock({ self.stream === stream }) else { return }
-        lost(error)
+        lost(error, stream, lock.withLock { turn })
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         // It works from its first picture on, not from the moment macOS says so
-        let (points, first) = lock.withLock { () -> ([(Int, Int)], Bool) in
-            guard self.stream === stream, buffer.imageBuffer != nil else { return ([], false) }
+        let (points, first, wallpaper) = lock.withLock { () -> ([(Int, Int)], Bool, Bool) in
+            guard self.stream === stream, buffer.imageBuffer != nil else { return ([], false, false) }
             defer { seeing = true }
-            return (self.points, !seeing)
+            return (self.points, !seeing, self.wallpaper)
         }
-        if first { emit(["t": now(), "e": "eyes", "d": index, "ok": true]) }
+        if first { emit(["t": now(), "e": "eyes", "d": index, "ok": true, "wallpaper": wallpaper]) }
         guard !points.isEmpty, let image = buffer.imageBuffer else { return }
         CVPixelBufferLockBaseAddress(image, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
@@ -276,22 +297,38 @@ func post(_ e: CGEvent?) {
 /// Not sent, but no reason to stop: a build that puts another app in front is a finding.
 func skip(_ tag: String, _ why: String) { emit(["t": now(), "e": "unsent", "tag": tag, "why": why]) }
 func refuse(_ tag: String, _ why: String) { emit(["t": now(), "e": "refused", "tag": tag, "why": why]) }
-func press(_ code: CGKeyCode, option: Bool) {
-    let source = CGEventSource(stateID: .hidSystemState)
-    func key(_ k: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
-        let e = CGEvent(keyboardEventSource: source, virtualKey: k, keyDown: down)
-        e?.flags = flags
-        post(e)
+func key(_ k: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+    let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: k, keyDown: down)
+    e?.flags = flags
+    post(e)
+}
+let handLock = NSLock()
+var held = 0, holds = 0  // Which hold is on, 0 for none
+func hold(_ down: Bool, only: Int? = nil) {
+    handLock.withLock {
+        guard down != (held != 0), only == nil || only == held else { return }
+        if down { holds += 1 }
+        held = down ? holds : 0
+        key(58, down, down ? .maskAlternate : [])
+        let this = held
+        if down { DispatchQueue.global().asyncAfter(deadline: .now() + 3) { hold(false, only: this) } }  // Never left down on somebody's Mac
     }
-    if option { key(58, true, .maskAlternate) }
-    key(code, true, option ? .maskAlternate : [])
-    key(code, false, option ? .maskAlternate : [])
-    if option { key(58, false, []) }
+}
+func press(_ code: CGKeyCode, option: Bool) {
+    handLock.withLock {
+        let own = option && held == 0
+        if own { key(58, true, .maskAlternate) }
+        key(code, true, option ? .maskAlternate : [])
+        key(code, false, option ? .maskAlternate : [])
+        if own { key(58, false, []) }
+    }
 }
 func click(_ p: CGPoint, _ tag: String) {
     // Whatever is drawn on top there has to be ours
-    guard let s = list(.optionOnScreenOnly).first(where: { $0.alpha > 0 && $0.rect.contains(p) }), shared.own.contains(pid_t(s.pid)) else {
-        return skip(tag, "another program's window is there")
+    let there = list(.optionOnScreenOnly).first { $0.alpha > 0 && $0.rect.contains(p) && $0.name != restingOverlay }
+    guard let there, shared.own.contains(pid_t(there.pid)) else {
+        let program = there.flatMap { NSRunningApplication(processIdentifier: pid_t($0.pid))?.localizedName } ?? "an unknown program"
+        return skip(tag, there.map { "a window of \(program) (layer \($0.layer)) is on top there" } ?? "no window is there")
     }
     emit(["t": now(), "e": "go", "tag": tag])
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
@@ -330,6 +367,12 @@ func record(hands: Bool) {
                 guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[2], "the window manager is not running"); break }
                 emit(["t": now(), "e": "go", "tag": p[2]])
                 press(CGKeyCode(UInt16(p[1])!), option: true)
+            case "hold":
+                guard p[1] == "off" || (shared.wm != 0 && kill(shared.wm, 0) == 0) else { refuse("hold", "the window manager is not running"); break }
+                hold(p[1] == "on")
+            case "tap":
+                emit(["t": now(), "e": "go", "tag": p[1]])
+                for _ in 0..<2 { hold(true); usleep(40_000); hold(false); usleep(80_000) }
             case "probe":
                 guard p.count > 2 || frontPid().map({ shared.own.contains($0) }) == true else { skip(p[1], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[1]])
@@ -355,10 +398,11 @@ func record(hands: Bool) {
             case "points":
                 let e = eyes[Int(p[1])!]
                 e.lock.withLock { e.points = p.dropFirst(2).map { let c = $0.split(separator: ","); return (Int(c[0])!, Int(c[1])!) }; e.last = "" }
-            case "quit": exit(0)
+            case "quit": hold(false); exit(0)
             default: break
             }
         }
+        hold(false)
         exit(0)  // The driver is gone
     }.start()
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) {

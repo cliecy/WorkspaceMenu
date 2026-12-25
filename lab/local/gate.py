@@ -138,6 +138,7 @@ class Gate:
         self.places = {}   # workspace: what it shows when all is well
         self.own_ws, self.owner_ws, self.where = [], [], {}
         self.shown, self.display_of, self.displays = {}, {}, []  # What each display shows now, and which one a workspace belongs to
+        self.blank = {}
         self.eyes = self.paused = self.down = False
 
     # ---- the window manager
@@ -277,6 +278,31 @@ class Gate:
             self.learn(ws)
         self.known = {w for p in self.places.values() for w in p["windows"]}
         self.tool.track(self.known)
+        if self.info["pictures"]:
+            self.see_wallpaper()
+
+    def see_wallpaper(self):
+        """The colour of every point where no test app is, once per display: on a workspace without one. Other people's
+        windows are not in the pictures, so an empty workspace is only the first choice."""
+        t, self.blank = self.tool, {}
+        for d in range(len(self.displays)):
+            here = [ws for ws in self.display_of if self.display_of[ws] == d and ws not in self.own_ws and ws in CODES]
+            ws = next((ws for ws in here if ws not in self.owner_ws), next(iter(here), None))
+            if not ws:
+                self.notes.append(f"Colours: display {d + 1} has no workspace without a test app, so its wallpaper is not known and check 1 is not measured there.")
+                continue
+            self.cli("workspace", ws)
+            t.quiet(clock(), 0.6, 0.4, 2)
+            seen = next((e["c"] for e in reversed(t.events) if e["e"] == "seen" and e["d"] == d), None)
+            if not seen:
+                self.notes.append(f"Colours: no picture of display {d + 1} came, so check 1 is not measured there.")
+                continue
+            # Where the wallpaper looks like a test app the two cannot be told apart
+            clear = [c if c and all(max(abs(x - y) for x, y in zip(c, k)) > 60 for _, k in APPS.values()) else None for c in seen]
+            if None in clear:
+                self.notes.append(f"Colours: {clear.count(None)} of {len(clear)} points on display {d + 1} are left out, the wallpaper looks like a test app there.")
+            if any(clear):
+                self.blank[str(d)] = clear
 
     def start_app(self, name, ws, every=0.3, must=True):
         """Whether the window manager took the window. It is asked `every` so many seconds."""
@@ -365,6 +391,7 @@ class Gate:
         for helper in self.helpers:
             helper.kill()
         try:
+            t.both("hold off")
             t.both("blind")
         except OSError:
             pass
@@ -419,15 +446,23 @@ class Gate:
 
     # ---- the parts
 
-    def go(self, path, how, part, group, gap=0.0, least=0.55, still=0.3, **more):
+    def go(self, path, how, part, group, gap=0.0, least=0.55, still=0.3, held=False, **more):
         """Asks for these workspaces `gap` seconds apart, waits until all is still and keeps what analyse needs."""
-        t, tags, due = self.tool, [], clock()
+        t, tags = self.tool, []
+        if held:  # Option stays down from before the first key until after the last
+            t.tell("hold on")
+            t.sleep(0.06)
+        due = clock()
         for ws in path:
             while clock() < due:
                 time.sleep(0.001)
             due += gap
             tags.append(t.tag())
             t.tell(f"key {CODES[ws]} {tags[-1]}" if how == "key" else "\t".join(["run", tags[-1], self.command, "workspace", ws]))
+        if held:
+            t.sleep(0.04)
+            t.tell("hold off")
+            more["held"] = True
         start, go = t.when("go", tags[0])["t"], t.when("go", tags[-1])["t"]
         before = dict(self.shown)
         for ws in path:
@@ -490,7 +525,7 @@ class Gate:
                     self.visit(self.shown[(d + 1) % len(self.displays)])
                 self.go([ws], "key" if ws in ours else "cli", part, "own" if ws in ours else "owner")
 
-    def part_burst(self, count=50):
+    def part_burst(self, count=50, held=30):
         ours = [ws for ws in self.own_ws if ws in self.places]
         # Two of the same display where there are two, so both have to change
         a, b = next(((x, y) for x in ours for y in ours if x != y and self.display_of[x] == self.display_of[y]), ours[:2])
@@ -506,14 +541,53 @@ class Gate:
         rest = count - sum(s[3] for s in sorts)
         sorts += [("own a-b-c, 60 ms", [a, b, c], 0.06, rest // 3), ("own a-b-a, 60 ms", [a, b, a], 0.06, rest // 3),
                   ("own back and forth, 90 ms", [a, b, a, b], 0.09, rest - 2 * (rest // 3))]
+        # The same with Option held down all the time. Letting go of it between the keys can open what listens to Option twice.
+        some = [("4-3-2-1-9, 40 ms", list("43219"), 0.04, 10)] if usable("43219") else []
+        some += [("1-2-3, 60 ms", list("123"), 0.06, 5), ("1-2-1, 60 ms", list("121"), 0.06, 5)] if usable("123") else []
+        rest = held - sum(s[3] for s in some)
+        some += [("own a-b-a, 60 ms", [a, b, a], 0.06, rest // 2), ("own back and forth, 90 ms", [a, b, a, b], 0.09, rest - rest // 2)]
+        sorts = [(*s, False) for s in sorts] + [(f"{s[0]}, Option held", *s[1:], True) for s in some]
         turn = [s for i in range(max(s[3] for s in sorts)) for s in sorts if i < s[3]]  # Mixed, so one bad minute hits all sorts
-        for name, path, gap, _ in turn:
+        for name, path, gap, _, hold in turn:
             self.answers()  # Right before keys are pressed over the owner's windows
-            w = self.go(path, "key", "burst", "burst", gap, least=2.5, still=0, burst=name)
+            w = self.go(path, "key", "burst", "burst", gap, least=2.5, still=0, held=hold, burst=name)
             w["model"] = self.current()
             if w["model"] != path[-1] or any(self.hidden(self.tool.rects.get(i, [0, 0, 0, 0])) for ws in self.shown.values() if ws in self.places for i in self.places[ws]["windows"]):
                 for ws in [*(ws for ws in self.shown.values() if ws != path[-1]), path[-1]]:
                     self.visit(ws)
+
+        self.overlay(a)
+
+    def overlay(self, ws):
+        """Option twice opens an assistant's window on some Macs, and twice again closes it. Neither may change anything."""
+        t, tries = self.tool, []
+        above = lambda: set(next((e["w"] for e in reversed(t.events) if e["e"] == "above"), []))
+        for _ in range(3):
+            self.visit(ws)
+            self.answers()
+            before, front, top, rects, start = above(), t.front, t.top, dict(t.rects), clock()
+            tag = t.tag()
+            t.tell(f"tap {tag}")
+            t.when("go", tag)
+            t.sleep(1)
+            opened, bad = above() - before, self.faults(ws)
+            t.tell(f"tap {t.tag()}")
+            t.sleep(1.2)
+            bad += self.faults(ws)
+            known = {w: x["app"] for p in self.places.values() for w, x in p["windows"].items()}
+            bad += [f"{known[int(w)]} moved" for e in list(t.events) if e["e"] == "win" and e["t"] > start for w, v in e["w"].items()
+                    if int(w) in known and int(w) in rects and list(v[1:5]) != list(rects[int(w)])]
+            if (t.front, t.top) != (front, top):
+                bad.append("another window has the keyboard afterwards")
+            left = opened & above()
+            if left:
+                bad.append("the overlay did not close")
+            tries.append(list(dict.fromkeys(bad)) if opened or bad else None)
+            if left:
+                break
+        if None in tries:
+            self.notes.append("Option twice opened no window, so what an overlay does was not tried.")
+        self.tally("6 An overlay opened with Option twice and closed again changes nothing", tries, 3)
 
     # ---- smaller tools of the parts below
 
@@ -606,7 +680,7 @@ class Gate:
             go = t.when("go", tag)["t"]
             t.sleep(0.25)
             got = [name for name in self.pids for e in self.read(name) if e["e"] == "typed" and e["t"] >= go]
-            tries.append([f"{got[0]} on a hidden workspace got the key"] if got else ["an app with only hidden windows was in front"] if t.front in others else [])
+            tries.append([f"{got[0]} on {'the other display' if self.lab_ws(got[0]) in self.shown.values() else 'a hidden workspace'} got the key"] if got else ["an app with only hidden windows was in front"] if t.front in others else [])
         self.tally("5 On an empty workspace nobody gets the key", tries, 5)
         for n in [*beside, "slider"]:
             self.cli("move-node-to-workspace", "--window-id", self.windows[n], there)
@@ -724,6 +798,8 @@ class Gate:
             t.tell(f"click {x + width * 0.85:.0f} {y + height / 2:.0f} {tag}")
             t.sleep(1)
             sent = any(e["e"] == "go" and e["tag"] == tag for e in t.events[-300:])
+            if not sent:
+                self.notes.append("The click was not made: " + next((e["why"] for e in t.events[-300:] if e["e"] == "unsent" and e["tag"] == tag), "no answer") + ".")
             clicked.append(self.faults(c) + (["the clicked window is not on top"] if t.top != w["mate"] else []) if sent else None)
             self.cli("focus", "--window-id", self.places[c]["focus"])
             self.settle()
@@ -856,6 +932,8 @@ class Gate:
         self.begin()
         scene = self.scene()
         scene["eyes"] = self.info["pictures"]
+        scene["blank"] = self.blank
+        scene["wallpaper"] = any(e.get("wallpaper") for e in self.tool.events if e["e"] == "eyes")
         self.scenes.append(scene)
         for part in self.parts:
             print(f"{part} …", flush=True)
@@ -875,16 +953,18 @@ def report(folder):
     """Judges a raw.json (again), and puts the last run of another label beside it."""
     raw = json.loads((folder / "raw.json").read_text())
     for s in raw["scenes"]:  # JSON has no numbers as keys
+        for w in s["windows"].values():
+            w["color"] = APPS[w["role"]][1] if w["role"] in APPS else None
         s["windows"] = {int(w): v for w, v in s["windows"].items()}
         for p in s["workspaces"].values():
             p["windows"] = {int(w): v for w, v in p["windows"].items()}
-    judged = []
+    judged, last = [], raw["events"][-1]["t"]
+    raw["covers"] = [judge.covers(judge.on(raw["events"], d), last) for d in range(len(raw["scenes"][-1]["displays"]))]
     for w in raw["switches"]:
         if w["group"] == "way":
             continue
         scene = raw["scenes"][w["scene"]]
-        if w["group"] != "own" or not judge.watching(raw["events"], scene["workspaces"][w["to"]]["display"], w["start"], w["end"]):  # Colours are only read where every window is ours
-            scene = {**scene, "eyes": False}
+        scene = {**scene, "covers": raw["covers"], "eyes": scene["eyes"] and judge.watching(raw["events"], scene["workspaces"][w["to"]]["display"], w["start"], w["end"])}
         names = {v["role"]: v["role"].rsplit(" ", 1)[0] if v["silent"] else v["role"] for v in scene["windows"].values()}
         judged.append({**judge.switch(raw["events"], raw["apps"], scene, w), "names": names})
     rows = judge.rows({**raw, "switches": judged, "displays": raw["scenes"][-1]["displays"]})
@@ -900,7 +980,7 @@ def report(folder):
     (folder / "table-full.md").write_text(judge.table(raw["label"], rows, other, then, short=False) + "\n")
     text += [judge.table(raw["label"], rows, other, then), ""]
     text += [f"- Display {i + 1}: {d['name']}, {d['screen'][2]:.0f}x{d['screen'][3]:.0f}, {d['hz']} Hz" for i, d in enumerate(raw["info"]["displays"])]
-    text += [f"- {n}" for n in raw["notes"]]
+    text += [f"- {n}" for n in dict.fromkeys(raw["notes"])]
     for of, what in (("places", "where the windows are"), ("order", "their order and covers"), (None, "everything")):
         rate = [e for e in raw["events"] if e["e"] == "rate" and e.get("of") == of]
         if rate:
@@ -912,9 +992,9 @@ def report(folder):
     touched = [w for w in judged if w["other"] and w["kind"] == "switch" and w["group"] != "burst"]
     if touched:
         text += ["", f"Changes on the other display ({len(touched)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}: {'; '.join(w['other'][:4])}" for w in touched[:25]]]
-    shown = [w for w in judged if w["group"] != "burst" and w["measured"] and (w["bare_span"] and w["bare_span"][0] or w["slides"])]
+    shown = [w for w in judged if w["group"] != "burst" and w["measured"] and (w["bare_sure"] or w["slides"])]
     if shown:
-        text += ["", f"Bare or sliding ({len(shown)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}, display {w['display'] + 1}: bare {judge.text(*w['bare_span'] or (0, 0))} ms"
+        text += ["", f"Bare or sliding ({len(shown)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}, display {w['display'] + 1}: bare {w['bare_sure'] or 0:g} ms"
                  + "".join(f", {w['names'].get(r, r)} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1) for w in shown[:25]]]
     (folder / "table.md").write_text("\n".join(text) + "\n")
     print("\n".join(text) + f"\n\nAll rows: {folder}/table-full.md")
