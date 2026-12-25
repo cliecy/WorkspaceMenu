@@ -420,8 +420,10 @@ final class FocusOwner {
     /// A command closes it. Its app can ask whether to save first, and that question needs the keys.
     func closing(_ window: Window) { toClose = window.windowId }
     private var toClose: OpaqueWindowId?
-    /// An app that hangs doesn't keep them.
-    private static let closeLimit: Duration = .milliseconds(1000)
+    /// An app that hangs doesn't keep them. A slow one can need several answers to say that the window stays.
+    private static let closeLimit: Duration = .seconds(1)
+    private var closes: (window: OpaqueWindowId, until: ContinuousClock.Instant)?
+    func isStillThere(_ window: Window) { if closes?.window == window.windowId { closes?.until = now + Self.closeLimit } }
 
     /// The request that stands for this wait.
     private var waiting: Int?
@@ -432,9 +434,10 @@ final class FocusOwner {
     private func waitsForClose(_ window: Window, on workspace: Workspace) {
         requests.leaveToMacOS(isClosing: true)
         waiting = requests.newest?.number
-        let number = waiting, end = now + Self.closeLimit
+        closes = (window.windowId, now + Self.closeLimit)
+        let number = waiting
         Task.startUnstructured { @MainActor in
-            while self.now < end, window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
+            while let closes = self.closes, self.now < closes.until, window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
                 await EngineTime.current.sleep(self.now + .milliseconds(10))
                 if self.requests.newest?.number != number || self.requests.isUnasked { return }
             }

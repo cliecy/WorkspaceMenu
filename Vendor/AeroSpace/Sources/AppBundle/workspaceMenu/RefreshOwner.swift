@@ -256,7 +256,11 @@ final class RefreshOwner {
                     case .out where keepsPlace(window, answer), .gone where keepsPlace(window, answer): unsettled.inDoubt.insert(pid)
                     case .out:
                         leave(window)
-                        if !answer.has(window.windowId), !SwitchDriver.shared.isOnScreen(window.number) { closings[window.windowId]?.isOver(now) }
+                        if answer.has(window.windowId) {
+                            FocusOwner.shared.isStillThere(window)
+                        } else if !SwitchDriver.shared.isOnScreen(window.number) {
+                            closings[window.windowId]?.isOver(now)
+                        }
                     // For a moment after the screen was unlocked, an app can name no window at all. The window server has them
                     case .gone where answer.windows.namesNone && SavedPlaces.shared.shownWindows?.contains(window.windowId.rawId) == true:
                         unsettled.unread.insert(pid)

@@ -1822,7 +1822,7 @@ import Testing
         var app = takes(cost.ms)
         app.asksBeforeClosing = true
         let world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (1 ..< count).map { _ in w(0, 3) })
-        on(world, known: cost < 70 ? nil : "50: the window beside it has the keys after a second") { run in
+        on(world, known: cost < 100 ? nil : "50: the window beside it has the keys after a second") { run in
             run.does("click -1; wait \(1500 + cost * 25); close; wait 4000")
             run.expect(1, 1)
         }
