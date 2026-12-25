@@ -133,13 +133,14 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 
 /// Where a window of a scrolling workspace is to be, for the pointer. `on-focus-changed` runs before the pass that scrolls, so
 /// what the last pass noted can be far beside the display. Nil if the strip doesn't have the window.
-@MainActor func placeInStrip(_ window: Window) -> Rect? {
+@MainActor func placeInStrip(_ window: Window, size: (CGSize) -> CGSize = { $0 }) -> Rect? {
     guard let workspace = window.scrollingWorkspace else { return nil }
     if TrayMenuModel.shared.isEnabled { workspace.bringStripInLine() }
     let screen = workspace.stripScreen
     guard let place = strips[workspace.name]?.strip.rested(on: window.windowId.rawId).placements(on: screen).first(where: { $0.window == window.windowId.rawId }) else { return nil }
-    if place.isParked { return Rect(place.scrolledIn(screen.area)) }
-    return Rect(place.stripFrame.intersection(screen.area)) // One without the focus may hang over the edge
+    let frame = place.isParked ? place.scrolledIn(screen.area) : place.stripFrame
+    // One without the focus may hang over the edge
+    return Rect(CGRect(origin: frame.origin, size: size(frame.size)).intersection(screen.area))
 }
 
 /// The part of every window that is in view, as the strip has it now. Nil while the strip waits for the layout pass.
@@ -241,7 +242,7 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
     }
     if sizes == smallestSizes { return false }
     var next = strip
-    next.fit(on: screen, minimumSizes: sizes, holdsView: isEdgeHeld(in: next))
+    next.fit(on: screen, minimumSizes: sizes, narrow: narrowWidths, holdsView: isEdgeHeld(in: next))
     if next.columns.count < strip.columns.count { return false }
     (smallestSizes, strip) = (sizes, next)
     return true
@@ -305,11 +306,11 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 }
 
 /// After it. From the display to the left it enters at the left end, so the opposite key takes it straight back;
-/// up, down or without a direction it goes beside the focused column, like a new window. The mouse drops it beside `target`.
+/// up, down or without a direction it goes where a new window would. The mouse drops it beside `target`.
 @MainActor func enterStrip(_ window: Window, width: Double?, moving direction: CardinalDirection?, beside target: Window? = nil, before: Bool = false) {
     guard window.lifeStatus.isInhabited, let workspace = window.scrollingWorkspace, var strip = strips[workspace.name]?.strip else { return }
     if let target { strip.focus(target.windowId.rawId) }
-    strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait)
+    strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait, alone: target != nil || direction?.orientation == .h)
     if before { strip.moveColumn(.left) }
     if let direction, direction.orientation == .h {
         while strip.moveColumn(direction == .right ? .left : .right) {}

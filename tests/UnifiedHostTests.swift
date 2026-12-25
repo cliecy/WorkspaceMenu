@@ -13,7 +13,7 @@ private func checkHost(_ ok: Bool, _ msg: String, line: UInt = #line) {
 
 @MainActor
 private func withUnifiedController(_ stored: String, _ body: (WindowModeController, FakeEngine) async -> Void) async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(stored.utf8), forKey: WindowModeSettings.key)
@@ -162,7 +162,7 @@ private func testEngineChoices() async {
 
 @MainActor
 private func testFlagOffInstallsAsBefore() async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(mixed.utf8), forKey: WindowModeSettings.key)
@@ -206,7 +206,7 @@ private func testManualFoldsIntoSnapping() async {
 
 @MainActor
 private func testFlagTurnedOffAfterMigration() async {
-    let suite = "WorkspaceMenu.unifiedHost.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.unifiedHost")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data(mixed.utf8), forKey: WindowModeSettings.key)

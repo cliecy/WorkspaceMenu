@@ -34,8 +34,14 @@ struct Sabotage {
     var hasRun: @MainActor (_ engine: EngineOnMac, _ command: String) -> Void = { _, _ in }
     /// The window that `close` is for.
     var closes: @MainActor (_ engine: EngineOnMac, _ window: UInt32) -> UInt32 = { $1 }
+    /// Whether the app ends together with this window. The engine says that it does, or that it doesn't.
+    var ends: @MainActor (_ window: UInt32, _ word: Bool) -> Bool = { $1 }
+    /// What is left of the file after a restart.
+    var restores: (SavedArrangement?) -> SavedArrangement? = { $0 }
     /// What an app calls its window.
     var kind: @MainActor (_ window: UInt32) -> AxUiElementWindowType = { _ in .window }
+    /// Where the pointer goes when the engine wants it somewhere. Nil: it stays.
+    var pointer: (CGPoint) -> CGPoint? = { $0 }
     /// What macOS says when it is asked whether a window is on any Space.
     var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
 }
@@ -53,17 +59,22 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
-        motion = mac.habits.covers == .none ? nil : MotionOnMac(mac)
+        motion = mac.habits.covers == .none && !mac.habits.glides ? nil : MotionOnMac(mac)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
-        // As in the app. The callbacks could move the pointer or start programs.
+        // As in the app. No callback starts a program here.
         config.enableNormalizationFlattenContainers = true
         config.enableNormalizationOppositeOrientationForNestedContainers = true
         config.defaultRootContainerOrientation = .auto
         config.automaticallyUnhideMacosHiddenApps = mac.habits.unhidesApps
-        config.onFocusChanged = .empty
-        config.onFocusedMonitorChanged = .empty
+        config.onFocusChanged = mac.habits.pointerFollows == .window ? parseCommand("move-mouse window-lazy-center").cmdOrDie : .empty
+        config.onFocusedMonitorChanged = mac.habits.pointerFollows == .display ? parseCommand("move-mouse monitor-lazy-center").cmdOrDie : .empty
+        movesPointer = workspaceMenuMovePointer
+        workspaceMenuMovePointer = { [mac] point in
+            if let point = sabotage.pointer(point) { mac.putPointer(at: point) }
+            return true
+        }
         config.onWindowDetected = []
         config.execOnWorkspaceChange = []
         config.workspaceToMonitorForceAssignment = [:]
@@ -73,6 +84,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         resetClosedWindowsCache()
         CloseHides.shared.reset()
 
+        displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
+
         let clock = mac.clock, main = mac.main
         unsafe EngineTime.soon = { main.post("soon", $0) }
         EngineTime.current = EngineTime(now: { clock.instant }, sleep: { [unowned self] in await sleep(until: clock.time(of: $0)) })
@@ -81,7 +94,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
 
-        mac.handMoves = { unsafe mouseForTests = ($0, Point(x: $1.x, y: $1.y)) }
+        config.focusFollowsMouse.enabled = mac.habits.focusFollowsPointer
+        resetHoverForTests()
+        PointerLookup.shared.look = { [mac] point, tell in
+            guard let app = mac.window(at: CGPoint(x: point.x, y: point.y))?.app else { return mac.main.post("pointer") { tell(false) } }
+            app.thread.run {
+                let isWindow: Bool? = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { true } else { nil }
+                mac.main.post("pointer") { tell(isWindow) }
+            }
+        }
+        mac.handMoves = { [unowned self] in handMoves($0, $1) }
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
@@ -114,8 +136,44 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         begins("the start") { try await runLightSession(.startup, .forceRun) {} }
     }
 
+    /// What would be in the file if it was written now.
+    func save() -> SavedArrangement? {
+        SavedPlaces.shared.displayUUIDs = displayUUIDs
+        return SavedArrangement.decode(workspaceMenuArrangement().encoded())
+    }
+
+    private var displayUUIDs: () -> [(origin: CGPoint, uuid: String)] { { [mac] in mac.toldDisplays.map { ($0.frame.origin, "display \($0.id)") } } }
+
+    /// `initAppBundle` once more: nobody has told it of any window, and it has only what was saved.
+    func startsAgain(from saved: SavedArrangement?) {
+        for app in mac.apps where !app.isKnownToHaveEnded { takes(app) }
+        workspaceMenuRestore(sabotage.restores(saved), sameSession: true)
+        SavedPlaces.shared.displayUUIDs = displayUUIDs
+        SavedPlaces.shared.isRunning = { [mac] pid in mac.apps.contains { $0.pid == pid && !$0.isKnownToHaveEnded } }
+        SavedPlaces.shared.startingApps = { [] }
+        begins("the start") { [self] in
+            showFirstWorkspaces()
+            await RefreshOwner.shared.start(source)
+            try await runLightSession(.startup, .forceRun) { try await layoutAtStartup() }
+        }
+    }
+
+    /// The monitor for `.mouseMoved` hears nothing while a button is down, and nothing that goes to our own app.
+    private func handMoves(_ isDown: Bool, _ at: CGPoint) {
+        let before = unsafe mouseForTests, point = Point(x: at.x, y: at.y)
+        unsafe mouseForTests = (isDown, point)
+        if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
+        mac.main.post("pointer") { mouseMoved(to: point, isOverWindow: PointerLookup.shared.isOverWindow) }
+    }
+
+    /// The app's own.
+    private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
+
     /// Nothing of this run may reach the next one.
     func finish() {
+        workspaceMenuMovePointer = movesPointer
+        (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
+        resetHoverForTests() // Before the sleepers wake: it looks again and again
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()
@@ -136,7 +194,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         workspaceMenuHoldDesktop = nil
         workspaceMenuDesktopHasKeyboard = nil
         currentlyManipulatedWithMouseWindowId = nil
-        unsafe mouseForTests = nil
+        unsafe mouseForTests = mouseAtRest
         EngineTime.current = .real
         unsafe EngineTime.soon = EngineTime.realSoon
         RefreshOwner.shared.reset()
@@ -238,7 +296,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? EngineApp)?.frame(of: window.number, .nonCancellable)?.size) }
             },
         )
-        if motion != nil { SwitchMotion.style = .slide }
+        SwitchMotion.style = mac.habits.covers != .none ? .slide : mac.habits.glides ? .soft : .off
+        SwitchMotion.reducesMotion = { [mac] in mac.habits.reducesMotion }
         if let motion { outside.motion = { $0.makeMotion(host: motion, blur: NoBlur()) } }
         return outside
     }
@@ -325,6 +384,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
         SwitchDriver.shared.pressed()
+        leftButtonWentDown(on: window.flatMap { self.window($0) })
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
 
@@ -338,6 +398,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
     func buttonUp() {
         SwitchDriver.shared.released()
+        leftButtonWentUp()
         let isEnabled = TrayMenuModel.shared.isEnabled
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
@@ -360,12 +421,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     }
 
     /// `HotKey`: the keys go down, first Option and then the shortcut. While paused nobody listens to it. Commands that only read
-    /// come from scripts and over the socket (`runSocketCommand`).
-    func pressed(_ raw: String) {
+    /// come from scripts and over the socket (`runSocketCommand`). `byMouse`: `workspaceMenuRunBinding`, and no key goes down.
+    func pressed(_ raw: String) { pressed(raw, byMouse: false) }
+    func pressed(_ raw: String, byMouse: Bool) {
         guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return }
         let command = parseCommand(raw).cmdOrDie
         if command.flatten().allSatisfy(\.onlyReads) { return begins(raw) { [self] in await run(command, raw) } }
-        FocusOwner.shared.pressed(isCommand: false)
+        if !byMouse { FocusOwner.shared.pressed(isCommand: false) }
         begins(raw) { [self] in
             guard TrayMenuModel.shared.isEnabled else { hasIgnored?(raw); return } // Paused meanwhile: then there is no `activeMode`
             FocusOwner.shared.usedShortcut()
@@ -386,6 +448,13 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         _ = await command.run(.defaultEnv, .emptyStdin)
         if isJudged { sabotage.hasRun(self, raw) }
         hasRun?(raw)
+    }
+
+    /// `UnifiedHost.commit`, after a choice in the panel or in Settings: the host puts its table into the engine and asks for a layout.
+    func arranges(_ layouts: [String: WorkspaceMenuTilingLayout], loose: Set<String>) {
+        workspaceMenuSetWindowModes(default: .automatic, workspaces: Dictionary(uniqueKeysWithValues: loose.map { ($0, .onDemand) }))
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: layouts)
+        begins("panel") { if let token: RunSessionGuard = .isServerEnabled { try await runLightSession(.menuBarButton, token) {} } }
     }
 
     /// Pause and Resume in the panel
@@ -427,6 +496,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         var open = open.sorted { $0.key < $1.key }.map { "session \($0.value)" }
         if !SwitchDriver.shared.isAtRest { open.append("the switch: \(SwitchDriver.shared.waiting)") }
         if !RefreshOwner.shared.isAtRest { open.append("a refresh") }
+        if !RowGlides.shared.displays.isEmpty { open.append("a row that glides") }
         if TrayMenuModel.shared.isEnabled, let request = FocusOwner.shared.requests.newest, request.state == .waiting || request.state == .sent { open.append("the focus") }
         for app in apps.values.sorted(by: { $0.pid < $1.pid }) where app.writer.owesFlag && !app.fake.hasEnded { open.append("\(app.fake.name) has not got its flag back") }
         if mac.isRestless { open.append("the main thread, which never comes to an end") }
@@ -637,12 +707,13 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         }
     }
 
-    /// Without asking its app. On a workspace that keeps no layout a window floats. Others are tiled behind the most recent window.
+    /// Without asking its app. On a workspace that keeps no layout a window floats, and so does one that its app shows as a dialog. Others are tiled
+    /// behind the most recent window.
     @MainActor fileprivate func add(_ id: UInt32, on workspace: Workspace, size: CGSize?, isFree: Bool) {
         let window = EngineWindow(id, self, size)
         if isFree || workspace.floatsByMode {
             window.bindAsFloatingWindow(to: workspace)
-            recordNewWindowOrigin(window.windowId, isFree ? nil : .modeFloat)
+            recordNewWindowOrigin(window.windowId, isFree ? .dialog : .modeFloat)
         } else {
             let place = workspace.mostRecentWindowRecursive?.nearestAliveTilingParent()
             window.bind(to: place?.parent ?? workspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: place.map { $0.index + 1 } ?? INDEX_BIND_LAST)
@@ -657,9 +728,11 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
         try await fake.thread.ask(cm) { [self] _ in ask(id).valueOrNil.map { Rect($0.frame) } }
     }
 
-    @MainActor fileprivate func state(of id: UInt32, _ cm: CancellationMode) async throws -> MacosWindowNativeState {
+    /// `MacApp.getMacosWindowNativeState`. Nil: it hasn't said enough.
+    @MainActor fileprivate func state(of id: UInt32, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         try await fake.thread.ask(cm) { [self] _ in
             switch ask(id).valueOrNil?.place {
+                case nil: nil
                 case .fullscreen: .nativeFullscreen
                 case .dock: .nativeMinimized
                 default: .normal
@@ -731,7 +804,7 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }
-    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { try await engineApp.state(of: number, cm) }
+    @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? { try await engineApp.state(of: number, cm) }
     @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? { try await engineApp.kind(of: number, cm) }
 
     @MainActor override func hasEnded() async -> Bool {
@@ -741,8 +814,11 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func isListedAlone() async -> Bool { await engineApp.windowsCount() == 1 && engineApp.engine.mac.tabsCount(number) <= 1 }
     @MainActor override func quitApp() -> Bool {
-        engineApp.engine.closes?(number)
-        engineApp.engine.mac.quits(engineApp.fake)
+        let engine = engineApp.engine
+        engine.closes?(number)
+        // One that asks before it closes a window does so before it quits, too
+        if engineApp.fake.traits.asksBeforeClosing { return true }
+        if engine.isJudged, !engine.sabotage.ends(number, true) { engineApp.close(number) } else { engine.mac.quits(engineApp.fake) }
         return true
     }
 
@@ -752,6 +828,7 @@ final class EngineWindow: Window, @unchecked Sendable {
         engine.closes?(id)
         RefreshOwner.shared.closing(window)
         window.engineApp.close(id)
+        if engine.isJudged, engine.sabotage.ends(id, false) { engine.mac.quits(window.engineApp.fake) }
     }
 
     @MainActor override func nativeFocus(raise: Bool) { engineApp.focus(self, raise: raise || inNativeSpace) }

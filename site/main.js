@@ -11,8 +11,17 @@ const wait = ms => new Promise(r => setTimeout(r, ms))
 
 // ---- Layouts, shared by every demo. Fractions [x, y, w, h]; v = stacked instead of side by side ----
 const turn = ([x, y, w, h]) => [y, x, h, w]
-function slots(lay, n, v, ratio = lay === 'centered' ? .5 : .6, weights) {
+function slots(lay, n, v, ratio = lay === 'centered' ? .5 : .6, weights, from = 0) {
   if (n < 1) return []
+  if (lay === 'scrolling') { // one row that runs past the screen; `from` is the first column in view
+    // On an upright display two share a column, one below the other
+    if (v) return Array.from({length: n}, (_, i) => {
+      const alone = i % 2 === 0 && i === n - 1
+      return [Math.floor(i / 2) - from, i % 2 / 2, 1, alone ? 1 : .5]
+    })
+    const w = n === 1 ? 1 : .5 // a window on its own fills the screen
+    return Array.from({length: n}, (_, i) => [(i - from) * w, 0, w, 1])
+  }
   if (n === 1 || lay === 'max') return Array.from({length: n}, () => [0, 0, 1, 1])
   let out
   if (lay === 'main') {
@@ -48,8 +57,11 @@ function slots(lay, n, v, ratio = lay === 'centered' ? .5 : .6, weights) {
 }
 const LAYS = [
   ['free', T('Free tiling', '自由平铺')], ['main', T('Main window', '主窗口')], ['even', T('Even split', '平分')],
-  ['grid', T('Grid', '网格')], ['centered', T('Centered', '居中')], ['max', T('Maximize all', '全部最大化')],
+  ['grid', T('Grid', '网格')], ['centered', T('Centered', '居中')],
+  ['scrolling', T('Scrolling', '卷轴')], ['max', T('Maximize all', '全部最大化')],
 ]
+// Free tiling and Scrolling need Keep layout, and neither has a direction.
+const HELD = {free: 1, scrolling: 1}, noTurn = lay => HELD[lay] || lay === 'max'
 const blocks = (lay, n, v) => slots(lay, n, v).map(([x, y, w, h]) =>
   `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>`).join('')
 
@@ -125,7 +137,14 @@ const px = ([x, y, w, h], a) => {
   const iw = a.W - a.g, ih = a.H - a.bar - a.g
   return [a.g + x * iw, a.bar + a.g + y * ih, w * iw - a.g, h * ih - a.g].map(Math.round)
 }
-const wsSlots = (w, n) => slots(w.lay, n, upright(w), w.r, w.lay === 'even' && w.keep ? tiled(w).map(x => x.wt) : undefined)
+// The row moves only as far as it must to show the focused window.
+function scrolled(w, n) {
+  if (w.lay !== 'scrolling') return 0
+  const v = upright(w), fit = v ? 1 : 2, column = i => v ? Math.floor(i / 2) : i, i = column(tiled(w).indexOf(topWin(w)))
+  if (i >= 0) w.from = Math.min(i, Math.max(i - fit + 1, w.from || 0))
+  return w.from = Math.max(0, Math.min(w.from || 0, column(n - 1) + 1 - fit))
+}
+const wsSlots = (w, n) => slots(w.lay, n, upright(w), w.r, w.lay === 'even' && w.keep ? tiled(w).map(x => x.wt) : undefined, scrolled(w, n))
 function frames(w) {
   const a = area(w.d), out = new Map(), t = tiled(w), s = w.keep ? wsSlots(w, t.length) : []
   w.wins.forEach(x => out.set(x.id, px(w.keep && !x.float ? s[t.indexOf(x)] : x.fr || [.2, .2, .6, .6], a)))
@@ -200,18 +219,19 @@ const act = {
     moveWin(x, w, to); act.go(n)
   },
   next(by = 1) {
-    const w = cur(), i = LAYS.findIndex(l => l[0] === w.lay), list = w.keep ? LAYS : LAYS.slice(1)
-    const k = list.findIndex(l => l[0] === LAYS[i][0])
+    const w = cur(), list = w.keep ? LAYS : LAYS.filter(l => !HELD[l[0]])
+    const k = list.findIndex(l => l[0] === w.lay)
     act.layout(list[(k + by + list.length) % list.length][0])
   },
   layout(lay, w = cur()) {
-    w.lay = lay; w.v = null; w.r = undefined; w.max = null
+    if (HELD[lay] && !w.keep) return
+    w.lay = lay; w.v = null; w.r = undefined; w.max = null; w.from = 0
     w.wins.forEach(x => x.wt = 1)
     if (!w.keep) arrange(w)
     say(LAYS.find(l => l[0] === lay)[1])
   },
   flip(w = cur()) {
-    if (w.lay === 'free' || w.lay === 'max') return
+    if (noTurn(w.lay)) return
     const now = !upright(w)
     w.v = now === DISP[w.d].v ? null : now
     w.max = null
@@ -241,7 +261,13 @@ const act = {
   },
   keep(w = cur(), on = !w.keep) {
     if (w.keep === on) return
-    if (!on) w.wins.forEach(x => { x.fr = fraction(w, x); x.float = false })
+    if (!on) {
+      w.wins.forEach(x => { x.fr = fraction(w, x); x.float = false })
+      if (w.lay === 'scrolling') { // what was out of view comes back into it
+        w.wins.forEach(x => x.fr[0] = Math.min(1 - x.fr[2], Math.max(0, x.fr[0])))
+        w.lay = 'main'
+      }
+    }
     if (on && w.lay === 'free') w.v = null
     w.keep = on
     say(on ? T('Keep layout on', '保持布局：开') : T('Keep layout off', '保持布局：关'))
@@ -249,7 +275,7 @@ const act = {
   open(app) {
     const w = cur(), x = W(app)
     x.fr = MESS[w.wins.length % MESS.length]
-    w.wins.push(x); w.z.push(x.id); w.max = null
+    add(w, x); w.max = null
   },
   close(id = topWin(cur())?.id) {
     const w = Object.values(st.ws).find(s => s.wins.some(x => x.id === id))
@@ -267,10 +293,15 @@ const grow = ([x, y, w, h]) => { const W2 = Math.min(.6, Math.max(w, .42)), H2 =
 const remember = w => { w.hist.push(new Map(w.wins.map(x => [x.id, x.fr]))); if (w.hist.length > 20) w.hist.shift() }
 function arrange(w) { remember(w); const s = wsSlots(w, w.wins.length); w.wins.forEach((x, i) => x.fr = s[i]) }
 function swap(w, a, b) { const i = w.wins.indexOf(a), j = w.wins.indexOf(b); w.wins[i] = b; w.wins[j] = a; w.max = null }
+// In Scrolling a new window opens beside the focused one, elsewhere it takes the last slot.
+function add(w, x) {
+  const i = w.lay === 'scrolling' ? w.wins.indexOf(topWin(w)) : -1
+  w.wins.splice(i < 0 ? w.wins.length : i + 1, 0, x); w.z.push(x.id)
+}
 function moveWin(x, from, to) {
   from.wins = from.wins.filter(y => y !== x); from.z = from.z.filter(id => id !== x.id)
   if (from.max === x.id) from.max = null
-  to.wins.push(x); to.z.push(x.id); to.max = null; x.float = false
+  add(to, x); to.max = null; x.float = false
   x.fr = MESS[(to.wins.length - 1) % MESS.length]
 }
 function moveWs(n, d) {
@@ -310,13 +341,13 @@ function drawPanel() {
     const x = st.ws[k], apps = [...new Set([...x.z].reverse().map(id => x.wins.find(y => y.id === id).app))]
     return `<button class="chip ${k === st.cur ? 'cur' : ''} ${st.show[x.d] === k ? 'show' : ''} ${k === sel ? 'sel' : ''}" data-chip="${k}" aria-label="${T('Workspace', '工作区')} ${k}">${k}<span class="icons">${apps.slice(0, 2).map(ico).join('')}</span>${apps.length > 2 ? `<small>+${apps.length - 2}</small>` : ''}${x.keep ? LOCK : ''}</button>`
   }
-  const noDir = w.lay === 'free' || w.lay === 'max', all = Object.values(st.ws)
+  const noDir = noTurn(w.lay), all = Object.values(st.ws)
   panel.innerHTML = `<div class="ds">${['a', 'b'].map(d => `<div class="d" data-d="${d}"><span>${DISP[d].name}</span><div class="cs">${[1, 2, 3, 4, 5].filter(k => st.ws[k].d === d).map(chip).join('')}</div></div>`).join('')}</div>
 <p class="hint">${T('Drag a workspace to the other display, or a window below onto a workspace', '把工作区拖到另一块屏，或把下面的窗口拖到别的工作区')}</p>
 <div class="sec"><h4>${T('Workspace', '工作区')} ${sel} · ${DISP[w.d].name}${sel === st.cur ? T(' · current', ' · 当前') : ''}</h4>
 <button class="keep" role="switch" aria-checked="${w.keep}" data-p="keep">${T('Keep layout', '保持布局')}<u></u></button>
 <div class="all">${T('All workspaces:', '所有工作区：')}${all.every(x => x.keep) ? '' : `<button data-p="all">${T('Keep layout in all', '都保持布局')}</button>`}${all.some(x => x.keep) ? `<button data-p="none">${T('Keep none', '都不保持')}</button>` : ''}<button data-p="same">${T('Use this layout', '都用这个布局')}</button></div>
-<div class="ths">${LAYS.map(([k, name]) => `<button class="th" data-lay="${k}" aria-pressed="${k === w.lay}" ${k === 'free' && !w.keep ? 'disabled' : ''}><span>${blocks(k, k === 'free' ? 4 : k === 'max' ? 1 : Math.min(n, 5), v)}</span>${name}</button>`).join('')}</div>
+<div class="ths">${LAYS.map(([k, name]) => `<button class="th" data-lay="${k}" aria-pressed="${k === w.lay}" ${HELD[k] && !w.keep ? 'disabled' : ''}><span>${blocks(k, k === 'free' ? 4 : k === 'max' ? 1 : Math.min(n, 5), v)}</span>${name}</button>`).join('')}</div>
 <div class="dir">${noDir ? '' : `${v ? T('Stacked', '上下排') : T('Side by side', '左右排')}${w.v === null ? T(' (follows the screen)', '（跟随屏幕）') : T(' (fixed)', '（固定）')}<button data-p="flip">${v ? T('Change to side by side', '改成左右排') : T('Change to stacked', '改成上下排')}</button>`}</div></div>
 ${w.wins.length ? `<div class="sec cards">${w.wins.map(x => `<div class="card" data-card="${x.id}" style="--s:30px">${ico(x.app)}<span>${APPS[x.app][3]}</span></div>`).join('')}</div>` : ''}`
 }
@@ -329,7 +360,7 @@ panel.addEventListener('click', e => {
   else if (d.p === 'keep') act.keep(w)
   else if (d.p === 'flip') act.flip(w)
   else if (d.p === 'all' || d.p === 'none') Object.values(st.ws).forEach(x => act.keep(x, d.p === 'all'))
-  else if (d.p === 'same') Object.values(st.ws).forEach(x => { if (x !== w && (x.keep || w.lay !== 'free')) { act.layout(w.lay, x); x.v = w.v } })
+  else if (d.p === 'same') Object.values(st.ws).forEach(x => { if (x !== w && (x.keep || !HELD[w.lay])) { act.layout(w.lay, x); x.v = w.v } })
   draw()
   const again = d.p ? `[data-p="${d.p}"]` : d.lay ? `[data-lay="${d.lay}"]` : `[data-chip="${sel}"]`
   $(again, panel)?.focus({preventScroll: true})
@@ -403,7 +434,7 @@ for (const d in DISP) {
           const f = frames(w), o = tiled(w).find(y => y !== x && inside(f.get(y.id)))
           if (o) { target = o; show = f.get(o.id) }
         } else {
-          const all = slots(w.lay === 'free' ? 'main' : w.lay, Math.max(2, w.wins.length), upright(w))
+          const all = slots(HELD[w.lay] ? 'main' : w.lay, Math.max(2, w.wins.length), upright(w))
           const edge = mx < 26 || my < a.bar + 20 || mx > a.W - 26 || my > a.H - 26
           if (m.altKey !== !!numbered) {
             numbered = m.altKey
@@ -540,12 +571,12 @@ setInterval(() => $$('.mb time').forEach(t => t.textContent = new Date().toLocal
     lab.classList.toggle('tall', tall)
     label.textContent = T(`${n} window${n > 1 ? 's' : ''}`, `${n} 个窗口`)
     minis.forEach(m => {
-      const s = slots(m.dataset.lay, n, tall)
+      const row = m.dataset.lay === 'scrolling', s = slots(m.dataset.lay, n, tall, undefined, undefined, row ? Math.max(0, tall ? Math.ceil(n / 2) - 1 : n - 2) : 0)
       while (m.children.length < 6) m.append(document.createElement('i'))
       ;[...m.children].forEach((b, i) => {
         const r = s[i] || [...(s[s.length - 1])]
         b.style.cssText = `left:calc(5px + ${r[0]}*(100% - 10px));top:calc(5px + ${r[1]}*(100% - 10px));width:calc(${r[2]}*(100% - 10px));height:calc(${r[3]}*(100% - 10px));opacity:${i < s.length ? 1 : 0};scale:${i < s.length ? 1 : .6}`
-        b.className = i ? '' : 'm'
+        b.className = i === (row ? n - 1 : 0) ? 'm' : ''
       })
     })
   }

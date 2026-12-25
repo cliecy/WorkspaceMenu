@@ -40,19 +40,12 @@ struct MoveMouseCommand: Command {
 }
 
 @MainActor private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
-    let event = CGEvent(
-        mouseEventSource: nil,
-        mouseType: CGEventType.mouseMoved,
-        mouseCursorPosition: point.asCGPoint,
-        mouseButton: CGMouseButton.left,
-    )
-    switch event {
-        case nil: return .fail(io.err("Failed to move mouse"))
-        case let event?:
-            workspaceMenuPointerMoved?(point.asCGPoint) // WorkspaceMenu
-            event.post(tap: CGEventTapLocation.cghidEventTap)
-            return .succ
-    }
+    // WorkspaceMenu: the host is told, and tests replace what moves the pointer
+    workspaceMenuPointerMoved?(point.asCGPoint)
+    guard workspaceMenuMovePointer(point.asCGPoint) else { return .fail(io.err("Failed to move mouse")) }
+    // The window there was put there, as when the pointer stays and the windows move: the next small movement doesn't give it the focus
+    pointerIsOverSomethingNew(at: point)
+    return .succ
 }
 
 @MainActor
@@ -68,10 +61,13 @@ private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) as
     return rect
 }
 
-/// Never a parked place: `getAxRect` knows where the window will be, and so does the strip of a scrolling workspace.
+/// WorkspaceMenu: where the window is going to be, and of that the part in view. `on-focus-changed` runs before the pass that works
+/// out the places, so what the last pass noted can be the place of another window by now, or on another display.
 @MainActor
 func mouseTargetRect(_ window: Window) async -> Rect? {
-    if let place = placeInStrip(window) { return place }
+    let driver = SwitchDriver.shared
+    if let place = placeInStrip(window, size: { driver.sizeTaken(by: window, of: $0) }) { return place }
+    if let place = driver.placeToBe(of: window) { return place }
     if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
-    return try? await window.getAxRect(.nonCancellable)
+    return try? await window.getAxRect(.nonCancellable) // Never a parked place, see there
 }

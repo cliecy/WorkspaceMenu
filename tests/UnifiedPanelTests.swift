@@ -80,7 +80,7 @@ private let mixedStored = #"{"defaultMode":"automatic","version":2,"workspaces":
 @MainActor
 private func unifiedModel(flag: Bool, stored: String? = nil,
                           _ body: (AppModel, WindowModeController, FeedbackCenter) async -> Void) async {
-    let suite = "UnifiedPanel-\(UUID())"
+    let suite = testSuite("UnifiedPanel")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(Data((stored ?? mixedStored).utf8), forKey: WindowModeSettings.key)
@@ -257,7 +257,7 @@ private func testUnifiedSettings() async {
         checkPanel(report.contains("Keep layout: 0 on, 2 off | new workspaces: on, free tiling | restore available: false"),
                    "Keep layout counts in the report")
     }
-    let plainSuite = "UnifiedPanel-plain-\(UUID())"
+    let plainSuite = testSuite("UnifiedPanel-plain")
     defer { UserDefaults.standard.removePersistentDomain(forName: plainSuite) }
     let plain = HealthModel.diagnosticReport(version: "1", build: "2", macOS: "14", architecture: "arm64",
                                              context: AppModel(config: ConfigService(), health: HealthModel(),

@@ -53,7 +53,7 @@ private func testPanelOverview() {
     // Issue 25: the strip never gets narrower by itself, but the settings say where it can't fit.
     let feedback = FeedbackCenter()
     feedback.surface = { .window }
-    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: UserDefaults(suiteName: "WorkspaceMenuTests.stripRoom")!)
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: UserDefaults(suiteName: testSuite("WorkspaceMenuTests.stripRoom"))!)
     AppLanguage.current = .english // The model reads the stored one
     model.screens = { [
         ScreenSnapshot(number: 1, index: 0, name: "Wide", frame: CGRect(x: 0, y: 0, width: 3840, height: 1600), builtIn: false),
@@ -233,7 +233,7 @@ private func testStripClicks() {
                  "The accessibility help is true in both settings")
 
     // Opening from a number selects the workspace and sends nothing to the engine: no workspace, no focus.
-    let suite = "MenuBarTests.click.\(UUID().uuidString)"
+    let suite = testSuite("MenuBarTests.click")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
@@ -266,7 +266,7 @@ private func testStripClicks() {
 /// portrait one on the right.
 @MainActor
 private func testPanelSelection() {
-    let suite = "MenuBarTests.selection.\(UUID().uuidString)"
+    let suite = testSuite("MenuBarTests.selection")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     // An earlier version's settings, without this one
@@ -364,7 +364,7 @@ private func testPanelBody() {
 
 @MainActor
 private func testPanelProblem() {
-    let suite = "MenuBarTests.problem.\(UUID().uuidString)"
+    let suite = testSuite("MenuBarTests.problem")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)

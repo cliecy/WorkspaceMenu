@@ -29,7 +29,7 @@ import Common
     focusFollowsTask?.cancel()
     guard let token: RunSessionGuard = .isServerEnabled else { return }
     // WorkspaceMenu: a row passes below the pointer. What is there once it stands was put there
-    if let panned = pannedDisplay(), location.monitorApproximation.displayID == panned { return }
+    if RowGlides.shared.isMoving(location.monitorApproximation.displayID) { return }
     if !WindowPermission.shared.mayRun() { return } // WorkspaceMenu: the task asks every app the mouse passes
     let number = FocusOwner.shared.nextRead() // WorkspaceMenu: a key pressed while this looks for the window is newer
     focusFollowsTask = Task.startUnstructured { @MainActor in
@@ -55,7 +55,9 @@ import Common
 }
 
 @MainActor private func windowUnderMouse(_ location: Point) async throws -> Window? {
-    let workspace = location.monitorApproximation.visibleWorkspace
+    let monitor = location.monitorApproximation, workspace = monitor.visibleWorkspace
+    // WorkspaceMenu: it covers all others there, and the focus on one of those would end the full screen
+    if let window = SwitchDriver.shared.windowInFullscreenSpace(on: monitor) { return window }
     for child in workspace.floatingWindowsContainer.childrenByUse {
         try checkCancellation(.cancellable)
         guard let child = child as? Window else { continue }

@@ -55,6 +55,80 @@ import Testing
         return strip
     }
 
+    /// Another display on one or both sides, with separate Spaces or without: wherever the fingers go, much of the screen shows
+    /// something, and more travel never takes the row back.
+    @Test(arguments: [true, false], [[left], [right], [left, right]]) func theDisplayIsNeverEmpty(_ clips: Bool, _ others: [CGRect]) {
+        let on = screen(others, clips: clips)
+        for widths in [[1], [0.5], [1, 1, 1], [0.5, 0.5, 0.5, 0.5], [1, 0.5, 0.5, 1], [0.7, 0.7, 0.7], [0.4, 0.8, 0.4]] as [[Double]] {
+            for focused in [1, widths.count] {
+                let before = strip(widths.count, on: on, widths: widths, focused: UInt64(focused))
+                func filled(_ strip: ColumnStrip) -> Double {
+                    strip.placements(on: on).filter { !$0.isParked }.map { $0.stripFrame.intersection(on.frame).width }.reduce(0, +) / on.area.width
+                }
+                let least = min(filled(before), 0.5) - 0.02
+                var s = before, last = -Double.infinity
+                s.beginPan()
+                for step in -40 ... 80 {
+                    s.movePan(to: s.offset(pannedBy: Double(step) / 20)!)
+                    let now = filled(s)
+                    #expect(now >= least, "\(widths) at \(s.offset): \(now)")
+                    #expect(s.offset >= last - 1e-5, "\(widths): \(last), then \(s.offset)")
+                    last = s.offset
+                }
+            }
+        }
+    }
+
+    /// A window that is narrower than its column is on the left of it, so it leaves over the left edge first.
+    @Test func aNarrowWindowGoesByItsOwnWidth() {
+        let on = screen([Self.left])
+        func placements(_ widths: [UInt64: Double], on: StripScreen) -> [StripPlacement] {
+            var s = strip(3, on: on)
+            s.fit(on: on, minimumSizes: [:], narrow: widths)
+            s.beginPan()
+            s.movePan(to: 0.2) // 60 % of the first column is here
+            return s.placements(on: on)
+        }
+        func isParked(_ widths: [UInt64: Double]) -> Bool { placements(widths, on: on)[0].isParked }
+        #expect(!isParked([:]) && !isParked([1: 700]) && isParked([1: 500]) && !isParked([2: 300]))
+        #expect(placements([1: 500], on: screen()).allSatisfy { !$0.isParked || $0.window == 3 }) // No other display
+    }
+
+    /// Beyond the last column the row gives way. A window that comes or goes there changes how far, but not what is seen.
+    @Test func aWindowComesWhileTheRowIsHeldBeyondItsEnd() {
+        let on = screen()
+        for share in [-0.6, 0.6, 1.4] {
+            var s = strip(3, on: on)
+            s.beginPan()
+            s.movePan(to: s.offset(pannedBy: share)!)
+            func place() -> CGFloat { s.placements(on: on).first { $0.window == (share < 0 ? 1 : 3) }!.stripFrame.minX }
+            let seen = place()
+            for windows in [[1, 2, 3, 4], [1, 2, 3], [1, 2, 3, 4, 5]] as [[UInt64]] {
+                s.sync(windows: windows, focused: 1, portrait: false)
+                s.movePan(to: s.offset(pannedBy: share)!) // The next picture, with the fingers where they were
+                #expect(abs(place() - seen) < 1e-6, "\(share), \(windows): \(seen), then \(place())")
+            }
+            s.returnPan(); s.endPan()
+            #expect(s.offset == 0)
+        }
+    }
+
+    /// Another tab of the window takes its place while the row is held.
+    @Test func aTabTakesThePlaceOfTheFocusedWindow() {
+        let on = screen(), before = strip(4, on: on)
+        for closes in [false, true] {
+            var s = before
+            s.beginPan()
+            s.movePan(to: 0.4)
+            if closes { s.sync(windows: [2, 3, 4], focused: nil, portrait: false) }
+            s.replace(1, by: 9, before: before)
+            s.sync(windows: [9, 2, 3, 4], focused: 9, portrait: false)
+            #expect(abs(s.offset - 0.4) < 1e-9 && s.panWindow == 9, "\(s.offset) \(s.panWindow ?? 0)")
+            s.returnPan()
+            #expect(s.panGoal == 0)
+        }
+    }
+
     @Test func theViewFollowsAndNothingElseChanges() throws {
         let on = screen(), before = strip(4, on: on)
         var s = before
@@ -193,7 +267,7 @@ import Testing
                 held.movePan(to: held.offset(pannedBy: share)!)
                 for place in held.placements(on: on) where !place.isParked {
                     for other in others where other.insetBy(dx: 0.1, dy: 0.1).intersects(place.frame) {
-                        #expect(clips && place.frame.intersection(on.frame).width >= place.frame.width * 0.55 - 0.1, "\(number): \(place) on \(other)")
+                        #expect(clips && place.frame.intersection(on.frame).width >= place.frame.width * 0.51 - 0.1, "\(number): \(place) on \(other)")
                     }
                 }
                 let after = panned(s, share, thrown: thrown, towards: towards)

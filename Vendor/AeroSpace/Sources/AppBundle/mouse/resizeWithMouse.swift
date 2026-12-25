@@ -24,11 +24,12 @@ func windowResized(_ window: Window?, of pid: pid_t, _ notif: String) async thro
         return
     }
     SwitchDriver.shared.drags()
+    let press = mousePress.number
     resizeWithMouseTask?.cancel()
     resizeWithMouseTask = Task.startUnstructured {
         try checkCancellation(.cancellable)
         try await runLightSession(.ax(notif), token) {
-            try await resizeWithMouse(window)
+            try await resizeWithMouse(window, press)
         }
     }
 }
@@ -54,19 +55,19 @@ func resetManipulatedWithMouseIfPossible() async throws {
 private let adaptiveWeightBeforeResizeWithMouseKey = TreeNodeLocal<CGFloat>()
 
 @MainActor
-private func resizeWithMouse(_ window: Window) async throws { // todo cover with tests
+private func resizeWithMouse(_ window: Window, _ press: Int) async throws { // todo cover with tests
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case nil: return
         case .floatingWindowsContainer:
-            if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else resizes it now
+            if isLeftMouseButtonDown, press == mousePress.number { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else resizes it now
         case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer,
              .macosPopupWindowsContainer, .macosHiddenAppsWindowsContainer:
             return // Nothing to do for unconventional windows
         case .tilingContainer:
             guard let rect = try await window.getAxRect(.cancellable) else { return }
             noAwait {
-                guard isLeftMouseButtonDown else { return } // The mouse was released while we were awaiting. The drag is already finished
+                guard isLeftMouseButtonDown, press == mousePress.number else { return } // The mouse was released while we were awaiting. The drag is already finished
                 if let workspace = window.scrollingWorkspace { // WorkspaceMenu
                     currentlyManipulatedWithMouseWindowId = window.windowId
                     return dragEdge(of: window, to: rect.cgRect, in: workspace)

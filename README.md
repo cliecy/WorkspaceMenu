@@ -10,7 +10,7 @@
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/look-en.png" width="100%" alt="Look up. It’s all there. The menu bar shows every workspace and its apps."></a></p>
 
-<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/shapes-en.gif" width="100%" alt="Pick a shape. It holds. Five layouts re-form as windows open and close."></a></p>
+<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/shapes-en.gif" width="100%" alt="Pick a shape. It holds. Six layouts re-form as windows open and close."></a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/unplug-en.gif" width="100%" alt="Unplug. Keep working. A display is unplugged and its workspaces move to the laptop, then back."></a></p>
 

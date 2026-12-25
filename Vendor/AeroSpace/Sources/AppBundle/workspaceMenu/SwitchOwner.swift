@@ -133,7 +133,7 @@ enum SwitchOwner {
         /// Pictures may cover a display that changes its workspace or scrolls.
         var slides = false
         /// The row on this display follows the fingers on the trackpad: no pictures there, and nothing waits for anything else.
-        var panned: DisplayId?
+        var panned: Set<DisplayId> = []
         /// The user did it, and it isn't only that something was heard.
         var isCommand = false
         /// The fingers have let go on this display, and this is where it goes. Also if that is where it was.
@@ -566,7 +566,7 @@ private struct Step {
         for index in state.stages.indices {
             var stage = state.stages[index]
             guard let scene = wish.scenes[stage.display.id] else { continue }
-            stage.isPanned = wish.panned == stage.display.id
+            stage.isPanned = wish.panned.contains(stage.display.id)
             state.stages[index].isPanned = stage.isPanned
             if stage.isPanned, stage.cover != nil {
                 stage.cover = nil

@@ -6,6 +6,7 @@ import Common
 
 extension MacSequence {
     init(seed: UInt64, length: Int = 24) {
+        if seed > Self.desks { self = .desk(seed); return }
         var random = BenchRandom(seed: seed)
         world = MacWorld.random(&random, seed: seed)
         steps = []

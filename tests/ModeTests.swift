@@ -205,7 +205,7 @@ private func testParsing() {
 
 @MainActor
 private func testController() async {
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
@@ -342,7 +342,7 @@ private func testController() async {
 
 @MainActor
 private func testControllerRules() async {
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
@@ -503,7 +503,7 @@ private func testCaptureAndLayoutFile() async {
     let spec = LayoutSpec(id: "captured", name: "C", kind: .custom, slots: slots)
     checkModes(spec.problem() == nil, "Captured slots are a valid layout")
 
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)")
@@ -573,7 +573,7 @@ private func testCaptureAndLayoutFile() async {
 /// stores it as the workspace's own choice.
 @MainActor
 private func testFlipOrientation() async {
-    let suite = "WorkspaceMenu.tests.flip.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests.flip")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("flip-\(UUID().uuidString)/layouts.json")

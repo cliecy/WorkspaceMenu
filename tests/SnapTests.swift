@@ -118,7 +118,7 @@ private func testDefaultShortcutAddedOnUpgrade() {
     let allKey = ModeAction.allKeepLayout(nil).key
     let allDefault = HotkeyCenter.defaultShortcuts[allKey]!
     func center(_ setUp: (HotkeyCenter) -> Void, _ check: (HotkeyCenter, Int) -> Void) {
-        let suite = "WorkspaceMenuSnapUpgradeTests.\(UUID().uuidString)"
+        let suite = testSuite("WorkspaceMenuSnapUpgradeTests")
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -151,7 +151,7 @@ private func testDefaultShortcutAddedOnUpgrade() {
 
 @MainActor
 private func testDefaultLayoutShortcuts() {
-    let suite = "WorkspaceMenuSnapHotkeyTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuSnapHotkeyTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -311,7 +311,7 @@ private func testSnapMathEdgeAndSlotResolution() {
 
 @MainActor
 private func testSnapWindowAndSettings() async {
-    let suite = "WorkspaceMenuSnapModeTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuSnapModeTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -397,7 +397,7 @@ private func testMoveSlotAndControllerUndo() async {
               "Unaligned maximized window snaps into leftmost slot on move-left")
 
     // WindowModeController executes moveSlot and Undo restores both swapped frames.
-    let suite = "WorkspaceMenuMoveSlotTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuMoveSlotTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -445,7 +445,7 @@ private func testMoveSlotAndControllerUndo() async {
     }
 
     // AppModel mouseSideButtons preference persists across reload and supports instant Undo.
-    let prefSuite = "WorkspaceMenuMousePrefTests.\(UUID().uuidString)"
+    let prefSuite = testSuite("WorkspaceMenuMousePrefTests")
     let prefDefaults = UserDefaults(suiteName: prefSuite)!
     prefDefaults.removePersistentDomain(forName: prefSuite)
     defer { prefDefaults.removePersistentDomain(forName: prefSuite) }

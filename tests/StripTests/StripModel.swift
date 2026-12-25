@@ -83,7 +83,8 @@ struct StripModel {
         }.max()!
     }
 
-    var newWidth: Double { screen.frame.height > screen.frame.width ? 1 : 0.5 }
+    var isPortrait: Bool { screen.frame.height > screen.frame.width }
+    var newWidth: Double { isPortrait ? 1 : 0.5 }
 
     /// The shares of the screen that `shown` take.
     var widths: [Double] {
@@ -118,7 +119,7 @@ struct StripModel {
         let place = index(of: anchor, in: all), stays = { (column: Column) in column.windows.last { live.contains($0) } }
         let left = place.flatMap { all[...$0].reversed().lazy.compactMap(stays).first }
         let right = place.flatMap { all[($0 + 1)...].lazy.compactMap(stays).first }
-        let back = away.intersection(live)
+        let back = away.intersection(live), anchorMates = place.map { all[$0].windows } ?? []
 
         // One after the other leaves the same as all at once, but for the focus
         let gone = known.subtracting(live).subtracting(floating), leaving = here.intersection(floating)
@@ -128,7 +129,24 @@ struct StripModel {
         if !certainFocus, focused.map(live.contains) != true { focused = nil }
         let isCertain = comeBack(back)
         if !isCertain { all.append(contentsOf: back.map { Column(windows: [$0]) }); tidy() }
-        let new = next.filter { !known.contains($0) }
+        var new = next.filter { !known.contains($0) }
+        // Whether the focused one is alone in its column is open while the place of one that is away is
+        let isBelowOpen = isPortrait && !new.isEmpty && !unplaced.isEmpty
+        if isPortrait { // Upright: one goes below a window that is alone, the rest in pairs
+            var below = place.flatMap { _ in anchorMates.first(where: here.contains) }
+            var column: [Column] = []
+            for window in new {
+                if let it = column.last, it.windows.count == 1, fits(it.windows + [window]) { column[column.count - 1].windows.append(window); column[column.count - 1].focused = nil }
+                else if column.isEmpty, let mate = below, let index = index(of: mate, in: all), all[index].windows == [mate], fits([mate, window]) {
+                    all[index].windows.append(window); here.insert(window); below = nil; unplaced = away
+                } else { column.append(Column(windows: [window], focused: window)); below = nil }
+            }
+            let at = left.flatMap { index(of: $0, in: all) }.map { $0 + 1 } ?? right.flatMap { index(of: $0, in: all) } ?? all.count
+            all.insert(contentsOf: column, at: at)
+            here.formUnion(new); if !new.isEmpty { unplaced = away }
+            tidy()
+            new = []
+        }
         if let left { add(new, after: left) }
         else if let right, let first = index(of: right, in: all) {
             all.insert(contentsOf: new.map { Column(windows: [$0], focused: $0) }, at: first)
@@ -137,7 +155,7 @@ struct StripModel {
         } else { add(new, after: nil) }
         forgetFocus(of: back)
         focus(window)
-        return isCertain
+        return isCertain && !isBelowOpen
     }
 
     /// Edits the columns that are here. Those of windows that are away stay beside what was left of them.
@@ -172,6 +190,22 @@ struct StripModel {
         guard let window, here.contains(window) else { return }
         focused = window
         remember()
+    }
+
+    /// Whether these can stand over each other, as far as their smallest sizes are known.
+    func fits(_ windows: [UInt64]) -> Bool { lowest(windows).reduce(0, +) <= screen.area.height + 0.001 }
+
+    /// One window that opens or is brought along. On an upright display it goes below the focused one if that is alone and it has no width of its own.
+    /// False when the rules leave open where.
+    mutating func open(_ window: UInt64, width: Double?) -> Bool {
+        let isCertain = !isPortrait || width != nil || unplaced.isEmpty
+        if isPortrait, width == nil, let focused, let index = index(of: focused, in: all),
+           all[index].windows == [focused], fits([focused, window]) {
+            all[index].windows.append(window)
+            here.insert(window); away.remove(window); unplaced = away
+            tidy()
+        } else { add([window], width: width, after: focused) }
+        return isCertain
     }
 
     mutating func add(_ windows: [UInt64], width: Double? = nil, after: UInt64?) {
@@ -374,39 +408,42 @@ struct StripModel {
     /// How often the view did not stay where the least movement puts it.
     var fuller = 0
 
-    /// Beside another display that cuts windows off, a column with too little on this one is parked. Another place for
-    /// the view, if more than a third of the screen would stay empty because of that.
+    /// Where a column is parked something stays empty: beside another display if it has too little on this one, or without separate
+    /// Spaces if it is not all here, and everywhere if only a sliver of it would be seen. The view goes where the most is filled.
     private func fuller(than offset: Double) -> Double? {
-        let widths = widths
-        guard screen.clipsWindows, screen.sharesLeftEdge || screen.sharesRightEdge, widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
-        let unit = screen.area.width + screen.columnGap
-        /// The points of each column that are to be seen, half a gap at each side included.
-        func seen(_ offset: Double) -> [Double] {
-            var x = -offset * unit
-            return widths.map { width in
+        let widths = widths, unit = screen.area.width + screen.columnGap
+        guard widths.count > 1, widths.reduce(0, +) > 1 + 1e-9 else { return nil }
+        let isCutLeft = screen.sharesLeftEdge, isCutRight = screen.sharesRightEdge
+        /// The points that are filled, half a gap at each side of a column included.
+        func filled(_ offset: Double) -> Double {
+            var x = -offset * unit, sum = 0.0
+            for width in widths {
                 defer { x += width * unit }
                 let window = CGRect(x: screen.area.minX + x, y: screen.area.minY, width: width * unit - screen.columnGap, height: 10)
                 let part = window.intersection(screen.visible)
-                let isCut = screen.sharesLeftEdge && window.minX < screen.visible.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.visible.maxX + 0.01
-                if part.isNull || part.width < 40 || isCut && window.intersection(screen.frame).width < 0.55 * window.width { return 0 }
-                return max(0, min(x + width * unit, unit) - max(x, 0))
+                let isCut = isCutLeft && window.minX < screen.visible.minX - 0.01 || isCutRight && window.maxX > screen.visible.maxX + 0.01
+                if part.isNull || part.width < 40 || isCut && (!screen.clipsWindows || window.intersection(screen.frame).width < 0.51 * window.width) { continue }
+                sum += max(0, min(x + width * unit, unit) - max(x, 0))
             }
+            return sum
         }
-        func isFull(_ offset: Double) -> Bool { seen(offset).reduce(0, +) >= unit * 2 / 3 - 0.01 }
-        if isFull(offset) { return nil }
-        let (left, right, end) = edges
-        let ends = widths.indices.map { widths[...$0].reduce(0, +) }
-        let ways = ([0, end - 1, left, right - 1] + ends + ends.map { $0 - 1 }).filter {
-            // Those that show the whole focused column and nothing beyond the ends
-            $0 >= max(0, right - 1) - 1e-9 && $0 <= min(left, end - 1) + 1e-9 && isFull($0)
+        let (left, right, end) = edges, first = max(0, right - 1), last = max(min(left, end - 1), first)
+        var ways = [offset, first, last], x = 0.0
+        for width in widths {
+            let points = width * unit - screen.columnGap
+            // At its left end, at its right end, and where only just enough of it is here at either side
+            var least = 40.1, most = screen.visible.maxX - 40.1
+            if isCutRight { most = min(most, screen.frame.maxX - points * 0.51 - 0.1) }
+            if isCutLeft { least = max(least, screen.frame.minX - screen.visible.minX + points * 0.51 + 0.1) }
+            ways += [x, x + width - 1, x - (most - screen.area.minX) / unit, x + (points - least - screen.visible.minX + screen.area.minX) / unit]
+            x += width
         }
-        if let most = ways.map({ seen($0).reduce(0, +) }).max() {
-            return ways.filter { seen($0).reduce(0, +) > most - 0.01 }.min {
-                abs(abs($0 - offset) - abs($1 - offset)) < 1e-7 ? $0 < $1 : abs($0 - offset) < abs($1 - offset)
-            }
-        }
-        let middle = (left + right - 1) / 2
-        return zip(seen(offset), seen(middle)).contains { $0 > $1 + 0.01 } ? nil : middle
+        ways = ways.filter { $0 >= first - 1e-9 && $0 <= last + 1e-9 }
+        let most = ways.map(filled).max()!
+        let better = most <= (right - left) * unit + 1 ? (left + right - 1) / 2 : ways.filter { filled($0) >= most - 1 }.min {
+            abs(abs($0 - offset) - abs($1 - offset)) < 1e-7 ? $0 < $1 : abs($0 - offset) < abs($1 - offset)
+        }!
+        return abs(better - offset) < 1e-9 ? nil : better
     }
 
     private mutating func plainView(from offset: Double, columnsBefore: Int, mayHold: Bool) -> Double {

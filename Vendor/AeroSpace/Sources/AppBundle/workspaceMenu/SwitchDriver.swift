@@ -203,6 +203,7 @@ final class SwitchDriver {
         }
         if isCommand, state.isLocked { tell(.wake) } // Somebody pressed a key
         conformWorkspaceLayouts()
+        RowGlides.shared.prepare()
         takeTree()
         let held = currentlyManipulatedWithMouseWindowId
         if isCarried || lastHeld != nil && held != lastHeld { look() } // The user has let go of it, somewhere
@@ -338,7 +339,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
-            panned: bareDisplay(),
+            panned: RowGlides.shared.displays.union(bareDisplay().map { [$0] } ?? []),
             isCommand: isCommand,
             released: releasedDisplay,
         )
@@ -355,6 +356,8 @@ final class SwitchDriver {
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
+    /// A row that scrolls glides there without them.
+    var glidesRows: Bool { motion?.glides ?? false }
 
     /// The pictures of a row that scrolls are up there and hide its windows. False once the windows are in place below them.
     func isRowCovered(_ display: UInt32) -> Bool {
@@ -476,6 +479,7 @@ final class SwitchDriver {
         }
         let known = Set(windows.values.map(\.windowId.rawId))
         smallestSizes = smallestSizes.filter { known.contains($0.key) }
+        narrowWidths = narrowWidths.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
         retried = retried.filter { windows[$0] != nil }
         places = places.filter { windows[$0.key] != nil }
@@ -496,6 +500,7 @@ final class SwitchDriver {
 
     private func knowledge() -> FramePlan.Knowledge {
         endAsks()
+        noteKeptIn()
         var knowledge: FramePlan.Knowledge = [:]
         for (id, window) in windows {
             var known = FramePlan.Known()
@@ -507,9 +512,73 @@ final class SwitchDriver {
             }
             known.seen = known.seen ?? told[id]
             known.ask = asks[id]
+            known.keptIn = keptIn[window.app.pid] ?? .zero
             knowledge[window.windowId] = known
         }
         return knowledge
+    }
+
+    /// How much further in than asked an app keeps its windows that wait in a corner, by its pid. The most that was ever seen.
+    private var keptIn: [Int32: CGSize] = [:]
+
+    private func noteKeptIn() {
+        for (id, window) in state.windows where window.goal == .hidden && window.ask == nil {
+            guard let corner = corners[id], let seen = window.seen, let pid = windows[id]?.app.pid else { continue }
+            let (x, y) = (abs(seen.minX - corner.x), corner.y - seen.minY)
+            // Further away it is no sliver any more: somebody has moved it, or it is on its way
+            guard max(x, y) > 2, x <= SwitchOwner.Limit.sliver, 0 ... SwitchOwner.Limit.sliver ~= y else { continue }
+            keptIn[pid] = CGSize(width: max(keptIn[pid]?.width ?? 0, x), height: max(keptIn[pid]?.height ?? 0, y))
+        }
+    }
+
+    /// Where a window comes to rest once the next wish is carried out, as far as it is in view, without asking its app. If its
+    /// workspace isn't shown, where it would be. Nil if the plan has no place for it.
+    func placeToBe(of window: Window) -> Rect? {
+        guard TrayMenuModel.shared.isEnabled, let workspace = window.nodeWorkspace else { return nil }
+        if FocusCallback.isRunning { workspace.normalizeContainers() } // It comes right after the callbacks
+        // The next tab of another window, or one that comes back after a restart, gets its slot only in the pass
+        let isSettled = !SavedPlaces.shared.isWaiting && !workspace.allLeafWindowsRecursive.contains { NativeTabs.shared.isUnseen($0.windowId) }
+        if workspace.keptRecipe != nil, isSettled { workspace.conformToLayout() }
+
+        let plan = FramePlan.make(knowledge(), held: currentlyManipulatedWithMouseWindowId, paused: false)
+        for display in plan.displays {
+            let frame: Rect
+            if let shown = display.windows.first(where: { $0.window === window }) {
+                guard let size = shown.size ?? state.windows[window.number]?.seen?.size else { return nil }
+                frame = Rect(CGRect(origin: shown.topLeft.asCGPoint, size: shown.source == .slot || shown.source == .fullscreen ? sizeTaken(by: window, of: size) : size))
+            } else if let seen = display.stays.first(where: { $0.window === window })?.frame {
+                frame = seen
+            } else {
+                continue
+            }
+            return Self.inView(frame, on: display.visibleRect)
+        }
+        guard !window.isFloating, let slot = plan.hidden.first(where: { $0.window === window })?.slot,
+              let display = plan.displays.first(where: { $0.rect.topLeftCorner == window.nodeMonitorInfo?.rect.topLeftCorner }) else { return nil }
+        return Self.inView(Rect(CGRect(origin: slot.topLeftCorner.asCGPoint, size: sizeTaken(by: window, of: slot.size))), on: display.visibleRect)
+    }
+
+    private static func inView(_ frame: Rect, on area: Rect) -> Rect {
+        let part = frame.cgRect.intersection(area.cgRect)
+        return part.isEmpty ? frame : Rect(part)
+    }
+
+    /// What its app makes of a size: what it made of the last one. One that stayed larger or smaller than it was asked to be goes no
+    /// further this time either.
+    func sizeTaken(by window: Window, of size: CGSize) -> CGSize {
+        guard let it = state.windows[window.number] else { return size }
+        let last: (asked: CGSize, taken: CGSize)? = if it.ask == nil, !it.isSizeOpen, let seen = it.seen {
+            if case .at(let frame) = it.goal { (frame.size, seen.size) } else { sizedFor[window.number].map { ($0, seen.size) } }
+        } else if let rested = it.rested, case .at(let frame) = rested.goal {
+            (frame.size, rested.at.size)
+        } else {
+            nil
+        }
+        guard let last else { return size }
+        func length(_ wanted: CGFloat, _ asked: CGFloat, _ taken: CGFloat) -> CGFloat {
+            abs(taken - asked) <= 1 ? wanted : taken > asked ? max(wanted, taken) : min(wanted, taken)
+        }
+        return CGSize(width: length(size.width, last.asked.width, last.taken.width), height: length(size.height, last.asked.height, last.taken.height))
     }
 
     // MARK: Focus
@@ -669,6 +738,14 @@ final class SwitchDriver {
             guard let smallest = smallestSizes[window.windowId.rawId], let seen = state.windows[id]?.seen?.size else { continue }
             let new = CGSize(width: seen.width < smallest.width - 1 ? 0 : smallest.width, height: seen.height < smallest.height - 1 ? 0 : smallest.height)
             if new != smallest { smallestSizes[window.windowId.rawId] = new == .zero ? nil : new }
+        }
+        // Over the edge to another display it counts how wide a window is, not its column
+        for (id, window) in windows {
+            guard let it = state.windows[id], it.ask == nil, case .at(let frame) = it.goal, let seen = it.seen, answeredAt[id].map({ now - $0 >= Self.echo }) ?? true else { continue }
+            let width = window.scrollingWorkspace != nil && seen.width < frame.width - Self.width ? Double(seen.width) : nil
+            if width == narrowWidths[window.windowId.rawId] { continue }
+            narrowWidths[window.windowId.rawId] = width
+            hasLearned = true
         }
         if hasLearned { RefreshOwner.shared.request(.layout, .globalObserver("smallest size")) }
     }

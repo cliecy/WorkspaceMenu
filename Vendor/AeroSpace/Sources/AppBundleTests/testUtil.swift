@@ -96,9 +96,13 @@ func setUpWorkspacesForTests() {
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
     smallestSizes = [:]
+    narrowWidths = [:]
     displaysClipWindows = { true }
+    unsafe mouseForTests = mouseAtRest
     picturesPerSecond = { _ in 60 }
     resetPanForTests()
+    RowGlides.shared.end()
+    SwitchMotion.reducesMotion = { false }
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
     RefusedApps.shared.reset()
@@ -210,3 +214,6 @@ func layOut(_ workspace: Workspace) async throws {
     check(plan.store())
     for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
 }
+
+/// Nobody touches it. Otherwise a test would see the button that whoever sits at this Mac is pressing.
+let mouseAtRest = (isLeftButtonDown: false, location: Point(x: 0, y: 0))

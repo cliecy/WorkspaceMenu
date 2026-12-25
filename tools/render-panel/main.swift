@@ -226,9 +226,9 @@ func renderStrip(_ model: AppModel, _ scenario: Scenario, to url: URL) {
 func render(into outDir: URL) {
     try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     for scenario in scenarios {
-        let suite = "WorkspaceMenu.render-panel.\(UUID().uuidString)"
+        let suite = testSuite("WorkspaceMenu.render-panel")
         guard let defaults = UserDefaults(suiteName: suite) else { fatalError("no defaults suite") }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("render-panel-\(UUID().uuidString)")
         defer {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)

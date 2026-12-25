@@ -27,9 +27,11 @@ private struct Track {
 
 /// So many fingers side by side that move together, each landing a little later and trembling a little.
 private func hand(_ count: Int, by: CGVector, time: Double, from: Double = 0, stagger: Double = 0.012, rest: Double = 0.03) -> [Track] {
-    (0..<count).map {
-        Track(at: CGPoint(x: 0.35 + 0.1 * CGFloat($0), y: 0.4 + ($0 % 2 == 0 ? 0 : 0.03)), by: by, from: from + stagger * Double($0),
-              start: from + rest, end: from + rest + time, to: from + rest + time + 0.01 * Double($0), id: $0 + 1)
+    // In small steps with their types: the pinned compiler gives up on all of it as one expression
+    (0..<count).map { (finger: Int) -> Track in
+        let late = Double(finger), begin: Double = from + rest, end: Double = begin + time
+        let at = CGPoint(x: 0.35 + 0.1 * CGFloat(finger), y: finger % 2 == 0 ? 0.4 : 0.43)
+        return Track(at: at, by: by, from: from + stagger * late, start: begin, end: end, to: end + 0.01 * late, id: finger + 1)
     }
 }
 
@@ -913,7 +915,7 @@ func testTrackpadSettings() {
     check(sheet.groups.map(\.kind).suffix(2) == [.mouse, .trackpad] && sheet.groups.last!.rows.map { $0.keys.joined() } == ["Three fingers ←", "Three fingers →"], "In the panel")
 
     // Off for everybody who updates; what is chosen stays, with Undo
-    let suite = "WorkspaceMenuTrackpadTests.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+    let suite = testSuite("WorkspaceMenuTrackpadTests"), defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     func model() -> AppModel {
         let feedback = FeedbackCenter()

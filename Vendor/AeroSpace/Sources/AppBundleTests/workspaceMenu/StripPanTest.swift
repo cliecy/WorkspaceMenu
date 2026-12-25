@@ -26,7 +26,7 @@ struct StripPanTest {
     private func bench(_ screens: Screens = .one, _ windows: [String] = ["a", "b", "c", "d", "e"], slides: Bool = false, clips: Bool = true, focus: String = "a") async throws -> (PassBench, FakeHost) {
         let displays = screens.displays
         let host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
-        SwitchMotion.style = slides ? .slide : .off
+        SwitchMotion.style = slides ? .slide : .soft
         let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
         displaysClipWindows = { clips }
         host.liftsAtOnce = true
@@ -58,7 +58,7 @@ struct StripPanTest {
     /// Windows that are not where the strip has them.
     private func faults(_ bench: PassBench) -> [String] {
         let places = Dictionary(uniqueKeysWithValues: strip.placements(on: Workspace.get(byName: "1").stripScreen).map { ($0.window, $0) })
-        return Workspace.get(byName: "1").rootTilingContainer.allLeafWindowsRecursive.compactMap { $0 as? BenchWindow }.compactMap { window in
+        return Workspace.get(byName: "1").rootTilingContainer.allLeafWindowsRecursive.compactMap { $0 as? BenchWindow }.filter { !$0.isBackgroundTab }.compactMap { window in
             guard let place = places[window.windowId.rawId] else { return "\(window) has no place" }
             if place.isParked { return window.isInCorner ? nil : "\(window) is at \(window.frame), but out of view" }
             let (is_, wanted) = (window.frame.cgRect, place.stripFrame)
@@ -354,6 +354,26 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// It was left of what is in view. The windows that are seen stay where they are.
+    @Test(arguments: [true, false]) func aWindowOutOfViewCloses(_ isHeld: Bool) async throws {
+        let (bench, _) = try await bench()
+        #expect(pan(.began))
+        await drag(bench, to: -1500)
+        let seen = bench["c"].frame.minX
+        #expect(bench["a"].isInCorner && !bench["c"].isInCorner)
+        if !isHeld { #expect(pan(.ended, -1500)) }
+        bench.close(bench["a"])
+        var last = seen
+        await bench.pass(400) {
+            let now = bench["c"].frame.minX
+            #expect(isHeld ? abs(now - seen) <= 1 : abs(now - last) < 400, "\(last), then \(now)")
+            last = now
+        }
+        if isHeld { pan(.ended, -1500) }
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
     @Test func theLastWindowCloses() async throws {
         let (bench, _) = try await bench(.one, ["a"])
         #expect(pan(.began))
@@ -532,7 +552,7 @@ struct StripPanTest {
         currentlyManipulatedWithMouseWindowId = nil
         unsafe mouseForTests = (true, Point(x: 900, y: 500))
         #expect(ask(.began) == .busy)
-        unsafe mouseForTests = nil
+        unsafe mouseForTests = mouseAtRest
         _ = bench.pause()
         try await bench.settle()
         #expect(ask(.began) == .busy)
@@ -601,21 +621,25 @@ struct StripPanTest {
         let (bench, _) = try await bench()
         let pointer = Point(x: 1500, y: 500)
         unsafe mouseForTests = (false, pointer)
-        defer { unsafe mouseForTests = nil }
+        defer { unsafe mouseForTests = mouseAtRest }
         for point in [Point(x: 300, y: 500), pointer] {
             mouseMoved(to: point) { _ in true }
             try await bench.settle()
         }
         #expect(focused == "b")
+        bench.command("focus left"); try await bench.settle()
+        mouseMoved(to: pointer) { _ in true }; try await bench.settle()
+        #expect(focused == "a") // The swipe goes on to b, and c comes below the pointer
         #expect(pan(.began))
         await drag(bench, to: -100)
         #expect(pan(.ended, -100, -900))
-        for step in 1 ... 5 {
-            mouseMoved(to: Point(x: pointer.x + CGFloat(step), y: pointer.y)) { _ in true }
+        let after = try #require(bench.windows.first { $0.windowId.rawId == strip.panWindow }?.label)
+        for step in 1 ... 12 {
+            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in true }
             await bench.pass(16)
         }
         try await expectRest(bench)
-        let after = focused
+        #expect(focused == after && after == "b")
         mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in true }
         try await bench.settle()
         #expect(focused == after)
@@ -625,13 +649,94 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// The app shows another tab of its window while the row is held or glides, as when a shell ends. J's 30033.
+    @Test(arguments: ["a", "b", "d"], [true, false]) func aTabChangesMeanwhile(_ label: String, _ isHeld: Bool) async throws {
+        let (bench, _) = try await bench(.right), before = strip.offset
+        #expect(pan(.began))
+        await drag(bench, to: -400)
+        if !isHeld { #expect(pan(.ended, -400, -900)) }
+        bench.selectTab("tab", insteadOf: bench[label])
+        await bench.pass(60)
+        if isHeld {
+            #expect(pan(.changed, -900), "the fingers have lost the row")
+            await bench.pass(100)
+            #expect(abs((strip.offset - before) * unit - 900) <= 1)
+            #expect(pan(.ended, -900))
+        }
+        try await expectRest(bench)
+        #expect(strip.columns.count == 5 && strip.contains(bench["tab"].windowId.rawId) && strip.offset > 0)
+        try await bench.finish()
+    }
+
+    /// Two columns fill the display, and the fingers are beyond the end when a third one comes and goes. J's 30168.
+    @Test func aWindowComesWhileTheRowIsBeyondItsEnd() async throws {
+        let (bench, _) = try await bench(.one, ["a", "b"])
+        #expect(pan(.began))
+        await drag(bench, to: -340)
+        let seen = bench["a"].frame.minX
+        #expect(abs(seen + 113) <= 2)
+        bench.open("c", inFront: false)
+        await bench.pass(200) { #expect(abs(bench["a"].frame.minX - seen) <= 1) }
+        #expect(strip.columns.count == 3)
+        bench.close(bench["c"])
+        await bench.pass(200) { #expect(abs(bench["a"].frame.minX - seen) <= 1) }
+        pan(.cancelled)
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
+    /// Every column is as wide as its display, and there is another one beside it. J's 30287 and 30238.
+    @Test(arguments: [Screens.right, .left, .tall], [true, false]) func theDisplayIsNeverEmpty(_ screens: Screens, _ clips: Bool) async throws {
+        for count in [1, 3] {
+            let (bench, _) = try await bench(screens, ["a", "b", "c"].prefix(count).map { $0 }, clips: clips)
+            for _ in 0 ..< count where count > 1 { bench.command("resize width +2000"); bench.command("focus right"); try await bench.settle() }
+            for _ in 1 ..< count { bench.command("focus left"); try await bench.settle() }
+            let own = bench.displays[0].rect.cgRect
+            func seen() -> CGFloat { bench.windows.map { $0.frame.cgRect.intersection(own) }.filter { !$0.isNull && $0.height > 100 }.map(\.width).reduce(0, +) }
+            for end in [126, -126, -880, 500, -1500, -2600] as [CGFloat] {
+                #expect(pan(.began))
+                for step in 1 ... 20 {
+                    pan(.changed, end * CGFloat(step) / 20)
+                    await bench.pass(16) { #expect(seen() >= own.width * 0.44, "\(count), \(end): \(seen())"); #expect(trespassers(bench) == []) }
+                }
+                #expect(pan(.ended, end))
+                await bench.pass(800) { #expect(seen() >= own.width * 0.44, "\(count), \(end), after it: \(seen())") }
+                try await expectRest(bench, isFlush: false)
+            }
+            try await bench.finish()
+        }
+    }
+
+    /// A window that keeps its 640 points in a column of 960 leaves the display before its column does. J's 30216.
+    @Test(arguments: [Screens.right, .left]) func aWindowNarrowerThanItsColumn(_ screens: Screens) async throws {
+        let (bench, _) = try await bench(screens, ["a"], focus: "a")
+        for label in ["b", "c", "d"] {
+            let window = bench.window(label, on: "1", at: Rect(topLeftX: 100, topLeftY: 100, width: 640, height: 700))
+            window.refusesSizes = label != "c"
+        }
+        try await bench.onePass(); await bench.pass(1000)
+        while focused != "a" { bench.command("focus left"); try await bench.settle() }
+        #expect(bench["b"].frame.width == 640)
+        for end in [-1380, 1200, -300, 500] as [CGFloat] {
+            #expect(pan(.began))
+            for step in 1 ... 40 {
+                pan(.changed, end * CGFloat(step) / 40)
+                await bench.pass(16) { #expect(trespassers(bench) == [], "\(end)") }
+            }
+            #expect(pan(.ended, end))
+            await bench.pass(800) { #expect(trespassers(bench) == [], "\(end), after it") }
+            try await bench.settle()
+        }
+        try await bench.finish()
+    }
+
     // MARK: Rows of other kinds
 
     @Test(arguments: Screens.allCases, [true, false]) func oneColumn(_ screens: Screens, _ clips: Bool) async throws {
         let (bench, _) = try await bench(screens, ["a"], clips: clips), before = strip
         #expect(pan(.began))
         await drag(bench, to: -600)
-        #expect(abs(strip.offset * unit - 200) <= 1)
+        #expect(abs(strip.offset * unit - (screens == .left && !clips ? 0 : 200)) <= 1) // Without separate Spaces it would go all at once
         #expect(pan(.ended, -600, -4000))
         try await expectRest(bench, from: before)
         #expect(strip == before)

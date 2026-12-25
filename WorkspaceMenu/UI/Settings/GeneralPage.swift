@@ -120,7 +120,7 @@ struct GeneralPage: View, SettingsPageInfo {
     static var symbol: String { Page.general.symbol }
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
-         "switching", "slide", "soft", "blur", "animation", "screen recording", "pointer", "mouse", "wallpaper", "desktop", "鼠标", "墙纸", "桌面", "切换", "滑动", "柔和", "动画", "录屏",
+         "switching", "slide", "soft", "blur", "animation", "instant", "screen recording", "pointer", "mouse", "wallpaper", "desktop", "鼠标", "墙纸", "桌面", "切换", "滑动", "柔和", "动画", "无动画", "录屏",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
          "版本", "language", "english", "chinese", "语言", "中文", "英文", "简体中文"]
     }

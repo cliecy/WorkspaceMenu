@@ -30,6 +30,9 @@ struct KeptStrip: Sendable {
 /// The smallest sizes windows are known to take, zero where nothing is known (`SwitchDriver`). A column never asks for less.
 @MainActor var smallestSizes: [UInt64: CGSize] = [:]
 
+/// The widths of windows that stay narrower than their column, because their app wants it so (`SwitchDriver`).
+@MainActor var narrowWidths: [UInt64: Double] = [:]
+
 extension KeptStrip {
     /// As it was saved. Windows that are not back yet are away until then (`conformToStrip`).
     init?(_ saved: SavedScroll) {
@@ -81,8 +84,8 @@ extension Workspace {
                 strip.act(on: window.windowId.rawId) { $0.toggleFullWidth(portrait: isPortrait) }
             }
         }
-        if strip.isPanned, !keepsPan(strip, self) { strip.endPan() }
-        strip.fit(on: stripScreen, minimumSizes: smallestSizes, holdsView: isEdgeHeld(in: strip))
+        if strip.isPanned, !keepsPan(&strip, self) { strip.endPan() }
+        strip.fit(on: stripScreen, minimumSizes: smallestSizes, narrow: narrowWidths, holdsView: isEdgeHeld(in: strip))
         strips[name] = KeptStrip(strip: strip)
 
         guard let shape = strip.shape else { return }

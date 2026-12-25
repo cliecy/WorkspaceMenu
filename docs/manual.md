@@ -81,7 +81,7 @@ The whole strip dims while tiling is paused or still connecting.
 2. **Main window** (**Settings** or `⌘,` in the panel): Multi-display map, right-hand **Inspector (`⌥⌘I`)**, and all 10 **Settings** pages (**General**, **Menu bar**, **Window behaviour**, **Displays**, **Layouts**, **App rules**, **Shortcuts**, **Health**, **Advanced**, **Quick guide**). Keep layout and layout per workspace, display pin details, rules, config reload and updates live here.
 3. Settings apply immediately. Reversible changes offer **Undo (`⌘Z`)**.
 4. **Language · 语言** (**Settings → General**, first row): **Follow system** (default), **English** or **简体中文**. Each choice is written in its own language and the label carries both, so you can find yours even when you can't read the current interface. The panel, menu bar tooltips, Settings, Quick guide and the setup card switch at once, with no relaunch. Follow system uses Chinese when your first preferred macOS language is Chinese (Simplified or Traditional; both get the Simplified text) and English otherwise. If you can't reach Settings, `defaults write local.cliecy.WorkspaceMenu workspaceMenu.language en` (or `zh-Hans`) sets the same option before WorkspaceMenu starts.
-5. **Switching workspaces** (**Settings → General**): **Slide** moves the old windows out and the new ones in, up for a later workspace and down for an earlier one; a window that is on both stays where it is. It takes pictures of the windows on all your workspaces and renews them while you work, so it needs Screen Recording. The pictures stay in memory, and macOS shows its small dot by the clock. **Soft** blurs the display for a moment while its windows change, and needs no permission. **Off** changes them at once. Until you choose, it is Soft, also after an update and when macOS already allows Screen Recording. WorkspaceMenu never asks for the permission by itself. If you choose Slide without it, a line below offers to open the right pane in System Settings. With Reduce Motion or Low Power Mode on, Slide switches softly, and with Reduce Transparency there is no blur.
+5. **Switching workspaces** (**Settings → General**): **Slide** moves the old windows out and the new ones in, up for a later workspace and down for an earlier one; a window that is on both stays where it is. It takes pictures of the windows on all your workspaces and renews them while you work, so it needs Screen Recording. The pictures stay in memory, and macOS shows its small dot by the clock. **Soft** blurs the display for a moment while its windows change, and needs no permission. **Instant** changes them at once, without an animation, as before 3.0. Until you choose, it is Soft, also after an update and when macOS already allows Screen Recording. WorkspaceMenu never asks for the permission by itself. If you choose Slide without it, a line below offers to open the right pane in System Settings. With Reduce Motion or Low Power Mode on, Slide switches softly, and with Reduce Transparency there is no blur. In the Scrolling layout the choice also says how the row moves to another column: Slide moves pictures, Soft moves the windows themselves, and Instant, or Reduce Motion, puts them there at once.
 
 #### Side by side ⇄ stacked
 
@@ -146,7 +146,7 @@ The table shows the bundled keys unless marked custom. Your own `aerospace.toml`
 | `join-with`, `split` | — | Switch the workspace to **Free tiling** (with Undo) |
 | `macos-native-fullscreen` (custom binding) | macOS native fullscreen | macOS native fullscreen space |
 
-The starter config lets `focus` and `move` go over the edge to the next display. In your own config that is the option `--boundaries all-monitors-outer-frame`, for example `focus --boundaries all-monitors-outer-frame left`; `swap` has it too, and keeps the sizes of both places. The opposite key within ten seconds goes back. With Keep layout off, `move` first goes through the slots of the display and then over the edge; a window you floated goes over at once. The window comes in at the edge it crossed, keeps its size if it fits, and the opposite key puts it back in its old place unless you moved it meanwhile.
+At the edge of a display, `focus` and `move` go on to the next one, with Keep layout on or off; see [Direction keys and several displays](#direction-keys-and-several-displays).
 
 > **Why `⌥F` works cleanly everywhere:** On floating windows (Keep layout off, or windows you floated yourself), `fullscreen` remembers your window's exact frame before expanding it to the screen bounds (respecting outer gaps unless `--no-outer-gaps` is passed). Pressing `⌥F` a second time restores the saved frame. If you manually drag or resize the maximized window away, the next `⌥F` maximizes cleanly from its new position instead of jumping back to an outdated frame.
 >
@@ -241,7 +241,7 @@ You can create custom layouts three ways under **Settings → Layouts**:
 
 1. **Save current arrangement…** — Arrange windows by hand on a workspace with Keep layout off, then capture their exact proportions in one click (WorkspaceMenu's own windows are automatically excluded).
 2. **New column layout** — Type colon-separated ratios like `1:2:1` or `2:3` (1–12 positive numbers) with live thumbnail preview.
-3. **Edit `layouts.json` directly** — Expand **More options → Open layouts.json**; edits reload live while the Layouts page is open.
+3. **Edit `layouts.json` directly** — Expand **More options → Edit layouts file…**; edits reload live while the Layouts page is open.
 
 ### JSON format & rules
 
@@ -385,7 +385,7 @@ Gestures need Accessibility for WorkspaceMenu. If macOS doesn't let it notice th
 | `⌘F` | Main window | Focus sidebar search (matches EN + ZH synonyms) |
 | `⌘0` | Main window | Jump to **All displays** |
 | `⌘,` | Panel & Main window | Open **Settings → General** |
-| `⌘/` | Main window | Open **Quick guide & live shortcut cheatsheet** |
+| `⌘/` | Main window | Open **Quick guide & shortcuts** |
 | `⌥⌘I` | Main window | Toggle right-hand **Inspector** |
 | `⌘R` | Main window | Reload `aerospace.toml` |
 | `⌘Z` | Panel & Main window | Undo last setting or layout change |
@@ -415,11 +415,12 @@ Workspace 1:  EV3895 (Home)  →  DELL U2723QE (Office)  →  Main display
 
 ### Direction keys and several displays
 
-With `focus` and `move`, a direction key goes to the next display once there is no window left on that side. The shortcuts of a new install do this. In your own `aerospace.toml` it takes the option `--boundaries all-monitors-outer-frame`, for example `alt-l = 'focus --boundaries all-monitors-outer-frame right'`.
+With `focus` and `move`, a direction key goes to the next display once there is no window left on that side. The shortcuts of a new install do this. In your own `aerospace.toml` it takes the option `--boundaries all-monitors-outer-frame`, for example `alt-l = 'focus --boundaries all-monitors-outer-frame right'`. `swap` has the option too, and both places keep their sizes.
 
 - The key goes to the **nearest display that the focused window faces**, so with one display above two others, the window you are in decides which one it is. If the window faces none, the key takes a display beside yours or at its corner.
 - The **opposite key goes back** to the display and the window you came from. This holds until you focus something else, or press no direction key for ten seconds.
 - There you land in the window that faces the one you left; if several do, in the one used last. A maximized or floating window that lies on top comes first.
+- **With Keep layout off**, `move` first goes through the slots of the display and then over the edge. A window you floated goes over at once. It comes in at the edge it crossed and keeps its size if it fits, and the opposite key puts it back in its old place, unless you moved it meanwhile.
 
 ### The Free Bottom Corner rule (preventing window peeking)
 
