@@ -65,6 +65,24 @@ struct SwitchDriverTest {
         try await bench.finish()
     }
 
+    /// It takes no other size, so it only goes to the corner of the workspace. The next press brings it back.
+    @Test func aWindowWithAFixedSizeComesBackFromFullscreen() async throws {
+        let bench = try await PassBench()
+        let window = free(bench, x: 200, 200)
+        window.refusesSizes = true
+        try await bench.onePass()
+        bench.click(window)
+        let before = window.frame.cgRect
+        for _ in 0 ..< 2 {
+            bench.command("fullscreen"); try await bench.settle(); await bench.pass(3000)
+            #expect(window.frame.topLeftX == 0 && window.frame.width == 600)
+            bench.click(window); try await bench.settle(); await bench.pass(1000) // Any click has the engine look again
+            bench.command("fullscreen"); try await bench.settle(); await bench.pass(3000)
+            #expect(window.frame.cgRect == before)
+        }
+        try await bench.finish()
+    }
+
     // MARK: Free windows stay
 
     /// Its workspace has never been shown, so nobody has seen them side by side.

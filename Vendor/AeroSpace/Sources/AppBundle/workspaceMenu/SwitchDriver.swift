@@ -778,6 +778,12 @@ final class SwitchDriver {
     func mayBeParked(_ window: Window) -> Bool { state.windows[window.number].map { $0.goal == .hidden || $0.isFromHome } ?? false }
 
     /// Where it comes back to: where it was asked to go meanwhile, or from where it was hidden.
+    /// The frame it was asked for, if it still stands exactly where it came to rest after that, with whatever size it took.
+    func askedWhereItRests(_ window: Window) -> CGRect? {
+        guard asks[window.number] == nil, let it = state.windows[window.number], it.ask == nil else { return nil }
+        return it.seen.flatMap(it.asked)
+    }
+
     func home(of window: Window) -> FramePlan.Home? {
         let home = state.windows[window.number].flatMap(home)
         guard let ask = asks[window.number], let topLeft = ask.topLeft, let display = ask.display,
