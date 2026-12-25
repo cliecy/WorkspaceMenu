@@ -1525,7 +1525,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .setDefaultMode(let mode):
             model.setDefaultMode(mode)
         case .openURL(let url):
-            NSWorkspace.shared.open(url)
+            RealMac.open(url)
         case .showWindow:
             mainWindow.show(action)
         case .editRule(let draft):
@@ -1598,7 +1598,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func openURL(_ string: String) {
-        if let url = URL(string: string) { NSWorkspace.shared.open(url) }
+        if let url = URL(string: string) { RealMac.open(url) }
     }
 
     private var missingConfigFollowUp: [(String, () -> Void)] {
@@ -1664,10 +1664,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") else {
             feedback.post(L.problemSentence(.aeroSpaceNotInstalled), kind: .warning,
-                          followUps: [(L.getAeroSpace, { NSWorkspace.shared.open(PanelView.aeroSpaceURL) })])
+                          followUps: [(L.getAeroSpace, { RealMac.open(PanelView.aeroSpaceURL) })])
             return
         }
         announceConnection = true
+        if RealMac.isLeftAlone { return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
             Task { @MainActor in self?.reconnect() }
         }

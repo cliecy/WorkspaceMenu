@@ -164,6 +164,7 @@ extension Bool {
 
 extension URL {
     public func open(with url: URL) {
+        if isUnitTest { return } // WorkspaceMenu
         NSWorkspace.shared.open([self], withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }

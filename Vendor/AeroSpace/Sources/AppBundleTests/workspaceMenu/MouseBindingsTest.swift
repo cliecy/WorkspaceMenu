@@ -135,6 +135,14 @@ struct MouseBindingsTest {
         try await bench.finish()
     }
 
+    /// The tests run on somebody's Mac while they work on it: nobody's pointer jumps. No mouse stops at such a place by itself.
+    @Test func noTestMovesTheRealPointer() async throws {
+        let place = CGPoint(x: 611.40625, y: 433.59375)
+        #expect(workspaceMenuMovePointer(place))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(CGEvent(source: nil)?.location != place)
+    }
+
     /// The host hears of it first, then the pointer goes to the same place. No real event here.
     @Test func moveMouseGoesThroughOnePlace() async throws {
         let (move, told) = (workspaceMenuMovePointer, workspaceMenuPointerMoved)

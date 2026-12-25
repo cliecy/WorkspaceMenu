@@ -42,7 +42,7 @@ enum Permission {
 
     /// Puts WorkspaceMenu in the permission list. macOS 27.3 shows no dialog for this; the app only appears
     /// under "Recently Requested".
-    static func request() { _ = AXIsProcessTrustedWithOptions(options(prompt: true)) }
+    static func request() { if !RealMac.isLeftAlone { _ = AXIsProcessTrustedWithOptions(options(prompt: true)) } }
 
     /// Where System Settings keeps the permission. macOS 27.0 renamed Accessibility, and 27.3 split that pane in two:
     /// the one called Accessibility since then is only for assistive apps.
