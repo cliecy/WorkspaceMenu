@@ -2387,6 +2387,19 @@ import Testing
         }
     }
 
+    /// They have the row in their fingers, and its focused window closes, with a key of the other hand or by itself. The row stays where they have it.
+    /// Once they lift them, it goes to a column.
+    @Test(arguments: [1, 15, 40, 100], ["close", "shut front"]) func s13TheFocusedWindowClosesInTheirHand(_ cost: Int, _ how: String) {
+        for way in [-300, -900, 500] {
+            var world = world(Array(repeating: takes(cost.ms), count: 5), (0 ..< 5).map { w($0, 1) })
+            world.layouts = [1: .scrolling]
+            on(world) { run in
+                run.does("wait 1500; focus right; wait 1200; focus right; wait 1200; panHold \(way) 400; wait 300; \(how); wait 1500; lift; wait 3000")
+                #expect(run.home(of: 3) == nil && run.mac.keyWindow != nil)
+            }
+        }
+    }
+
     /// Somebody closes a window and at once opens another one, in the same app or in the next. It has the keys, and keeps them: macOS picks no window that
     /// wasn't there when the other one closed. Seeds 20561, 20218, 20432 and 20138.
     @Test(arguments: [1, 15, 70], [300, 600, 900, 1500]) func j57ANewWindowRightAfterAClosedOne(_ cost: Int, _ pause: Int) {
