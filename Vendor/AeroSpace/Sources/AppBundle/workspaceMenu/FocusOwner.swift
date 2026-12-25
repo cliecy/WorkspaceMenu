@@ -269,6 +269,7 @@ final class FocusOwner {
     }
 
     func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
+    func typedWithCommand() { requests.typedWithCommand() }
 
     /// Nothing was followed while the engine was paused. The user is where macOS says.
     func resumed() { requests.resumed() }

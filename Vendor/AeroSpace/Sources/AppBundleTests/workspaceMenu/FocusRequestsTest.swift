@@ -119,6 +119,26 @@ struct FocusRequestsTest {
     }
 
     /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
+    /// ⌘V in the window of the newest request, while an app that was asked for before it still comes (focus-3).
+    @Test(arguments: [true, false]) func aShortcutOfTheAppInFrontIsNoCommandTab(isTyped: Bool) {
+        _ = go(one, 0)
+        _ = go(two, 100)
+        _ = comes(2, 150)
+        _ = report(two, 151, here: true)
+        requests.pressed(isCommand: true)
+        if isTyped { requests.typedWithCommand() }
+        let actions = comes(1, 400) + report(one, 420)
+        #expect(follows(actions) == (isTyped ? nil : 1))
+        #expect(sends(actions).contains(2) == isTyped)
+        // What the shortcut opens is followed
+        guard isTyped else { return }
+        _ = comes(2, 500)
+        _ = report(two, 501, here: true)
+        requests.pressed(isCommand: true)
+        requests.typedWithCommand()
+        #expect(follows(comes(9, 600) + report(nine, 620)) == 9)
+    }
+
     @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
         arrive(one, 0)
         let three = Self.target(3), four = Self.target(4)
@@ -1022,6 +1042,7 @@ private final class Rules {
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
+    func typedWithCommand(now: ContinuousClock.Instant) { rules.typedWithCommand(now: now) }
     func overlayClosed(pid: Int32) { rules.overlayClosed(pid: pid) }
     func resumed() { rules.resumed() }
     func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target, isElsewhere: Bool = false) -> Bool { rules.replaced(old, by: new, isElsewhere: isElsewhere) }

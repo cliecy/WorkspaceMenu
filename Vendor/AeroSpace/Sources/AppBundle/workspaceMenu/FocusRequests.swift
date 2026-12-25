@@ -684,6 +684,13 @@ struct FocusRequests {
         }
     }
 
+    /// Another key went down with Command: a shortcut of the app in front. macOS keeps Tab for itself, so this is none. The app
+    /// can still open something with it.
+    mutating func typedWithCommand() {
+        commandSince = nil
+        if case .key = choice { choice = .key(isCommand: false) }
+    }
+
     /// The keys belong to a shortcut of ours.
     mutating func usedShortcut() {
         commandSince = nil

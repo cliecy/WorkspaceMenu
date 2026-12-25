@@ -116,6 +116,14 @@ enum GlobalObserver {
             MainActor.assumeIsolated { modifiersChanged(to: event.modifierFlags) }
             return event
         }
+        // ⌘V is no ⌘Tab. macOS takes ⌘Tab before anybody hears of it. Which key it is matters to nobody here
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated { typed(with: event.modifierFlags) }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated { typed(with: event.modifierFlags) }
+            return event
+        }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
@@ -155,6 +163,10 @@ enum GlobalObserver {
     modifiers = flags
     if pressed.isEmpty || !TrayMenuModel.shared.isEnabled { return }
     FocusOwner.shared.pressed(isCommand: pressed.contains(.command))
+}
+
+@MainActor private func typed(with flags: NSEvent.ModifierFlags) {
+    if flags.contains(.command), TrayMenuModel.shared.isEnabled { FocusOwner.shared.typedWithCommand() }
 }
 
 /// No window at all, or one behind all normal windows: the wallpaper and the icons on it.
