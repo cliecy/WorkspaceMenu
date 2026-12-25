@@ -481,7 +481,8 @@ extension FakeMac {
     }
 
     func makeWindow(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
-        let window = FakeWindow(nextWindow(), app, frame)
+        // No app opens one that is smaller than it lets it become
+        let window = FakeWindow(nextWindow(), app, CGRect(origin: frame.origin, size: app.size(frame.size)))
         windows[window.id] = window
         order.append(window)
         if app.mainWindow == nil { app.mainWindow = window }

@@ -2359,6 +2359,47 @@ import Testing
         }
     }
 
+    /// Somebody closes a window and at once opens another one, in the same app or in the next. It has the keys, and keeps them: macOS picks no window that
+    /// wasn't there when the other one closed. Seeds 20561, 20218, 20432 and 20138.
+    @Test(arguments: [1, 15, 70], [300, 600, 900, 1500]) func j57ANewWindowRightAfterAClosedOne(_ cost: Int, _ pause: Int) {
+        for (app, held) in [(1, nil), (1, 60), (2, nil), (2, 60)] as [(Int, Int?)] {
+            var world = world([usual, takes(cost.ms), takes(cost.ms)], [w(0, 1), w(1, 1), w(2, 2), w(1, 3)])
+            world.habits.holdsCommandFor = held?.ms
+            on(world) { run in
+                run.does("click -2; wait 1500; close; wait \(pause); open \(app); wait 3000")
+                run.expect(1, 5)
+            }
+        }
+    }
+
+    /// The last window here closes, and its app hands over to the next one, which has its window elsewhere. macOS can be slow to say which app is in front.
+    /// Nobody has pressed a key or clicked since, so nobody has chosen that app, and the person stays where they are. Seeds 20157 and 20243.
+    @Test(arguments: [0, 60, 120, 200, 400], [nil, 60]) func j58AnAppThatTakesOverIsHeardLate(_ late: Int, _ held: Int?) {
+        var next = usual
+        next.tellsAfter = late.ms ... late.ms
+        var world = world([usual, next], [w(0, 1), w(1, 2)])
+        world.habits.holdsCommandFor = held?.ms
+        on(world) { run in
+            run.does("click -1; wait 1500; close; wait 3000")
+            run.expect(1, nil)
+        }
+    }
+
+    /// The next tab, and at once a new one. The tile is where it was, and there is only one. Seed 20256.
+    @Test(arguments: [1, 15, 40], [5, 60, 150, 300]) func j59ANewTabRightAfterTheNextOne(_ cost: Int, _ pause: Int) {
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 1)])
+        world.windows[0].tabs = 2
+        on(world) { run in
+            run.does("click -2; wait 1500")
+            let place = run.window(2).shown
+            run.changesTab(isNew: false)
+            run.does("wait \(pause)")
+            run.changesTab(isNew: true)
+            run.does("wait 4000")
+            #expect(run.mac.keyWindow?.app === run.mac.apps[0] && run.mac.keyWindow?.shown == place)
+        }
+    }
+
     // MARK: Worlds
 
     /// Quick to answer, and like most apps not at once on the screen or in front.

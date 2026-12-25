@@ -750,6 +750,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         lastLoss = mac.clock.now
         // They had just gone to it, and nobody has seen its workspace yet
         if let picked, windows.contains(picked), !isPickInView { (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil) }
+        // It has opened and gone again before its app has told anybody of it. That app is in front, and more nobody can know
+        if windows.contains(where: { mac.clock.now - openedAt[$0, default: -9000.ms] < 3000.ms && Window.get(byId: OpaqueWindowId(UInt64($0)))?.nodeWorkspace == nil }) {
+            (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil)
+        }
         for window in windows { leavesHole(window) }
         if case .window(let window) = keys, windows.contains(window) { wants(.open, since: mac.clock.now) }
     }
