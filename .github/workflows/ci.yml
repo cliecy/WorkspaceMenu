@@ -6,7 +6,7 @@ name: CI
 # and every push to main, builds and packages the app on macOS, because releases sign that build.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/2.x'] # release/2.x: version 2 after 3.0, cut from main later
     tags: ['v*']
   pull_request:
 
