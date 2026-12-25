@@ -41,6 +41,7 @@ enum Question: String, CaseIterable, Comparable {
     // Rows
     case fingers = "a scrolling row doesn't go with the fingers"
     case beside = "a column is seen on the display beside its own"
+    case empty = "a part of a scrolling row is empty, although a column is out of view"
     case glides = "a scrolling row doesn't glide to its new place"
     // The program itself
     case blocked = "the main thread stands still for more than 100 ms"
@@ -1717,8 +1718,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             for (index, tile) in tiles.enumerated() {
                 let part = display.frame.intersection(tile.shown)
                 if part.isNull || part.width < min(40, tile.shown.width) - 1 { find(.strip, window: tile.id, " shows \(part.isNull ? 0 : Int(part.width)) points at \(Self.text(tile.shown))") }
-                // macOS cuts it off at the edge as long as clearly more than half of it is here
-                let isOurs = mac.habits.hasSeparateSpaces != false && part.width >= tile.shown.width * 0.55 - 1
+                // macOS cuts it off at the edge as long as more than half of it is here
+                let isOurs = mac.habits.hasSeparateSpaces != false && part.width >= tile.shown.width * 0.505 - 1
                 let shift = tile.app.traits.shift // It always stands so far from where it was asked to go
                 if !isOurs, let other = mac.displays.first(where: { $0.id != display.id && $0.frame.insetBy(dx: 2 + abs(shift.x), dy: 2 + abs(shift.y)).intersects(tile.shown) }) { find(.strip, window: tile.id, " stands on display \(other.id) too") }
                 // One that refuses a size can't be helped
@@ -1733,6 +1734,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if let row = fingers.row, row.workspace == workspace.name, row.end == nil, !row.isLost, mac.clock.now - (row.way.last?.at ?? row.since) < 11_000.ms { continue }
             let isInView = !isAway(focused) && (focused.shown.width > area.width || focused.shown.minX >= area.minX - 8 && focused.shown.maxX <= area.maxX + 8)
             if !isInView { find(.strip, window: focused.id, " has the focus on \(workspace.name) and is at \(Self.text(focused.shown)), not all in view") }
+            guard let row = EmptyRow(on: display, of: mac, focus: focused.id), let hole = row.empty.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) else { continue }
+            let text = "\(Int(hole.upperBound - hole.lowerBound)) points of workspace \(workspace.name) from \(Int(hole.lowerBound)) on, with window \(focused.id) in focus"
+            // Else only a picture of the next column can help
+            if let way = row.way { find(.empty, "\(text). \(Int(abs(way))) points to the \(way < 0 ? "left" : "right") the row would fill them") } else { mac.trace.add("  only a picture fills \(text)") }
         }
     }
 

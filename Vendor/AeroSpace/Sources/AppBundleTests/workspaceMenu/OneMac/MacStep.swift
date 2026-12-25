@@ -214,6 +214,8 @@ struct MacWorld {
     var windows: [Window]
     /// By workspace. The others keep the windows as they come.
     var layouts: [Int: WorkspaceMenuTilingLayout] = [:]
+    /// Between windows, and around them.
+    var gap = 0
     /// The display of each workspace, as a place in `displays`. Each display shows its first one.
     var places: [Int]?
 
@@ -259,7 +261,8 @@ final class MacRun {
         mac.trace.isOn = isTraced
         spare = world.displays
         breath = world.breath
-        engine = EngineOnMac(mac, sabotage)
+        let gap = world.gap
+        engine = EngineOnMac(mac, gaps: Gaps(inner: .init(vertical: gap, horizontal: gap), outer: .init(left: gap, bottom: gap, top: gap, right: gap)), sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
         layouts = Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) })
         tellsLayouts()
@@ -318,7 +321,7 @@ final class MacRun {
         for app in mac.apps { app.isLeft() }
         mac.main.starts()
         mac.pass(time.ms)
-        engine = EngineOnMac(mac, engine.sabotage)
+        engine = EngineOnMac(mac, gaps: config.gaps, engine.sabotage)
         tellsLayouts()
         engine.startsAgain(from: saved)
         mac.pass(1000.ms)

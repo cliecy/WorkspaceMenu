@@ -170,6 +170,8 @@ private struct Fault {
             case .beside: Fault(also: [.place, .strip, .writes, .slides], world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 app { $0.moves = { app, id, point, go in go(id == 3 && app.isInView(point) ? Point(x: 2100, y: point.y) : point) } }
             }
+            // The column with the focus is in the middle. Too little of the next one would be on this display, and so there is nothing beside it
+            case .empty: Fault(world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(3000)]) { ran { _, _ in _ = strips["1"]?.strip.center() } }
             // On its way one of them goes back again and again
             case .glides: Fault(also: [.strip, .writes], world: .scrolling(displays: [.wide], glides: true), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 var count = 0

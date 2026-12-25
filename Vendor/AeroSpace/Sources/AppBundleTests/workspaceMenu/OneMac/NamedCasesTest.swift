@@ -2372,6 +2372,21 @@ import Testing
         }
     }
 
+    /// The owner's screen on 26 December: five columns, and another display beside them. No part of the row stays empty as long as a column could show
+    /// there, from the first to the last one and back.
+    @Test(arguments: [[], [2], [3], [2, 3]], [true, false]) func s12NoPartOfTheRowStaysEmpty(_ beside: [UInt32], _ hasSpaces: Bool) {
+        let others = [FakeMac.Display(2, CGRect(x: 1920, y: -420, width: 1080, height: 1920)), FakeMac.Display(3, CGRect(x: -1600, y: 0, width: 1600, height: 900))]
+        var world = world([usual, usual, usual, usual, usual, usual], (0 ..< 5).map { w($0, 1) } + [w(5, 2)], displays: [.wide] + others.filter { beside.contains($0.id) })
+        (world.gap, world.layouts, world.habits.hasSeparateSpaces) = (3, [1: .scrolling], hasSpaces)
+        world.places = [0, 0] + beside.indices.map { $0 + 1 }
+        on(world) { run in
+            // 1456, 956, 1756, 1856 and 1556 points
+            run.does("wait 1500; resize width +500; wait 900; focus right; wait 900; focus right; wait 600; resize width +800; wait 900; focus right; wait 600; resize width +900")
+            run.does("wait 900; focus right; wait 600; resize width +600; wait 1500")
+            for direction in ["left", "right", "left"] { for _ in 0 ..< 4 { run.does("focus \(direction); wait 1500") } }
+        }
+    }
+
     /// Somebody closes a window and at once opens another one, in the same app or in the next. It has the keys, and keeps them: macOS picks no window that
     /// wasn't there when the other one closed. Seeds 20561, 20218, 20432 and 20138.
     @Test(arguments: [1, 15, 70], [300, 600, 900, 1500]) func j57ANewWindowRightAfterAClosedOne(_ cost: Int, _ pause: Int) {
