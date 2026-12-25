@@ -407,6 +407,13 @@ Everything is as it was: each window is in its workspace, in the same place and 
 - **At the next launch** the windows go straight to their places, also in workspaces you are not looking at, so nothing resizes when you go there. Windows you opened since go behind the others, and the places of windows you closed are given up after a minute. Windows that are stuck off screen and that the note doesn't know are pulled back to the centre of their display.
 - **After the Mac restarts**, or when an app was started again in between, windows have new numbers. WorkspaceMenu then recognizes them by their app, title and size, and gives each its old place as it appears. It waits up to three minutes for them after a restart of the Mac, and a minute otherwise. When two windows look the same, they may swap places. A window you move yourself stays where you put it.
 - **When a display is unplugged and comes back**, also after a restart, it gets its workspaces back and shows the one it showed. A workspace that you moved, or that another display shows by then, stays where it is. A display WorkspaceMenu has not seen before, such as a projector, starts with an empty workspace.
+- **If WorkspaceMenu crashed and no longer starts**, windows it had hidden may still sit just off the edge of a display. This brings them back without starting it: open Terminal and run
+
+  ```sh
+  open -n -a WorkspaceMenu --args --bring-windows-back
+  ```
+
+  Each window goes to where it was noted last, or to the middle of its display. Windows you can see are not touched. If WorkspaceMenu runs but its tiling engine doesn't, **Settings → Health → Tiling engine** offers the same as **Quit and bring back lost windows**.
 - **While the screen is locked** (or another user is at the Mac), macOS shows WorkspaceMenu no windows, so the note stays as it was. If WorkspaceMenu starts behind the lock screen, all of the above happens after you unlock, once your windows are back; a window that doesn't return holds up the others for 12 seconds at most. If it quits while the screen is locked, macOS may not let it move hidden windows back; the next launch does.
 
 ---
