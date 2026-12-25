@@ -33,7 +33,7 @@ struct SavedArrangementTest {
             tree: .tiles(vertical: true, weighted: [
                 LayoutShapePart(weight: 700.1234, shape: .slot(11)),
                 LayoutShapePart(weight: 353.8766, shape: .accordion(vertical: false, [.slot(15), tiles([640, 1280], [16, 17], vertical: true)])),
-            ]), recent: [12, 11],
+            ]), whole: tiles([700.1234, 353.8766], [11, 18]), recent: [12, 11],
             scroll: SavedScroll(columns: [.init(windows: [11, 15], focused: 1, focusedHere: 0, width: 0.5, widthBefore: 0.6, ownWidthAlone: true, heights: [0.3, 0.7]), .init(windows: [16])],
                                 focusedColumn: 0, offset: 0.25, view: "centered", portrait: true, away: [15])))
         workspaces.append(SavedWorkspace(name: "窗口 | \"2\"", keeps: false))
@@ -270,20 +270,49 @@ struct SavedArrangementTest {
         #expect(resized?.slots == [1, 2, 3])
         guard case .tiles(false, let parts)? = resized else { Issue.record("\(resized as Any)"); return }
         #expect(abs(parts[0].weight / parts[1].weight - 1400.0 / 520) < 1e-9 && abs(parts[2].weight / parts.reduce(0) { $0 + $1.weight } - 1 / 3.0) < 1e-9)
-        // Swapped or split another way: it goes beside the one it stood beside
-        #expect(bringing([3], Self.row((960, .slot(2)), (960, .slot(1))), saved)?.slots == [2, 3, 1])
-        #expect(bringing([1], Self.column((500, .slot(3)), (500, .slot(2))), saved) == Self.column((500, .slot(3)), (500, .slot(1)), (500, .slot(2))))
+        // Swapped or split another way: as many are in front of it as before, and its part is as large
+        #expect(bringing([3], Self.row((960, .slot(2)), (960, .slot(1))), saved)?.isAbout(Self.row((1, .slot(2)), (1, .slot(1)), (1, .slot(3)))) == true)
+        #expect(bringing([2], Self.row((960, .slot(3)), (960, .slot(1))), saved)?.slots == [3, 2, 1])
+        #expect(bringing([1], Self.column((500, .slot(3)), (500, .slot(2))), saved)?.isAbout(Self.row((1, .slot(1)), (2, Self.column((1, .slot(3)), (1, .slot(2)))))) == true)
         // New windows stay behind the one they follow
         #expect(bringing([2], Self.row((640, .slot(1)), (640, .slot(9)), (640, .slot(3))), saved)?.slots == [1, 9, 2, 3])
-        #expect(bringing([1, 2], Self.row((640, .slot(9))), saved)?.slots == [1, 2, 9])
+        #expect(bringing([1, 2], Self.row((640, .slot(9))), saved)?.slots == [1, 9, 2])
         #expect(bringing([7], Self.row((640, .slot(9))), saved) == Self.row((640, .slot(9))), "Nothing of it is known here")
+    }
+
+    /// One comes back out of a tree that the user has rearranged since. `saved` is 1 | 2 over 3 over 4, and 2 is a third of
+    /// its stack.
+    @Test func aWindowGoesBackToThoseItWasWith() {
+        let saved = Self.row((500, .slot(1)), (500, Self.column((300, .slot(2)), (300, .slot(3)), (300, .slot(4)))))
+        func check(_ slot: Int, _ current: LayoutShape, gone: Set<Int> = [], _ expected: LayoutShape, sourceLocation: SourceLocation = #_sourceLocation) {
+            let back = LayoutShape.bringing([slot], into: current, from: saved, root: LayoutRoot(), gone: gone)
+            #expect(back?.isAbout(expected) == true, "\(back as Any)", sourceLocation: sourceLocation)
+        }
+        let one = LayoutShape.slot(1), three = LayoutShape.slot(3), four = LayoutShape.slot(4), new = LayoutShape.slot(9), two = LayoutShape.slot(2)
+        // The stack is on the other side, or in another order
+        check(2, Self.row((1, Self.column((1, three), (1, four))), (1, one)), Self.row((1, Self.column((1, two), (1, three), (1, four))), (1, one)))
+        check(3, Self.row((1, one), (1, Self.column((1, four), (1, two)))), Self.row((1, one), (1, Self.column((1, four), (1, three), (1, two)))))
+        // Only one is left of it, and it has moved
+        check(2, Self.row((1, three), (1, one)), gone: [4], Self.row((1, Self.column((1, two), (1, three))), (1, one)))
+        // A new window has joined it
+        check(2, Self.row((1, Self.column((2, three), (1, new), (1, four))), (1, one)), Self.row((1, Self.column((1.5, two), (2, three), (1, new), (1, four))), (1, one)))
+        // The others of the stack are columns now
+        check(3, Self.row((1, two), (1, one), (1, four)), Self.row((1, Self.column((1, two), (1, three))), (1, one), (1, four)))
+        // The stack is gone: 2 takes its part. 1 was the column beside it, whatever the stack is now
+        check(2, Self.column((1, one), (1, new)), gone: [3, 4], Self.row((1, Self.column((1, one), (1, new))), (1, two)))
+        check(1, Self.column((1, four), (1, three), (1, two)), Self.row((1, one), (1, Self.column((1, four), (1, three), (1, two)))))
+        // None of the others is left. The column on the left is another window now
+        check(3, new, gone: [1, 2, 4], Self.row((1, new), (1, three)))
+        check(1, new, gone: [2, 3, 4], Self.row((1, one), (1, new)))
+        check(3, new, Self.row((1, three), (1, new)))
     }
 
     @Test func anOrderWithSomeMissing() {
         #expect([5, 6].bringing([1, 3], by: [1, 5, 3, 6]) == [1, 5, 3, 6])
-        #expect([6, 5].bringing([1, 3], by: [1, 5, 3, 6]) == [6, 1, 5, 3])
+        #expect([6, 5].bringing([1, 3], by: [1, 5, 3, 6]) == [1, 6, 3, 5])
         #expect([Int]().bringing([3, 1], by: [1, 2, 3]) == [1, 3])
         #expect([9].bringing([1], by: [1, 2]) == [1, 9] && [1].bringing([1, 7], by: [1, 2]) == [1])
+        #expect([9].bringing([2], by: [1, 2]) == [2, 9] && [9].bringing([2], by: [1, 2], gone: [1]) == [9, 2])
     }
 
     @Test func aKeptLayoutTakesItsWindowsBack() {

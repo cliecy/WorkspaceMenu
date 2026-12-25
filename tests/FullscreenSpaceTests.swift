@@ -186,5 +186,11 @@ import AppKit
     desktop.gotKeyboard = { count += 1 } // Also when AppKit picks it, because our settings have closed
     desktop.becomeKey()
     precondition(count == 1)
+    // On a second desktop of Mission Control the window of the first one is no use (focus-8)
+    typealias Anchor = DesktopSpaceAnchor
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: false, isCovered: false) == .make)
+    precondition(Anchor.choose(isOnActiveSpace: [false, true], isReturning: false, isCovered: false) == .use(1))
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: true, isCovered: false) == .none)
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: false, isCovered: true) == .none)
     precondition(!DesktopSpaceAnchor().hold(screen: 1) && !DesktopSpaceAnchor().hasKeyboard) // Nothing prepared yet
 }
