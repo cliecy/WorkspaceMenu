@@ -14,7 +14,12 @@ const turn = ([x, y, w, h]) => [y, x, h, w]
 function slots(lay, n, v, ratio = lay === 'centered' ? .5 : .6, weights, from = 0) {
   if (n < 1) return []
   if (lay === 'scrolling') { // one row that runs past the screen; `from` is the first column in view
-    const w = v || n === 1 ? 1 : .5 // a window on its own fills the screen
+    // On an upright display two share a column, one below the other
+    if (v) return Array.from({length: n}, (_, i) => {
+      const alone = i % 2 === 0 && i === n - 1
+      return [Math.floor(i / 2) - from, i % 2 / 2, 1, alone ? 1 : .5]
+    })
+    const w = n === 1 ? 1 : .5 // a window on its own fills the screen
     return Array.from({length: n}, (_, i) => [(i - from) * w, 0, w, 1])
   }
   if (n === 1 || lay === 'max') return Array.from({length: n}, () => [0, 0, 1, 1])
@@ -135,9 +140,9 @@ const px = ([x, y, w, h], a) => {
 // The row moves only as far as it must to show the focused window.
 function scrolled(w, n) {
   if (w.lay !== 'scrolling') return 0
-  const fit = upright(w) ? 1 : 2, i = tiled(w).indexOf(topWin(w))
+  const v = upright(w), fit = v ? 1 : 2, column = i => v ? Math.floor(i / 2) : i, i = column(tiled(w).indexOf(topWin(w)))
   if (i >= 0) w.from = Math.min(i, Math.max(i - fit + 1, w.from || 0))
-  return w.from = Math.max(0, Math.min(w.from || 0, n - fit))
+  return w.from = Math.max(0, Math.min(w.from || 0, column(n - 1) + 1 - fit))
 }
 const wsSlots = (w, n) => slots(w.lay, n, upright(w), w.r, w.lay === 'even' && w.keep ? tiled(w).map(x => x.wt) : undefined, scrolled(w, n))
 function frames(w) {
@@ -566,7 +571,7 @@ setInterval(() => $$('.mb time').forEach(t => t.textContent = new Date().toLocal
     lab.classList.toggle('tall', tall)
     label.textContent = T(`${n} window${n > 1 ? 's' : ''}`, `${n} 个窗口`)
     minis.forEach(m => {
-      const row = m.dataset.lay === 'scrolling', s = slots(m.dataset.lay, n, tall, undefined, undefined, row ? Math.max(0, n - (tall ? 1 : 2)) : 0)
+      const row = m.dataset.lay === 'scrolling', s = slots(m.dataset.lay, n, tall, undefined, undefined, row ? Math.max(0, tall ? Math.ceil(n / 2) - 1 : n - 2) : 0)
       while (m.children.length < 6) m.append(document.createElement('i'))
       ;[...m.children].forEach((b, i) => {
         const r = s[i] || [...(s[s.length - 1])]
