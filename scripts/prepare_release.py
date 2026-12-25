@@ -127,7 +127,7 @@ def notes(root, version):
 
 - Requires macOS 14 or later on Apple silicon or Intel. Anything that changes for your settings, shortcuts or window behaviour is listed above; everything else, including your AeroSpace configuration, stays the same.
 - The app is **self-signed and not notarized by Apple**. It keeps the signing identity introduced in 1.3.2, so Accessibility normally stays enabled. If window control stops working, quit WorkspaceMenu, remove and re-add it under **System Settings → Privacy & Security → Accessibility**, enable it and reopen. On first launch, if macOS cannot verify the developer, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445). Stop if verification fails or macOS reports damage or malware.
-- Homebrew: quit the app, then run `brew update && brew upgrade --cask cliecy/tap/workspacemenu`.
+- Homebrew: run `brew update && brew upgrade --cask cliecy/tap/workspacemenu`. WorkspaceMenu can stay open: Homebrew quits it and opens it again after the upgrade. If it says the app did not quit, quit it and open it again yourself.
 
 ---
 
@@ -139,7 +139,7 @@ def notes(root, version):
 
 - 需要 macOS 14 或更高版本，支持 Apple 芯片和 Intel。偏好、快捷键和窗口行为如有变化，都写在上面；其余（包括 AeroSpace 配置）保持不变。
 - 本版使用**自签证书，未经 Apple 公证**，沿用 1.3.2 起的签名身份，辅助功能授权通常会保留。如果无法控制窗口，请退出 WorkspaceMenu，在「系统设置 → 隐私与安全性 → 辅助功能」移除旧条目，再添加并启用，重新打开应用。首次打开时若 macOS 无法验证开发者，请先确认下载来源可信，再按 [Apple 官方说明](https://support.apple.com/zh-cn/102445)选择「仍要打开」。校验失败或提示损坏、恶意软件时，请停止安装。
-- Homebrew：先退出应用，再运行 `brew update && brew upgrade --cask cliecy/tap/workspacemenu`。
+- Homebrew：运行 `brew update && brew upgrade --cask cliecy/tap/workspacemenu`。WorkspaceMenu 可以开着，Homebrew 会先退出它，升级后再打开。如果提示没能退出，请自己退出再打开。
 
 ### Manual install · 手动安装
 

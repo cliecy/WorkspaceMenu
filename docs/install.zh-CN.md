@@ -6,7 +6,7 @@
 
 ## Homebrew
 
-新安装时运行 `brew install --cask cliecy/tap/workspacemenu`。以后先退出应用，再运行 `brew update && brew upgrade --cask cliecy/tap/workspacemenu`。
+新安装时运行 `brew install --cask cliecy/tap/workspacemenu`。以后升级时运行 `brew update && brew upgrade --cask cliecy/tap/workspacemenu`。WorkspaceMenu 可以开着，Homebrew 会先退出它，升级后再打开。如果提示没能退出，请自己退出再打开。
 
 Homebrew 自动核对下载包。若已手动安装相同版本，可用 `brew install --cask --adopt cliecy/tap/workspacemenu` 接管完全一致的应用。若文件不同，请继续用 ZIP 升级，避免覆盖本地构建。
 
@@ -32,7 +32,7 @@ Homebrew 自动核对下载包。若已手动安装相同版本，可用 `brew i
 
 ## 更新
 
-更新前，请先退出正在运行的 WorkspaceMenu。如果你已有 AeroSpace 配置，在启用内置平铺前请先检查其中的 `after-startup-command` 启动命令，因为它们可以在你的 Mac 上执行脚本。
+用 ZIP 手动替换前，请先退出 WorkspaceMenu。用 [Homebrew](#homebrew) 升级时可以开着。如果你已有 AeroSpace 配置，在启用内置平铺前请先检查其中的 `after-startup-command` 启动命令，因为它们可以在你的 Mac 上执行脚本。
 
 Homebrew 和 ZIP 使用同一份自签名应用，未经 Apple 公证。从 1.3.1 或更早版本升级或改用本地构建时，若无法控制窗口，请退出应用，在「系统设置 → 隐私与安全性 → 辅助功能」移除旧条目，重新添加并启用 WorkspaceMenu，再打开应用。以后沿用同一签名通常能保留授权。
 

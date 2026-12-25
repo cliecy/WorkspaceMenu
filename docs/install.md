@@ -6,7 +6,7 @@ WorkspaceMenu needs macOS 14 or later and runs on Apple silicon and Intel. AeroS
 
 ## Homebrew
 
-Run `brew install --cask cliecy/tap/workspacemenu`. For updates, quit the app and run `brew update && brew upgrade --cask cliecy/tap/workspacemenu`.
+Run `brew install --cask cliecy/tap/workspacemenu`. For updates, run `brew update && brew upgrade --cask cliecy/tap/workspacemenu`. WorkspaceMenu can stay open: Homebrew quits it and opens it again after the upgrade. If it says the app did not quit, quit it and open it again yourself.
 
 Homebrew verifies the download. To adopt an identical manual installation, use `brew install --cask --adopt cliecy/tap/workspacemenu`. If the files differ, keep using ZIP updates to avoid overwriting a local build.
 
@@ -32,7 +32,7 @@ WorkspaceMenu then opens its setup card. [Getting Started](getting-started.md#st
 
 ## Updating
 
-Quit any running copy of WorkspaceMenu before updating. If you already have an AeroSpace configuration, review its `after-startup-command` entries before choosing built-in tiling — they can run shell scripts on your Mac.
+Before you replace the app with one from a ZIP, quit WorkspaceMenu. With [Homebrew](#homebrew) it can stay open. If you already have an AeroSpace configuration, review its `after-startup-command` entries before choosing built-in tiling — they can run shell scripts on your Mac.
 
 Homebrew and the ZIP deliver the same self-signed app without Apple notarization. If window control stops after upgrading from 1.3.1 or earlier or switching to a local build, quit the app, remove and re-add WorkspaceMenu under **System Settings → Privacy & Security → Accessibility**, enable it and reopen. Subsequent updates with the same signing identity can usually retain permission.
 
