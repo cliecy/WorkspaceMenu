@@ -10,6 +10,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **Switching workspaces is rebuilt.** The windows of the new workspace come first, the one you type in gets the keyboard, and only then do the old ones go. An app that answers slowly no longer holds up the others, and when you press several shortcuts quickly, the last one wins.
 - **Workspaces change under a soft blur, or slide.** Choose Soft, Slide or Off under Settings → General → Switching workspaces. It is Soft until you choose. Slide takes pictures of your windows, only in memory, so it needs Screen Recording and macOS shows its dot by the clock.
 - **Scrolling, a new layout.** Windows line up in one long row and scroll sideways instead of getting narrower. A new window opens as a column of its own beside the one you are in, and the row moves only as far as needed to show it. Your shortcuts work along the row, dragging an edge changes that column only, and the panel says how many windows are out of view. Beside another display, a window that doesn't fit completely still shows the part that does, if that is more than half of it (with "Displays have separate Spaces" on, the macOS default). Widths, stacks and position are kept through a restart. Choose it in the panel or in Settings → Layouts, with Keep layout on.
+- **Mouse buttons can do everything a shortcut can.** Give a button any key of your `aerospace.toml`, any action of WorkspaceMenu, or any other keys such as ⌘C. Use every button your mouse has, also with ⌃, ⌥ or ⇧ held. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right, for example to focus the window there. Your current buttons stay as they are.
 - **After a restart, an update or a crash everything is as it was.** Windows are back in their workspaces in the same order, with the same splits and sizes, every display shows the workspace it showed, and the focused window has the focus. Nothing resizes when you first go to a workspace. Windows you closed stay closed, and a new window opens on the workspace you are on. After the Mac restarts, windows go to their places as their apps open them, for three minutes or until you go to another workspace.
 - **A display that comes back gets its workspaces back.** Unplug a display and plug it in again, and it shows what it showed before. Workspaces you moved meanwhile stay where you put them.
 - **Windows come back to their own place.** A window that returns from full screen, from the Dock or with its hidden app goes back to where it was, with its size, also after a restart.
@@ -29,6 +30,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - Hiding an app with ⌘H no longer shows another workspace on any display.
 - After you close, minimize or quit the last window of a workspace, no hidden window gets what you type any more.
 - `close` on a window with tabs closes one tab and stays with the next one. A second press no longer closes the window beside it.
+- When `close` makes a slow app ask "Save?", the question keeps the keyboard.
 - If you go to another app right after ⌘Q, you stay there.
 - A window that a slow app opens right after a switch keeps the keyboard.
 - Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
@@ -39,7 +41,6 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
-- **Mouse buttons can do everything a shortcut can.** Give a button any key of your `aerospace.toml`, any action of WorkspaceMenu, or any other keys such as ⌘C. Use every button your mouse has, also with ⌃, ⌥ or ⇧ held. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right, for example to focus the window there. Your current buttons stay as they are.
 
 ## 简体中文
 
@@ -49,6 +50,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **切换工作区的方式重写了。** 先显示新工作区的窗口，并把键盘交给你要用的那个，之后才收起旧窗口。反应慢的应用不再拖慢其他窗口；连续快速按快捷键时，以最后一次为准。
 - **切换工作区时，窗口在柔和的模糊中更换，也可以滑动。** 在“设置 → 通用 → 切换工作区时”中选择柔和、滑动或关闭，没选时是柔和。滑动会给你的窗口拍画面，只留在内存里，所以需要“录屏”权限，macOS 会在时钟旁显示小圆点。
 - **新布局：卷轴。** 窗口排成一长条，横向滚动，不会越挤越窄。新窗口在当前窗口旁边单独成一列，只滚动刚好够露出它的距离。平时的快捷键沿着长条起作用，拖动边缘只改变那一列，面板会写出还有几个窗口没露出来。旁边有另一台显示器时，放不下的窗口只要能露出一半以上，就会显示放得下的部分（需要开启 macOS 默认的“显示器具有单独的空间”）。重启后，列宽、叠放和位置都会保留。保持布局打开时，在面板或“设置 → 布局”里选择。
+- **快捷键能做的，鼠标按键都能做。** 可以给鼠标键指定 `aerospace.toml` 里的任意按键、WorkspaceMenu 的任意操作，或 ⌘C 这样的其他按键。鼠标上的每个键都能用，也可以配合 ⌃、⌥ 或 ⇧。打开“按住并移动”，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移，例如聚焦那边的窗口。你现在的按键设置保持不变。
 - **重启、更新或崩溃之后，一切照旧。** 窗口回到原来的工作区，顺序、分割和大小都不变；每块显示器还是显示原来的工作区；焦点也在原来的窗口上。第一次切到某个工作区时，窗口不会再变大小。关掉的窗口不会再回来，新窗口总是开在你所在的工作区。电脑重启后，各个应用的窗口一打开就回到原来的位置，直到三分钟后，或你切换到别的工作区为止。
 - **接回来的显示器会拿回自己的工作区。** 拔掉显示器再接上，它显示的还是原来的内容。这期间你移动过的工作区留在你放的地方。
 - **窗口会回到自己原来的位置。** 窗口从全屏、程序坞回来，或随隐藏的应用一起重新显示时，会回到原处，大小也不变，重启之后也一样。
@@ -68,6 +70,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
 - 关闭、最小化或退出工作区里的最后一个窗口后，输入的内容不会再进入看不见的窗口。
 - 对有标签页的窗口使用 `close` 时，只关闭一个标签页，焦点留在下一个标签页上；再按一次不会再关掉旁边的窗口。
+- 用 `close` 关闭窗口时，如果反应慢的应用询问是否保存，键盘焦点会留在这个提示上。
 - 按下 ⌘Q 后立刻切到别的应用，焦点会留在那里。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
 - 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
@@ -78,4 +81,3 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
-- **快捷键能做的，鼠标按键都能做。** 可以给鼠标键指定 `aerospace.toml` 里的任意按键、WorkspaceMenu 的任意操作，或 ⌘C 这样的其他按键。鼠标上的每个键都能用，也可以配合 ⌃、⌥ 或 ⇧。打开「按住并移动」，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移，例如聚焦那边的窗口。你现在的按键设置保持不变。
