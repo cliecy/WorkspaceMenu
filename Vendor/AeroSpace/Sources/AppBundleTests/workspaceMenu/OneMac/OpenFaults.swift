@@ -32,10 +32,9 @@ enum OpenFaults {
     private static let seeds: [UInt64: Comment] = [
         30: "`close` 30 ms after a click in the Dock closes the window that was in front before",
         43: "A command 30 ms after Command and Tab, and overtaken 30 ms later, works on the window that was in front before",
+        30_033: "A window that its app keeps in sight in the corner is not asked to go once more. Half a second long a part of a hidden workspace shows",
         50_011: "An app is unhidden while its window is behind a full screen. Nothing has the keyboard",
         60_010: "WorkspaceMenu crashes while it moves the windows of an app. What VoiceOver needs of that app stays switched off until the app starts again",
         60_011: "While a scrolling row glides, an app that rounds its sizes is asked for every step twice, and nothing moves",
-        60_022: "The same as 60010",
-        60_036: "A slow app has the keyboard 0.2 s later than it could",
     ]
 }

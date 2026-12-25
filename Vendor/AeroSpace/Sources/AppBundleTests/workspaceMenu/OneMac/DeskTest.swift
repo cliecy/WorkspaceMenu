@@ -18,10 +18,11 @@ import Testing
 
     /// With everything that apps and people do.
     @Test func randomDesks() {
-        for seed in MacSequence.desks + 1 ... MacSequence.desks + 40 { judge(seed) { $0.faults } }
+        for number in 1 ... 40 as ClosedRange<UInt64> { judge(MacSequence.desks + number) { $0.faults } }
+        for number in 1 ... 20 as ClosedRange<UInt64> { judge(MacSequence.fullDesks + number) { $0.faults } }
     }
 
-    private func judge(_ seed: UInt64, at place: SourceLocation = #_sourceLocation, _ what: (MacSequence.Outcome) -> [Finding]) {
+    private func judge(_ seed: UInt64, at place: SourceLocation = #_sourceLocation, _ what: (MacRun.Outcome) -> [Finding]) {
         let found = what(MacSequence(seed: seed).run()), open = OpenFaults.of(seed)
         withKnownIssue(open, isIntermittent: true) {
             #expect(found.isEmpty, "Seed \(seed). To see it: WM_HUNT_LOOK=\(seed)\n\(found.map(\.description).joined(separator: "\n"))", sourceLocation: place)
