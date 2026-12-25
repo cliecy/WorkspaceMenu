@@ -370,6 +370,19 @@ final class NativeTabsTest {
         assertEquals(tiled(ws), [2, 3])
     }
 
+    /// A new window gets another tab at once, and its app is so slow that the first tab becomes known when the second one is in its tile.
+    @Test(arguments: [false, true]) func aTabThatBecomesKnownLateLeavesNoEmptyColumn(kept: Bool) async throws {
+        let ws = try await start(kept: kept)
+        frames[5] = CGRect(x: 100, y: 100, width: 700, height: 500)
+        frames[4] = frames[5]
+        try await go([1, 2, 3, 5], focus: 5)
+        assertEquals(Set(tiled(ws)), [1, 2, 3, 5])
+        frames[5] = CGRect(x: 1440, y: 0, width: 480, height: 1080)
+        TabTestWindow.new(id: 4, parent: ws.rootTilingContainer)
+        try await go([1, 2, 3, 5], focus: 5)
+        assertEquals(Set(tiled(ws)), [1, 2, 3, 5])
+    }
+
     /// The second one isn't known yet when the pass comes. Only the window server has it.
     @Test(arguments: [false, true]) func aTabBehindOneThatNobodyKnowsYetLeavesNoEmptyColumn(kept: Bool) async throws {
         let ws = try await start(kept: kept)
