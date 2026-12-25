@@ -257,9 +257,13 @@ struct StripModel {
     }
 
     mutating func flatten() {
-        for index in all.indices where all[index].windows.count > 1 { all[index].ownAlone = false }
+        // A window whose stack is away already stands alone, so its width stays the one chosen for it
         all = all.flatMap { column in
-            column.windows.map { Column(windows: [$0], width: column.width, before: column.before, ownAlone: column.ownAlone, focused: $0) }
+            let present = column.windows.filter(here.contains)
+            return column.windows.map {
+                Column(windows: [$0], width: column.width, before: column.before,
+                       ownAlone: column.ownAlone && (column.windows.count == 1 || present == [$0]), focused: $0)
+            }
         }
         tidy()
     }
@@ -381,7 +385,7 @@ struct StripModel {
     /// Takes over what the strip made of a command the rules leave open.
     mutating func adopt(_ strip: ColumnStrip) {
         all = strip.arrangement.compactMap { place in
-            let windows = place.slots.compactMap { if case .window(let id) = $0.key, here.contains(id) { id } else { nil } }
+            let windows = place.slots.map(\.key).filter(here.contains)
             return windows.isEmpty ? nil : Column(
                 windows: windows, width: place.width.chosen, before: place.widthBefore.map(\.chosen), ownAlone: place.ownWidthAlone,
             )

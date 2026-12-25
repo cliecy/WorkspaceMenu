@@ -19,7 +19,7 @@ extension ColumnStrip {
     /// A pass while these windows float or are in native fullscreen.
     @discardableResult
     fileprivate mutating func pass(away: Set<UInt64> = [], new: [UInt64] = [], focused: UInt64? = nil) -> Bool {
-        let all = arrangement.keys.compactMap { if case .window(let id) = $0 { id } else { nil } } + arrivals.keys + new
+        let all = arrangement.keys + new
         return sync(windows: all.filter { !away.contains($0) }, away: away, focused: focused, portrait: false)
     }
 
@@ -223,24 +223,28 @@ extension ColumnStrip {
 }
 
 @Suite struct AfterARestart {
-    /// Saved with 1 to 5 under the marks 101 to 105.
+    /// Saved with 1 to 5 under the numbers 101 to 105.
     private var saved: ColumnStrip {
         var s = strip(1, 2, 3, 4, 5, focused: 4)
         s.focus(3); s.join(.left); s.resizeHeight(by: 0.15); s.focus(5); s.resize(by: 0.2); s.focus(4)
         s.renumber { $0 + 100 }
-        return try! JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s))
+        return reread(s)
     }
+    private func reread(_ s: ColumnStrip) -> ColumnStrip { try! JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s)) }
 
+    /// The engine counts those that are not back as away, and says `replace` when one is.
     @Test func windowsThatComeBackLateGetTheirColumns() {
         for order in [[2, 3, 5], [5, 3, 2], [3, 5, 2]] as [[UInt64]] {
             for passFirst in [false, true] {
-                var s = saved
-                s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-                check(s.order == [1, 4] && s.awaited == [102, 103, 105] && s.focusedWindow == 4)
+                var s = saved, missing: Set<UInt64> = [102, 103, 105]
+                s.replace(101, by: 1); s.replace(104, by: 4)
+                s.pass(away: missing, focused: 4)
+                check(s.order == [1, 4] && s.away == [102, 103, 105])
                 for window in order {
-                    if passFirst { s.pass(new: [window], focused: 4) }
-                    check(s.arrived(window + 100, as: window))
-                    if !passFirst { s.pass(focused: 4) }
+                    if passFirst { s.pass(away: missing, new: [window], focused: 4) }
+                    check(s.replace(window + 100, by: window))
+                    missing.remove(window + 100)
+                    s.pass(away: missing, focused: 4)
                 }
                 var expected = saved
                 expected.renumber { $0 - 100 }
@@ -250,65 +254,29 @@ extension ColumnStrip {
         }
     }
 
-    @Test func newWindowsMeanwhileDisturbNobody() {
+    /// The user goes on before all apps are back. The late ones still get their columns, beside those they stood beside.
+    @Test func editsMeanwhileCostNobodyItsPlace() {
+        let missing: Set<UInt64> = [102, 103, 105]
         var s = saved
-        s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-        s.pass(new: [102], focused: 102) // A new window, whose number happens to be a saved one
-        check(s.order == [1, 4, 102] && s.awaited == [102, 103, 105])
-        s.arrived(102, as: 2); s.arrived(105, as: 5)
-        s.pass(focused: 4)
-        check(s.stacks == [[1], [2], [4], [5], [102]])
+        s.replace(101, by: 1); s.replace(104, by: 4)
+        s.pass(away: missing, focused: 4)
+        s.move(.left); s.resize(by: 0.1)
+        s.pass(away: missing, new: [8], focused: 8)
+        for window in missing.sorted() { s.replace(window, by: window - 100) }
+        s.pass(focused: 8)
+        check(s.stacks.contains([2, 3]) && s.columns.contains { $0.windows == [5] && close($0.width, 0.7) })
+        check(s.columns.contains { $0.windows == [4] && close($0.width, 0.6) } && Set(s.order) == [1, 2, 3, 4, 5, 8])
     }
 
-    @Test func theFirstEditEndsTheWaitingAndLookingAroundDoesNot() {
+    @Test func aStripSavedWhileWaitingStillKnowsTheOthers() {
         var s = saved
-        s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-        s.focus(.left); s.center(); s.pass(new: [8]); s.fit(on: screen(), minimumSizes: [1: CGSize(width: 900, height: 0)])
-        check(s.awaited.count == 3)
-        check(!s.moveInStack(.up) && s.awaited.count == 3) // Changed nothing
-        let edits: [(inout ColumnStrip) -> Bool] = [
-            { $0.move(.right) }, { $0.join(.right) }, { $0.useNextWidth() }, { $0.resize(by: 0.1) },
-            { $0.toggleFullWidth(portrait: false) }, { $0.swap(1, 4) },
-            { $0.moveEdge(.left, of: 4, by: 0.1) }, { $0.act(on: 4) { $0.move(.left) } },
-        ]
-        for edit in edits {
-            var edited = s
-            check(edit(&edited) && edited.awaited.isEmpty && edited.places == nil)
-            check(!edited.arrived(102, as: 2))
-        }
-        // A floating window keeps its place all the same
-        s.pass(away: [4])
-        s.move(.right)
-        check(s.awaited.isEmpty && s.away == [4])
-    }
-
-    @Test func theWaitingCanEndFromOutside() {
-        var s = saved
-        s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-        let columns = s.columns
-        check(s.stopAwaiting() && s.awaited.isEmpty && s.columns == columns && !s.stopAwaiting())
-    }
-
-    @Test func aStripSavedWhileWaitingStillKnowsTheOthers() throws {
-        var s = saved
-        s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-        s.pass(away: [1])
-        s.renumber { $0 + 100 }
-        var reread = try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s))
-        check(reread.order == [104] && reread.away == [101, 102, 103, 105])
-        reread.renumber { $0 - 100 }
-        reread.pass()
-        var expected = saved
-        expected.renumber { $0 - 100 }
-        check(reread.columns == expected.columns)
-    }
-
-    @Test func aNumberUsedTwiceIsSavedOnce() throws {
-        var s = saved
-        s.renumber(awaitingOthers: true) { [101: 1, 104: 4][$0] }
-        s.pass(new: [103])
-        let reread = try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s))
-        check(reread.order == [1, 4, 103] && reread.away == [102, 105])
+        s.pass(away: [102, 103, 105])
+        s = reread(s)
+        check(s.order == [101, 104] && s.away == [102, 103, 105])
+        s.pass()
+        check(s.columns == saved.columns)
+        s.pass(away: [102]); s.sync(windows: [101, 103, 104, 105], focused: 104, portrait: false) // The waiting is over
+        check(s.away.isEmpty && s.places == nil)
     }
 
     @Test func aBrokenListOfPlacesCostsOnlyItself() throws {
@@ -482,9 +450,8 @@ extension ColumnStrip {
         s = before
         s.renumber { $0 + 100 }
         s = try JSONDecoder().decode(ColumnStrip.self, from: JSONEncoder().encode(s))
-        s.renumber(awaitingOthers: true) { _ in nil }
-        s.arrived(101, as: 1)
-        s.sync(windows: [], focused: nil, portrait: false)
+        s.sync(windows: [], away: [101], focused: nil, portrait: false)
+        s.replace(101, by: 1)
         s.sync(windows: [1], focused: 1, portrait: false)
         check(s == before)
     }
@@ -497,15 +464,29 @@ extension ColumnStrip {
         check(s.toggleFullWidth(portrait: false) && frames(s)[0].width == 1424)
     }
 
-    @Test func aLateWindowKeepsItsColumnThroughPassesWithoutIt() {
-        var s = strip(1, 3, 4, focused: 4)
-        s.renumber { $0 + 100 }
-        s.renumber(awaitingOthers: true) { $0 == 103 ? nil : $0 - 100 }
-        check(s.arrived(103, as: 3))
-        s.sync(windows: [1, 4], focused: 4, portrait: false)
-        s.sync(windows: [1, 4], focused: 4, portrait: false)
-        s.sync(windows: [1, 3, 4], focused: 4, portrait: false)
-        check(s.order == [1, 3, 4] && s.places == nil && s.arrivals.isEmpty)
+    /// A stack that is too tall shows as two columns, and one of them is edited: each keeps the heights of its own windows.
+    @Test func aPieceOfAStackLeavesTheHeightsOfTheOthersBehind() {
+        var s = strip(1, 2, 3, 4, focused: 3)
+        s.join(.left); s.focus(4); s.join(.left)
+        s.resizeHeight(by: 0.1)
+        s.fit(on: screen(), minimumSizes: [2, 3, 4].reduce(into: [:]) { $0[$1] = CGSize(width: 0, height: 380) })
+        check(s.columns.count == 3 && s.workspace.columns.count == 2)
+        for edited in [s.columns[1].windows[0], s.columns[2].windows[0]] {
+            var after = s
+            check(after.act(on: edited) { $0.resize(by: 0.1) })
+            check(after.workspace.columns.count == 3)
+            for column in after.workspace.columns { check(Set((column.windowHeights ?? [:]).keys).isSubset(of: column.windows)) }
+        }
+    }
+
+    /// Windows close and as many open at once. The view was held for a column that is gone.
+    @Test func aHeldViewEndsAlsoWhenAnotherColumnComes() {
+        var s = strip(1, 2, 3, focused: 1)
+        s.center()
+        check(close(s.offset, -0.25))
+        s.sync(windows: [2, 3, 9], focused: 2, portrait: false)
+        check(s.order == [9, 2, 3] || s.order == [2, 9, 3])
+        check(s.offset >= 0 && s.focusedWindow == 2)
     }
 
     @Test func widthsNobodyChoseFollowTheDisplay() {

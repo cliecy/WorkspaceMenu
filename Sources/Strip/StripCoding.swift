@@ -29,13 +29,13 @@ extension ColumnStrip: Codable {
             guard let column = column.value else { continue }
             let rows = column.windows.indices.filter { seen.insert(column.windows[$0]).inserted }
             guard !rows.isEmpty else { continue }
-            var place = PlaceColumn(slots: rows.map { .init(key: .window(column.windows[$0])) },
+            var place = PlaceColumn(slots: rows.map { .init(key: column.windows[$0]) },
                                     width: Self.validWidth(column.width).map { .fraction($0) } ?? .ofNewColumn)
             if place.width == .fraction(1) {
                 place.widthBefore = column.widthBefore == 0 ? .ofNewColumn : Self.validWidth(column.widthBefore).map { .fraction($0) }
             }
             place.ownWidthAlone = column.ownWidthAlone ?? false
-            place.focused = column.focused.flatMap { rows.contains($0) ? .window(column.windows[$0]) : nil }
+            place.focused = column.focused.flatMap { rows.contains($0) ? column.windows[$0] : nil }
             if let heights = column.heights, heights.count == column.windows.count {
                 for (slot, row) in rows.enumerated() where heights[row] > 0 && heights[row].isFinite { place.slots[slot].height = heights[row] }
             }
@@ -69,13 +69,11 @@ extension ColumnStrip: Codable {
 
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: Key.self)
-        // An awaited window has the id it was saved under. If a window got the same since, that one wins.
-        let taken = Set(order + away)
-        let places = arrangement.filter { if case .awaited(let id) = $0 { !taken.contains(id) } else { true } }
-        let focused = Set(columns.map { StripKey.window($0.focusedWindow) })
+        let places = arrangement
+        let focused = Set(columns.map(\.focusedWindow))
         try values.encode(places.map { SavedColumn($0, focusedHere: focused) }, forKey: .columns)
-        try values.encode(focusedWindow.flatMap { places.position(of: .window($0))?.column } ?? 0, forKey: .focusedColumn)
-        let away = away + awaited.filter { !taken.contains($0) }
+        try values.encode(focusedWindow.flatMap { places.position(of: $0)?.column } ?? 0, forKey: .focusedColumn)
+        let away = away
         if !away.isEmpty { try values.encode(away, forKey: .away) }
         try values.encode(workspace.scrollOffset, forKey: .offset)
         let view: View? = workspace.scrollFocus.map { $0.pinned == true ? .centered : .held }
@@ -98,10 +96,8 @@ private struct SavedColumn: Codable {
     /// One share per window; 0 for a window that never got one.
     let heights: [Double]?
 
-    init(_ column: PlaceColumn, focusedHere: Set<StripKey>) {
-        windows = column.slots.map {
-            switch $0.key { case .window(let id), .awaited(let id): id }
-        }
+    init(_ column: PlaceColumn, focusedHere: Set<UInt64>) {
+        windows = column.slots.map(\.key)
         focused = column.slots.firstIndex { $0.key == column.focused }
         let here = column.slots.firstIndex { focusedHere.contains($0.key) }
         self.focusedHere = here == focused ? nil : here

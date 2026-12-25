@@ -6,18 +6,9 @@ import DefiModel
 /// `ColumnStrip.places` is the whole arrangement with those windows in it. Without them it is always exactly the
 /// strip that shows, and every change of the strip is carried over to it. So a window that comes back only has to
 /// be looked up, and it follows the windows that were beside it wherever they went meanwhile.
-enum StripKey: Hashable, Sendable {
-    case window(UInt64)
-    /// A window of a saved strip that no window has been matched with yet, by the id it was saved under. Kept
-    /// apart from windows, because a new window may have got the same number.
-    case awaited(UInt64)
-
-    var isAwaited: Bool { if case .awaited = self { true } else { false } }
-}
-
 struct PlaceColumn: Equatable, Sendable {
     struct Slot: Equatable, Sendable {
-        var key: StripKey
+        var key: UInt64
         /// As in Defi's `Column.windowHeights`, nil for one that never got a height.
         var height: Double?
     }
@@ -26,11 +17,11 @@ struct PlaceColumn: Equatable, Sendable {
     var width: ColumnWidth
     var widthBefore: ColumnWidth?
     /// The window that gets focus when the column does, also if it is away.
-    var focused: StripKey?
+    var focused: UInt64?
     /// `ColumnStrip.ownWidthAlone`, for when this column is alone again after it was away.
     var ownWidthAlone: Bool
 
-    init(slots: [Slot], width: ColumnWidth, widthBefore: ColumnWidth? = nil, focused: StripKey? = nil, ownWidthAlone: Bool = false) {
+    init(slots: [Slot], width: ColumnWidth, widthBefore: ColumnWidth? = nil, focused: UInt64? = nil, ownWidthAlone: Bool = false) {
         self.slots = slots
         self.width = width
         self.widthBefore = widthBefore
@@ -39,9 +30,9 @@ struct PlaceColumn: Equatable, Sendable {
     }
 
     init(_ column: Column, ownWidthAlone: Bool) {
-        self.init(slots: column.windows.map { Slot(key: .window($0.rawValue), height: column.windowHeights?[$0]) },
+        self.init(slots: column.windows.map { Slot(key: $0.rawValue, height: column.windowHeights?[$0]) },
                   width: column.width, widthBefore: column.preMaximizedWidth,
-                  focused: .window(column.windows[column.focusedWindow].rawValue), ownWidthAlone: ownWidthAlone)
+                  focused: column.windows[column.focusedWindow].rawValue, ownWidthAlone: ownWidthAlone)
     }
 
     /// The column with only these windows of it.
@@ -54,25 +45,25 @@ struct PlaceColumn: Equatable, Sendable {
     func heights(_ windows: [WindowID]) -> [WindowID: Double]? {
         guard windows.count > 1 else { return nil }
         let heights = windows.compactMap { window in
-            slots.first { $0.key == .window(window.rawValue) }?.height.map { (window, $0) }
+            slots.first { $0.key == window.rawValue }?.height.map { (window, $0) }
         }
         return heights.isEmpty ? nil : Dictionary(uniqueKeysWithValues: heights)
     }
 }
 
 extension [PlaceColumn] {
-    var keys: [StripKey] { flatMap { $0.slots.map(\.key) } }
+    var keys: [UInt64] { flatMap { $0.slots.map(\.key) } }
 
-    func position(of key: StripKey) -> (column: Int, row: Int)? {
+    func position(of key: UInt64) -> (column: Int, row: Int)? {
         for (index, column) in enumerated() {
             if let row = column.slots.firstIndex(where: { $0.key == key }) { return (index, row) }
         }
         return nil
     }
 
-    func filter(_ keep: (StripKey) -> Bool) -> [PlaceColumn] { mapKeys { keep($0) ? $0 : nil } }
+    func filter(_ keep: (UInt64) -> Bool) -> [PlaceColumn] { mapKeys { keep($0) ? $0 : nil } }
 
-    func mapKeys(_ newKey: (StripKey) -> StripKey?) -> [PlaceColumn] {
+    func mapKeys(_ newKey: (UInt64) -> UInt64?) -> [PlaceColumn] {
         compactMap { column in
             var column = column
             column.slots = column.slots.compactMap { slot in newKey(slot.key).map { PlaceColumn.Slot(key: $0, height: slot.height) } }
@@ -83,7 +74,7 @@ extension [PlaceColumn] {
 
     /// Puts the keys that are missing here where they were in `old`: into the stack they shared with a window that
     /// is here, else as a column beside the nearest column of which something is here.
-    func adding(_ keys: Set<StripKey>, from old: [PlaceColumn]) -> [PlaceColumn] {
+    func adding(_ keys: Set<UInt64>, from old: [PlaceColumn]) -> [PlaceColumn] {
         var result = self
         for (index, column) in old.enumerated() {
             for (row, slot) in column.slots.enumerated() where keys.contains(slot.key) {
