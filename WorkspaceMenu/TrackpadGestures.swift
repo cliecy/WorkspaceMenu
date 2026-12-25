@@ -70,6 +70,7 @@ final class TrackpadGesturesController {
     private var way: CGFloat = 0
     /// What the swipe has done, to do it again.
     private var repeated: MouseButtonAction?
+    /// When the trackpad that swipes was heard last, on this clock and on that of its events. Another one says nothing about it.
     private var lastEvent: (heard: TimeInterval, time: TimeInterval) = (0, 0)
     private var watch: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -146,7 +147,7 @@ final class TrackpadGesturesController {
     }
 
     private func touched(_ fingers: [TrackpadSwipe.Finger], on trackpad: AnyHashable, at time: TimeInterval) {
-        lastEvent = (now(), time)
+        if owner == nil || owner == trackpad { lastEvent = (now(), time) }
         var swipe = swipes[trackpad] ?? TrackpadSwipe()
         take(swipe.update(fingers, at: time), of: &swipe, on: trackpad)
     }

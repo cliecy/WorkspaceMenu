@@ -556,6 +556,7 @@ do {
             testCommandNames()
             await testMouseGestures()
             testTrackpadSwipes()
+            testTrackpadChance()
             await testTrackpadGestures()
             testTrackpadSettings()
             testMainWindow()

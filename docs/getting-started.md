@@ -205,6 +205,7 @@ With built-in tiling and no user config, the [starter template](../WorkspaceMenu
 | `⌥⇧1`–`⌥⇧9` | Move the focused window and follow it |
 | `⌥H` / `⌥J` / `⌥K` / `⌥L` | Focus window left / down / up / right |
 | `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move left / down / up / right (swap slots in a kept layout) |
+| `⌃⌥H` / `⌃⌥J` / `⌃⌥K` / `⌃⌥L` | Join with the window on the left / below / above / on the right; in the Scrolling layout, left and right stack it onto that column |
 | `⌥Tab` | Last used workspace |
 | `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts |
 | `⌥/` / `⌥\` | Next layout / flip the direction (side by side ⇄ stacked), with Keep layout on or off |

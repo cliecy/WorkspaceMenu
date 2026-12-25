@@ -87,6 +87,8 @@ struct TrackpadSwipe {
     /// What the swipe had done when its fingers changed last.
     private var carried = CGVector.zero
     private var origin: CGFloat = 0
+    /// Where the swipe was told to be last. It ends there: what two fingers do after the others have gone is no part of it.
+    private var place: CGFloat = 0
     private var hasCounted = false
     private var steps = StrokeSteps(distance: Self.far)
     private var samples: [(time: TimeInterval, x: CGFloat)] = []
@@ -120,6 +122,7 @@ struct TrackpadSwipe {
         direction = nil
         carried = .zero
         origin = 0
+        place = 0
         hasCounted = false
         loss = nil
     }
@@ -285,7 +288,8 @@ struct TrackpadSwipe {
         let total = total, way = Self.along(total.dx, total.dy, direction)
         if samples.last?.time != time { samples.append((time, total.dx)) }
         samples.removeAll { time - $0.time > 0.1 }
-        var events: [Event] = [.moved(total.dx - origin, velocity: velocity(time))]
+        place = total.dx - origin
+        var events: [Event] = [.moved(place, velocity: velocity(time))]
         if !hasCounted {
             guard way >= Self.far || isFast(way, at: time) else { return events }
             hasCounted = true
@@ -298,7 +302,7 @@ struct TrackpadSwipe {
     }
 
     private mutating func end(at time: TimeInterval) -> Event {
-        let event = Event.ended(total.dx - origin, velocity: loss?.velocity ?? velocity(time))
+        let event = Event.ended(place, velocity: loss?.velocity ?? velocity(time))
         stop(.done)
         return event
     }

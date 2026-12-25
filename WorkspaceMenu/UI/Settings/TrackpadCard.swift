@@ -102,11 +102,11 @@ struct TrackpadCard: View {
         }
     }
 
-    static var refused: String {
+    nonisolated static var refused: String {
         tr("macOS doesn't let WorkspaceMenu notice trackpad gestures. Turn it on under Input Monitoring.",
            "macOS 不让 WorkspaceMenu 识别触控板手势，请在「输入监控」里打开。")
     }
-    static var listeningTitle: String { tr("Open Input Monitoring", "打开「输入监控」") }
+    nonisolated static var listeningTitle: String { tr("Open Input Monitoring", "打开「输入监控」") }
 
     static func note(_ use: TrackpadSettings.Use) -> String {
         switch use {

@@ -357,6 +357,107 @@ private func path(_ corners: [(time: Double, x: CGFloat, y: CGFloat)], with othe
     return found
 }
 
+// MARK: Fingers by chance
+
+private struct Dice { // xorshift
+    var x: UInt64
+    mutating func next() -> UInt64 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x }
+    mutating func number(_ r: ClosedRange<Int>) -> Int { r.lowerBound + Int(next() % UInt64(r.count)) }
+    mutating func part() -> CGFloat { CGFloat(next() % 1_000_001) / 1_000_000 }
+    mutating func pick<T>(_ all: [T]) -> T { all[number(0...(all.count - 1))] }
+}
+
+private struct Hand { var id: Int; var at: CGPoint; var speed: CGVector; var isNew: Bool }
+
+/// Up to seven fingers come, go, stop, turn round, lose events and use old numbers again. Every swipe begins and ends once, keeps its
+/// fingers and its direction, and leaves nothing behind.
+func testTrackpadChance() {
+    var faults: [String: (Int, UInt64)] = [:]
+    func fault(_ what: String, _ seed: UInt64) { faults[what] = ((faults[what]?.0 ?? 0) + 1, faults[what]?.1 ?? seed) }
+    for seed in 1...UInt64(6_000) {
+        var dice = Dice(x: seed &* 0x9E37_79B9_7F4A_7C15 | 1), swipe = TrackpadSwipe(), hands: [Hand] = [], time = 100.0, nextID = 1
+        var isOpen = false, counted = 0, direction: MouseDirection?, last: CGFloat = 0
+        func hear(_ events: [TrackpadSwipe.Event]) {
+            for event in events {
+                switch event {
+                case .began(let fingers, let way):
+                    if isOpen { fault("began twice", seed) }
+                    if !(3...4).contains(fingers) { fault("began with \(fingers)", seed) }
+                    (isOpen, counted, direction, last) = (true, 0, way, 0)
+                case .moved(let distance, let velocity):
+                    if !isOpen { fault("moved without a beginning", seed) }
+                    if !distance.isFinite || !velocity.isFinite { fault("moved by no number", seed) }
+                    if abs(velocity) > 200 { fault("speed \(Int(abs(velocity)) / 100 * 100)+ widths a second", seed) }
+                    last = distance
+                case .counted(let fingers, let way):
+                    counted += 1
+                    if !isOpen { fault("counted without a beginning", seed) }
+                    if counted > 1 { fault("counted twice", seed) }
+                    if way != direction { fault("counted the other way", seed) }
+                    if !(3...4).contains(fingers) { fault("counted with \(fingers)", seed) }
+                case .gathered:
+                    if isOpen { fault("gathered in a swipe", seed) }
+                case .again:
+                    if !isOpen || counted == 0 { fault("again without a first step", seed) }
+                case .ended(let distance, let velocity):
+                    if !isOpen { fault("ended without a beginning", seed) }
+                    if !distance.isFinite || !velocity.isFinite { fault("ended by no number", seed) }
+                    if abs(distance - last) > 1e-9 { fault("ends elsewhere than it was", seed) }
+                    isOpen = false
+                case .cancelled:
+                    if !isOpen { fault("cancelled without a beginning", seed) }
+                    isOpen = false
+                case .tap(let fingers):
+                    if isOpen { fault("tap in a swipe", seed) }
+                    if !(3...4).contains(fingers) { fault("tap with \(fingers)", seed) }
+                }
+            }
+        }
+        for _ in 0..<dice.number(20...160) {
+            time += Double(dice.pick([4, 8, 8, 8, 10, 16, 40, 200, 700])) / 1000
+            for index in hands.indices { hands[index].isNew = false }
+            // Fingers come and go
+            switch dice.number(0...19) {
+            case 0, 1: // Several at once, with one speed
+                let speed = CGVector(dx: (dice.part() - 0.5) * 4, dy: (dice.part() - 0.5) * 4)
+                for _ in 0..<dice.number(1...4) where hands.count < 7 {
+                    let id = dice.number(0...4) == 0 && nextID > 3 ? dice.number(1...(nextID - 1)) : nextID // Sometimes an old number again
+                    if hands.contains(where: { $0.id == id }) { continue }
+                    hands.append(Hand(id: id, at: CGPoint(x: dice.part(), y: dice.part() * 0.65), speed: speed, isNew: true))
+                    nextID = max(nextID, id + 1)
+                }
+            case 2: if !hands.isEmpty { hands.remove(at: dice.number(0...(hands.count - 1))) }
+            case 3: if dice.number(0...2) == 0 { hands = [] }
+            case 4: if !hands.isEmpty { hands[dice.number(0...(hands.count - 1))].speed = CGVector(dx: (dice.part() - 0.5) * 4, dy: (dice.part() - 0.5) * 4) }
+            case 5: let speed = CGVector(dx: (dice.part() - 0.5) * 4, dy: (dice.part() - 0.5) * 4); for index in hands.indices { hands[index].speed = speed }
+            case 6: for index in hands.indices { hands[index].speed = .zero }
+            default: break
+            }
+            for index in hands.indices {
+                hands[index].at.x = min(1, max(0, hands[index].at.x + hands[index].speed.dx * 0.01 + (dice.part() - 0.5) * 0.002))
+                hands[index].at.y = min(0.65, max(0, hands[index].at.y + hands[index].speed.dy * 0.01 + (dice.part() - 0.5) * 0.002))
+            }
+            if dice.number(0...39) == 0 { continue } // The event gets lost
+            if dice.number(0...79) == 0 { swipe.giveUp(); if swipe.isSwiping { fault("still swiping after it was given up", seed) }; isOpen = false; continue }
+            hear(swipe.update(hands.map { .init(id: $0.id, x: $0.at.x, y: $0.at.y, isNew: $0.isNew) }, at: time))
+            if swipe.isSwiping != isOpen { fault("open: \(isOpen), it says \(swipe.isSwiping)", seed); isOpen = swipe.isSwiping }
+            if swipe.isEmpty != hands.isEmpty { fault("empty: \(swipe.isEmpty), fingers: \(!hands.isEmpty)", seed) }
+        }
+        // Every finger goes, and then three come: that must always work
+        hear(swipe.update([], at: time + 0.01))
+        if isOpen || swipe.isSwiping || !swipe.isEmpty { fault("something is left after the lift", seed) }
+        var found: [String] = []
+        for step in 0...30 {
+            let x = CGFloat(step) * 0.012
+            for event in swipe.update((1...3).map { .init(id: 1000 + $0, x: 0.1 + 0.1 * CGFloat($0) + x, y: 0.3, isNew: step == 0) }, at: time + 1 + Double(step) * 0.01) {
+                if case .counted(let fingers, let way) = event { found.append("\(fingers)\(way.rawValue)") }
+            }
+        }
+        if found != ["3right"] { fault("the next swipe is \(found)", seed) }
+    }
+    check(faults.isEmpty, faults.map { "\($0.key): \($0.value.0) runs, first \($0.value.1)" }.sorted().joined(separator: "\n"))
+}
+
 // MARK: What they do
 
 @MainActor
@@ -725,6 +826,20 @@ func testTrackpadGestures() async {
     }
     expect([], "Fingers of two trackpads don't add up")
     pad.time += 1
+
+    // One goes away in the middle of a swipe, its battery empty. A finger lies on the other all the while, which is no news of the first.
+    for frame in frames(right).prefix(12) { pad.taps.last!.heard(frame.fingers, 1, pad.time + frame.time) }
+    expect(["previous", "began"], "It has begun")
+    let resting = frames(hand(1, by: .zero, time: 0.1))[1].fingers
+    for _ in 0..<22 {
+        pad.time += 0.5
+        pad.taps.last!.heard(resting, 2, pad.time)
+        pad.controller.check()
+    }
+    pad.taps.last!.heard([], 2, pad.time)
+    pad.time += 1
+    pad.play(right, on: 2)
+    expect(["previous", "began"], "The other one works again")
 
     // The tap is there only while it has something to do.
     let count = pad.taps.count
