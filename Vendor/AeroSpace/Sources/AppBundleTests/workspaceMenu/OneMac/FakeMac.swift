@@ -128,6 +128,10 @@ final class FakeMac: @unchecked Sendable {
         var holdsCommandForShortcuts: Micro?
         /// Command stays down from one shortcut to the next one: Cmd-W, and then only Tab.
         var keepsCommand = false
+        /// "Displays have separate Spaces". On: macOS shows a window only on the display that has most of it. Off: on every display
+        /// that it touches, and one in native fullscreen takes them all. Nil is how the seeds up to 30,000 were counted: every display
+        /// shows what touches it, and the engine is told that they have separate Spaces.
+        var hasSeparateSpaces: Bool?
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
         var slidesSpacesFor: Micro = 0
         var covers = Covers.none
@@ -206,6 +210,8 @@ final class FakeMac: @unchecked Sendable {
     /// The last key or click, and the last shortcut of the program: the only keys that it gets itself.
     private(set) var touchedAt = Micro.min / 2, shortcutAt = Micro.min / 2
     func pressedShortcut() { shortcutAt = clock.now }
+    /// A button of the mouse that a program keeps for itself.
+    func touches() { touchedAt = clock.now }
 
     /// Command, and soon after it another key.
     @MainActor func pressCommand(holdingFor time: Micro) {
@@ -264,9 +270,19 @@ final class FakeMac: @unchecked Sendable {
 
     // MARK: What is where
 
+    /// The displays that show the part of this frame that is on them.
+    func displays(showing frame: CGRect) -> [Display] {
+        if habits.hasSeparateSpaces != true { return displays }
+        let most = display(with: frame)
+        return displays.filter { $0.id == most }
+    }
+
+    /// The displays that slide aside together for a window in native fullscreen.
+    func displays(sliding with: UInt32) -> [UInt32] { habits.hasSeparateSpaces == false ? displays.map(\.id) : [with] }
+
     /// At most two points of it are in the usable part of any display. Beside a Dock at the side there can be more.
     func isOutOfSight(_ frame: CGRect) -> Bool {
-        displays.allSatisfy { display in
+        displays(showing: frame).allSatisfy { display in
             let part = display.area.intersection(frame)
             return part.isNull || min(part.width, part.height) <= 2
         }
@@ -281,10 +297,12 @@ final class FakeMac: @unchecked Sendable {
     }
 
     /// The display that has most of it, or is next to it.
-    func display(of window: FakeWindow) -> UInt32 {
-        let center = CGPoint(x: window.own.midX, y: window.own.midY)
+    func display(of window: FakeWindow) -> UInt32 { display(with: window.own) }
+
+    private func display(with frame: CGRect) -> UInt32 {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
         func distance(_ display: Display) -> CGFloat {
-            let part = display.frame.intersection(window.own)
+            let part = display.frame.intersection(frame)
             if !part.isNull, part.width * part.height > 0 { return -part.width * part.height }
             return max(display.frame.minX - center.x, center.x - display.frame.maxX, 0) + max(display.frame.minY - center.y, center.y - display.frame.maxY, 0)
         }
@@ -292,7 +310,9 @@ final class FakeMac: @unchecked Sendable {
     }
 
     /// The window on top at this point, as a click finds it.
-    func window(at point: CGPoint) -> FakeWindow? { order.first { $0.isOnScreen && $0.shown.contains(point) } }
+    func window(at point: CGPoint) -> FakeWindow? {
+        order.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
+    }
 
     /// A point where this window can be clicked: one that no other window covers.
     func openPoint(of window: FakeWindow) -> CGPoint? {
@@ -500,7 +520,8 @@ final class FakeMac: @unchecked Sendable {
 
     /// The menu bar is always there. In Mission Control the strip of Spaces lies along the top.
     private var barRows: [[String: Any]] {
-        displays.map { Self.row(900_000 + $0.id, 88, layer: 24, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 25), "Window Server") }
+        displays.filter { habits.hasSeparateSpaces != false || $0.id == displays[0].id }
+            .map { Self.row(900_000 + $0.id, 88, layer: 24, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 25), "Window Server") }
             + (missionControl == nil ? [] : displays.map {
                 Self.row(910_000 + $0.id, 89, layer: 18, CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: 120), "WindowManager")
             })

@@ -615,7 +615,7 @@ extension FakeMac {
         let display = display(of: window)
         guard window.place == .fullscreen else { return leavesSpace(of: display) }
         if spaces[display] === window { return }
-        spaces[display] = window
+        spaces.merge(displays(sliding: display).map { ($0, window) }) { $1 }
         watcher?.screenChanged()
         watcher?.keysChanged()
         tellSpaces()
@@ -719,7 +719,7 @@ extension FakeMac {
         if place == .fullscreen, let area = displays.first(where: { $0.id == display })?.frame {
             window.frameBefore = window.own
             window.place = place
-            spaces[display] = window
+            spaces.merge(displays(sliding: display).map { ($0, window) }) { $1 }
             put(window, at: area)
             watcher?.screenChanged()
             tellSpaces()

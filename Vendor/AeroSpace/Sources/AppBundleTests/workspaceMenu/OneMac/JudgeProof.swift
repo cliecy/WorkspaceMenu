@@ -104,6 +104,8 @@ private struct Fault {
             case .homes: Fault { ran { engine, _ in
                 engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             } }
+            // Beside it there are two windows, one above the other, and another one than the rule says gets the focus
+            case .direction: Fault(world: .stacked, steps: [.key("focus --boundaries all-monitors-outer-frame right"), .wait(3000)]) { ran { engine, _ in _ = engine.window(3)?.focusWindow() } }
             // Window 6 has the keys, and `close` goes to the one beside it
             case .closes: Fault(steps: [.key("workspace 2"), .wait(1500), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 2 }) }
             case .closesNone: Fault(steps: [.key("workspace 2"), .wait(3000), .key("close"), .wait(3000)]) { Sabotage(closes: { _, _ in 0 }) }
@@ -123,6 +125,14 @@ private struct Fault {
             // Four columns, and the left one of the two in view comes to a place where it covers the other
             case .strip: Fault(also: [.place, .writes, .oldOverNew, .slides], world: .scrolling, steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
                 app { $0.moves = { app, id, point, go in go(id == 2 && app.isInView(point) ? Point(x: point.x + 300, y: point.y) : point) } }
+            }
+            // The row goes with the fingers, and one of its windows stays where it is
+            case .fingers: Fault(also: [.place, .strip], world: .scrolling, steps: [.point(0), .panAndHold(-400, ms: 400), .wait(300), .lift, .wait(3000)]) {
+                app { $0.moves = { app, id, point, go in id == 5 && app.isInView(point) ? .answer(()) : go(point) } }
+            }
+            // A column of the first display comes to a place that is on the second one
+            case .beside: Fault(also: [.place, .strip, .writes, .slides], world: .scrolling(displays: [.wide, .right]), steps: [.key("focus right"), .wait(1500), .key("focus right"), .wait(3000)]) {
+                app { $0.moves = { app, id, point, go in go(id == 3 && app.isInView(point) ? Point(x: 2100, y: point.y) : point) } }
             }
             // Its two tiles have changed places
             case .order: Fault { ran { engine, _ in if let a = engine.window(2), let b = engine.window(6) { swapWindows(mruDominant: a, b) } } }
@@ -202,9 +212,17 @@ struct FaultyApp: WriterApp, @unchecked Sendable {
 }
 
 extension MacWorld {
+    /// Window 1 is in the upper half of the first display, and beside it are 2 and 3, one above the other.
+    fileprivate static var stacked: MacWorld {
+        var world = MacWorld.perfect(displays: [.wide, FakeMac.Display(2, CGRect(x: 1920, y: 0, width: 1080, height: 1920))], windows: [1, 3, 3, 1].enumerated().map { Window(app: $0, workspace: $1) })
+        world.layouts = [1: .shaped(.evenSplit), 3: .shaped(.evenSplit)]
+        return world
+    }
+
     /// Four windows on workspace 1, two of them in view.
-    fileprivate static var scrolling: MacWorld {
-        var world = MacWorld.perfect(displays: [.wide], windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
+    fileprivate static var scrolling: MacWorld { .scrolling(displays: [.wide]) }
+    fileprivate static func scrolling(displays: [FakeMac.Display]) -> MacWorld {
+        var world = MacWorld.perfect(displays: displays, windows: (0 ..< 4).map { Window(app: $0, workspace: 1) })
         world.layouts = [1: .scrolling]
         return world
     }

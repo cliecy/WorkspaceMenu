@@ -12,6 +12,13 @@ enum MacStep: Equatable, CustomStringConvertible {
 
     /// A shortcut of ours.
     case key(String)
+    /// A mouse button that stands for the shortcut: held, or moved in some direction. The app in front hears nothing of it.
+    case mouse(String)
+    /// The pointer goes to this display.
+    case point(Int)
+    /// Three fingers go so many points to the right on the trackpad, or to the left, in so many milliseconds. They rest for a while before
+    /// they are lifted, or stay down.
+    case pan(Int, ms: Int, rest: Int), panAndHold(Int, ms: Int), lift
     case wait(Int)
     // The person
     case click(Int), clickLate(Int)
@@ -35,8 +42,12 @@ enum MacStep: Equatable, CustomStringConvertible {
     case comes(app: Int)
     case hangs(app: Int, Int), fails(app: Int, Int), ignores(app: Int), flag(app: Int)
     case quits(app: Int)
+    /// Another tab shows, also in the background or on a workspace that is hidden, and nobody has asked for it.
+    case changesTab(Int)
     // Displays
     case unplug, plug, resolution, noDisplay(Int)
+    /// For more than two: this one goes or comes, all of them get another arrangement, or one gets another size.
+    case unplugs(Int), plugs(Int), arranges(Int), resizes(Int)
     /// The window list can't be read for this long.
     case unreadable(Int)
 
@@ -44,7 +55,7 @@ enum MacStep: Equatable, CustomStringConvertible {
     var isOfPerson: Bool {
         switch self {
             case .quits(app: Self.front): true // With ⌘Q
-            case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .unplug, .plug, .resolution, .noDisplay, .unreadable: false
+            case .wait, .movesItself, .comes, .hangs, .fails, .ignores, .flag, .quits, .changesTab, .unplug, .plug, .resolution, .noDisplay, .unplugs, .plugs, .arranges, .resizes, .unreadable: false
             default: true
         }
     }
@@ -85,6 +96,16 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "ignores": .ignores(app: number(0))
             case "flag": .flag(app: number(0))
             case "quits": .quits(app: number(0))
+            case "mouse": .mouse(words.dropFirst().joined(separator: " "))
+            case "point": .point(number(0))
+            case "pan": .pan(number(0), ms: number(1), rest: number(2))
+            case "panHold": .panAndHold(number(0), ms: number(1))
+            case "lift": .lift
+            case "tabItself": .changesTab(number(0))
+            case "unplugs": .unplugs(number(0))
+            case "plugs": .plugs(number(0))
+            case "arranges": .arranges(number(0))
+            case "resizes": .resizes(number(0))
             case "unplug": .unplug
             case "plug": .plug
             case "resolution": .resolution
@@ -103,6 +124,16 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .tab(Self.front): "a new tab in the window in front"
             case .tab(Self.next): "the next tab in the window in front"
             case .key(let raw): raw
+            case .mouse(let raw): "mouse \(raw)"
+            case .point(let display): "the pointer goes to display \(display)"
+            case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
+            case .panAndHold(let x, let time): "fingers go \(x) points in \(time) ms and stay down"
+            case .lift: "the fingers are lifted"
+            case .changesTab(let window): "window \(window) shows another tab by itself"
+            case .unplugs(let display): "display \(display) goes"
+            case .plugs(let display): "display \(display) comes"
+            case .arranges(let number): "the displays are arranged anew (\(number))"
+            case .resizes(let display): "display \(display) gets another size"
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
@@ -163,6 +194,11 @@ struct MacWorld {
     var windows: [Window]
     /// By workspace. The others keep the windows as they come.
     var layouts: [Int: WorkspaceMenuTilingLayout] = [:]
+    /// The display of each workspace, as a place in `displays`. Each display shows its first one.
+    var places: [Int]?
+
+    var workspaces: Int { places?.count ?? 4 }
+    func place(of workspace: Int) -> Int { places?[workspace - 1] ?? (displays.count > 1 && workspace > 2 ? 1 : 0) }
     /// What the smallest job on the main thread takes.
     var least: Micro = 50
     /// Between two things that the person does.
@@ -200,14 +236,14 @@ final class MacRun {
         engine = EngineOnMac(mac, sabotage)
         for (index, app) in world.apps.enumerated() { engine.takes(mac.makeApp("app\(index)", app.traits, flag: app.flag)) }
         workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: world.layouts.map { ("\($0)", $1) }))
-        for number in 1 ... 4 { _ = Workspace.get(byName: "\(number)") }
-        if world.displays.count > 1 {
-            let second = unsafe testMonitorInfos[1]
-            for name in ["3", "4"] { _ = second.bindWorkspace(Workspace.get(byName: name)) }
-            _ = second.setVisibleWorkspace(Workspace.get(byName: "3"))
+        for number in 1 ... world.workspaces { _ = Workspace.get(byName: "\(number)") }
+        for place in world.displays.indices.dropFirst() {
+            let info = unsafe testMonitorInfos[place], all = (1 ... world.workspaces).filter { world.place(of: $0) == place }.map { Workspace.get(byName: "\($0)") }
+            for workspace in all { _ = info.bindWorkspace(workspace) }
+            if let first = all.first { _ = info.setVisibleWorkspace(first) }
         }
         for (index, window) in world.windows.enumerated() {
-            let area = world.displays[world.displays.count > 1 && window.workspace > 2 ? 1 : 0].area
+            let area = world.displays[world.place(of: window.workspace)].area
             let frame = window.frame ?? CGRect(x: area.minX + 40 * CGFloat(index + 1), y: area.minY + 30 * CGFloat(index + 1), width: 640, height: 480)
             var tab = mac.makeWindow(mac.apps[window.app], frame)
             for _ in 1 ..< window.tabs { tab = mac.changeTab(tab, isNew: true) }
@@ -222,13 +258,15 @@ final class MacRun {
         settle()
         // Everybody knows the size of every window by now
         var covered: [String: SwitchJudge.Grid] = [:], lastCommand: Micro = 0
-        for number in [2, 3, 4, 1] {
+        let visited = Array(2 ... world.workspaces) + [1]
+        for number in visited {
             lastCommand = mac.clock.now
             press("workspace \(number)")
             settle()
             covered.merge(SwitchJudge.covered(on: mac)) { $1 }
         }
-        judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand)
+        judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand, visited: visited.map(String.init))
+        fingers.hasHeard = { [judge] in judge!.hears($0, isOnRow: $1) }
     }
 
     private func press(_ raw: String) {
@@ -302,6 +340,39 @@ final class MacRun {
         mac.tell("button") { $0.buttonUp() }
     }
 
+    private let fingers = FingersOnMac()
+    /// The fingers that are on the trackpad now, and where the pointer was when they began.
+    private var touch: (path: FingerPath, pointer: CGPoint)?
+
+    /// The trackpad says where they are about a hundred times a second.
+    private func pans(by x: Int, in time: Int) {
+        if touch == nil {
+            touch = (FingerPath(), mac.hand.at)
+            judge.touches(mac.displays.first { $0.frame.contains(mac.hand.at) }?.id)
+            says(.began)
+        }
+        let start = touch!.path.x, steps = max(1, time / 10)
+        for step in 1 ... steps {
+            mac.pass(10.ms)
+            touch!.path.goes(to: start + CGFloat(x * step / steps), at: mac.clock.now)
+            judge.fingersMove(to: touch!.path.x)
+            says(.moved)
+        }
+    }
+
+    private func lifts() {
+        guard let path = touch?.path else { return }
+        judge.lifts(x: path.x, speed: path.speed(at: mac.clock.now))
+        says(.lifted)
+        touch = nil
+    }
+
+    private func says(_ what: FingersOnMac.Touch) {
+        guard let touch else { return }
+        let x = touch.path.x, speed = touch.path.speed(at: mac.clock.now), pointer = touch.pointer
+        mac.main.post("fingers") { [fingers] in fingers.hear(what, x: x, speed: speed, at: pointer) }
+    }
+
     /// When the person did something last. Nobody is faster than 30 ms, not even with both hands.
     private var lastAct: Micro = .min / 2
     private let breath: Micro
@@ -322,6 +393,13 @@ final class MacRun {
 
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
+        // With the other hand they can only press keys
+        if touch != nil, step.isOfPerson {
+            switch step {
+                case .key, .pan, .panAndHold, .lift: break
+                default: play(.lift)
+            }
+        }
         mac.trace.add("-- \(step)")
         defer { if case .wait = step {} else { judge.lastStep = mac.clock.now } }
         if hasQuit {
@@ -341,6 +419,21 @@ final class MacRun {
                 mac.pressedShortcut()
                 judge.presses(raw)
                 mac.main.post("key") { [engine] in engine.pressed(raw) }
+            case .point(let number):
+                if mac.displays.isEmpty { break }
+                let area = mac.displays[number % mac.displays.count].area
+                mac.moveHand(to: CGPoint(x: area.midX, y: area.midY), isDown: false)
+            case .pan(let x, let time, let rest):
+                pans(by: x, in: time)
+                mac.pass(rest.ms)
+                lifts()
+            case .panAndHold(let x, let time): pans(by: x, in: time)
+            case .lift: lifts()
+            case .mouse(let raw):
+                // For macOS it is no shortcut of ours, but something that the person has done
+                mac.touches()
+                judge.presses(raw)
+                mac.main.post("mouse") { [engine] in engine.pressed(raw) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
                 for _ in 0 ..< time / 100 { mac.pass(100.ms); judge.looksAround() }
@@ -500,6 +593,30 @@ final class MacRun {
                 if number == MacStep.front || mac.clock.now >= lastAct + breath { asks(app) }
                 judge.loses(app.windows.map(\.id))
                 mac.quits(app)
+            case .changesTab(let number):
+                guard let window = window(number, living.filter { !$0.app.isHung }) else { break }
+                let new = mac.changeTab(window, isNew: number.isMultiple(of: 2))
+                judge.changesTab(window.id, new.id, byItself: true)
+            case .unplugs(let number):
+                guard mac.displays.count > 1 else { break }
+                changes(mac.displays.filter { $0.id != mac.displays[number % mac.displays.count].id })
+            case .plugs(let number):
+                let away = spare.filter { display in !mac.displays.contains { $0.id == display.id } }
+                guard !away.isEmpty else { break }
+                // Each comes to the place that it had
+                let back = away[number % away.count].id
+                changes(spare.compactMap { display in display.id == back ? display : mac.displays.first { $0.id == display.id } })
+            case .arranges(let number):
+                // Mirrored, turned, or both
+                changes(mac.displays.map { display in
+                    let frame = display.frame, x = number % 2 == 0 ? -frame.maxX : frame.minX, y = number % 3 == 0 ? frame.minY : -frame.maxY
+                    return display.with(CGRect(x: x, y: y, width: frame.width, height: frame.height))
+                })
+            case .resizes(let number):
+                guard !mac.displays.isEmpty else { break }
+                let one = mac.displays[number % mac.displays.count], sizes = [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 2560, height: 1440), CGSize(width: 1080, height: 1920)]
+                let next = sizes[(sizes.firstIndex(of: one.frame.size).map { $0 + 1 } ?? 0) % sizes.count]
+                changes(mac.displays.map { $0.id == one.id ? $0.with(CGRect(origin: $0.frame.origin, size: next)) : $0 })
             case .unplug:
                 guard mac.displays.count == 2 else { break }
                 judge.displaysChange()
@@ -530,6 +647,12 @@ final class MacRun {
         judge.looksAround()
     }
 
+    /// macOS puts them so that they touch and none lies over another one.
+    private func changes(_ displays: [FakeMac.Display]) {
+        judge.displaysChange()
+        mac.setDisplays(FakeMac.Display.settled(displays))
+    }
+
     struct Outcome {
         var findings: [Finding]
         /// Those that could have been helped.
@@ -542,6 +665,7 @@ final class MacRun {
     func end(now: Bool = false) -> Outcome {
         if !now {
             releases()
+            lifts()
             for app in mac.apps {
                 app.failures = 0
                 app.ignoredActivations = 0

@@ -73,6 +73,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         resetClosedWindowsCache()
         CloseHides.shared.reset()
 
+        displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
+
         let clock = mac.clock, main = mac.main
         unsafe EngineTime.soon = { main.post("soon", $0) }
         EngineTime.current = EngineTime(now: { clock.instant }, sleep: { [unowned self] in await sleep(until: clock.time(of: $0)) })
