@@ -1579,6 +1579,26 @@ import Testing
         }
     }
 
+    /// 46, seeds 10419 and 10455. The next tab takes the place and the keys of the one that closes, and nothing beside it moves.
+    @Test(arguments: ["close", "shut front"], [1, 40, 100]) func j46ATabCloses(_ step: String, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
+            run.does("click -1; wait 1500; changeTab -1; wait 1500")
+            let sizes = run.window(2).sizes
+            run.does("\(step); wait 2000")
+            run.expect(1, 1)
+            #expect(run.window(2).sizes == sizes)
+        }
+    }
+
+    /// Twice for two tabs. The window beside them stays.
+    @Test(arguments: [1, 40, 100], [150, 400, 1000]) func j46TwoTabsClose(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)]), known: "46: `close` on a window with tabs") { run in
+            run.does("click -1; wait 1500; changeTab -1; wait 1500; changeTab -4; wait 1500; close; wait \(pause); close; wait 2000")
+            #expect(run.window(2).place == .desktop, "the window beside them has closed")
+            run.expect(1, 1)
+        }
+    }
+
     // MARK: Found by the random runs
 
     struct Found: Sendable, CustomTestStringConvertible {
