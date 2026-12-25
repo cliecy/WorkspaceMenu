@@ -148,7 +148,11 @@ extension Workspace {
     }
 }
 @MainActor var prevFocusedWorkspaceDate: Date = .distantPast
-@MainActor var prevFocusedWorkspace: Workspace? { _prevFocusedWorkspaceName.map { Workspace.get(byName: $0) } }
+/// WorkspaceMenu: from a native Space, the last desktop is the one to go back to, and not the one before it.
+@MainActor var prevFocusedWorkspace: Workspace? {
+    if currentFocus.live.windowOrNil?.inNativeSpace == true { return Workspace.get(byName: lastDesktop) }
+    return _prevFocusedWorkspaceName.map { Workspace.get(byName: $0) }
+}
 
 // Used by focus-back-and-forth
 @MainActor private var _prevFocus: FrozenFocus? = nil

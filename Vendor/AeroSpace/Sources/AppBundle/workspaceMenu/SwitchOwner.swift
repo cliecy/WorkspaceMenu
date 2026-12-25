@@ -422,6 +422,11 @@ enum SwitchOwner {
         init(displays: [Display], now: Time) { stages = displays.map { Stage(display: $0, since: now) } }
     }
 
+    /// It has to be hidden, and is. One that still waits for its turn is not.
+    static func isAway(_ id: WindowId, _ state: State) -> Bool {
+        state.windows[id].map { $0.goal == .hidden && $0.seen != nil && Step(state: state, now: 0).isReached($0) } ?? false
+    }
+
     static func step(_ state: State, _ event: Event, now: Time) -> (State, [Action]) {
         var step = Step(state: state, now: now)
         guard !state.hasQuit else { return (state, []) }
@@ -989,7 +994,7 @@ private struct Step {
     }
 
     /// At its goal, or at what it made of it.
-    private func isReached(_ window: Owner.Window) -> Bool {
+    fileprivate func isReached(_ window: Owner.Window) -> Bool {
         guard let goal = window.goal else { return true }
         if let settled = window.settled, settled.goal == goal, let seen = window.seen, seen.isSame(settled.at) { return true }
         switch goal {

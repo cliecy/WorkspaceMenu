@@ -45,6 +45,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - With Centered main or your own columns, two windows get their old sizes back after a third one opened and closed.
 - If WorkspaceMenu crashes, the next start puts back what VoiceOver needs in the apps it was working on.
 - A tile you nudge right after a switch goes back to its exact place.
+- When you switch, a slow app shows the window you want first, and only then deals with its hidden windows.
+- From a window in full screen, `workspace-back-and-forth` goes to the last desktop you used.
+- After a crash, at most the last second of your changes to the arrangement is lost. It was three.
 - Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
@@ -103,6 +106,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 使用“居中主窗口”或自定义分栏时，第三个窗口打开又关闭后，原来的两个窗口会恢复原来的大小。
 - 如果 WorkspaceMenu 崩溃，下次启动时会恢复旁白（VoiceOver）在相关应用中需要的设置。
 - 切换工作区后马上轻轻挪动一个平铺窗口，松手后它会准确回到原位。
+- 切换工作区时，反应慢的应用会先显示你要的窗口，再处理隐藏的窗口。
+- 在全屏窗口中使用 `workspace-back-and-forth`，会回到你上次使用的桌面。
+- 崩溃后，窗口排列最多丢失最后一秒的改动，以前是三秒。
 - 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。

@@ -94,7 +94,7 @@ final class SwitchDriver {
                 // A tile takes the size of its slot where nobody sees it, and comes back in one step
                 let size = missingSize(id)
                 if let size { sizedFor[id] = size }
-                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true)
+                write(id, WantedFrame(topLeft: corner, size: size), number, isParking: true, canWait: .size)
             case .focus: sendFocus()
             case .dropFocus: break // `FocusOwner` has taken it back when it was asked for something else
             case .look: lookSoon()
@@ -136,10 +136,10 @@ final class SwitchDriver {
     /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
     private func sizeHiddenTiles() {
         if state.isPaused || state.isLocked || state.hasQuit { return }
-        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil && window.opensUntil == nil {
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.ask == nil && window.opensUntil == nil && SwitchOwner.isAway(id, state) {
             guard let corner = corners[id], let size = missingSize(id), sizedFor[id] != size else { continue }
             sizedFor[id] = size
-            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false)
+            write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false, canWait: .all)
         }
     }
 
@@ -566,7 +566,7 @@ final class SwitchDriver {
     /// macOS tells of a move up to this long after the app has answered.
     private static let echo: Duration = .milliseconds(300)
 
-    private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool) {
+    private func write(_ id: UInt32, _ wanted: WantedFrame, _ number: Int, isParking: Bool, canWait: AppWriter.Waiting = .nothing) {
         // When quitting it is tried all the same: a window in its corner has no other chance
         guard WindowPermission.shared.mayAsk || state.hasQuit, let window = windows[id], !window.inNativeSpace, let writer = outside.writer(window) else {
             return later { $0.tell(.answered(number, .failed)) }
@@ -574,7 +574,7 @@ final class SwitchDriver {
         outside.note(window, wanted)
         if let topLeft = wanted.topLeft { note(id, at: CGRect(origin: topLeft.asCGPoint, size: wanted.size ?? places[id]?.first?.size ?? .zero)) }
         // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
-        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer))
+        let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer), canWait: canWait)
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         guard let same else { return }
