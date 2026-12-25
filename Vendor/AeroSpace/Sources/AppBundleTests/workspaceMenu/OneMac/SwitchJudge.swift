@@ -216,6 +216,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
+        // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
+        for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
         lastCommand = mac.clock.now
         piece?.waits = need
         piece?.commands += 1
@@ -1106,8 +1108,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if let place = places[window.id], !window.shown.isAbout(place) {
                     // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,
                     // but it must not add up
-                    let made = window.app.outcome(of: place, for: window), whole = sentAway.contains(window.id) ? inFull(place, on: workspace) : place.origin
-                    if [place.origin, made.origin, whole].contains(where: { window.shown.isAbout(CGRect(origin: $0, size: place.size)) || window.shown.isAbout(CGRect(origin: $0, size: made.size)) }) { continue }
+                    let asked = sentAway.contains(window.id) ? [place, CGRect(origin: inFull(place, on: workspace), size: place.size)] : [place]
+                    let made = asked.map { window.app.outcome(of: $0, for: window) }, sizes = [place.size, made[0].size]
+                    if (asked + made).contains(where: { frame in sizes.contains { window.shown.isAbout(CGRect(origin: frame.origin, size: $0)) } }) { continue }
                     find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))")
                 }
                 places[window.id] = window.shown

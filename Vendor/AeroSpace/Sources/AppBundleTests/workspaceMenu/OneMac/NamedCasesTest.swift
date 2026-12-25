@@ -290,6 +290,17 @@ import Testing
         }
     }
 
+    /// The notebook has its Dock at the bottom, and the display beside it reaches down to just below that. The window hangs over
+    /// there. In the other corner nothing would. Seed 1078.
+    @Test func o1AnAppThatStaysInSightBesideAnUprightDisplay() {
+        var sticky = usual
+        sticky.sliver = CGSize(width: 18, height: 76)
+        let desk = [FakeMac.Display(1, FakeMac.Display.desk[0].frame, menuBar: 33, dock: .bottom), FakeMac.Display.desk[1]]
+        on(world([sticky, usual], [w(0, 1), w(1, 2)], displays: desk), known: "33: a strip of it is on the other display") { run in
+            run.does("workspace 2; wait 2000; workspace 1; wait 1500")
+        }
+    }
+
     @Test(arguments: Array(stride(from: 0, through: 480, by: 60))) func o1ASwitchInMissionControl(_ after: Int) {
         on(world([usual, usual], [w(0, 1, free), w(1, 2)])) { run in
             run.judge.disturbs()
@@ -298,6 +309,26 @@ import Testing
             run.mac.endsMissionControl()
             run.does("wait 1500; workspace 1; wait 1500")
             #expect(run.window(1).shown == free)
+        }
+    }
+
+    /// A list that is no use says nothing, and then somebody has to look once more. Seeds 1416 and 4642.
+    @Test(arguments: ["mission 200; moves 0", "drag -1 60 0; mission 600"]) func o2AWindowThatMovedAroundMissionControl(_ steps: String) {
+        on(world([usual, usual], [w(0, 1), w(1, 2)]), known: "34: nobody looks again after a list that was no use") { run in
+            let slot = run.window(1).shown
+            run.does("\(steps); wait 3000")
+            #expect(run.window(1).shown == slot)
+        }
+    }
+
+    /// Its app answers at once and shows what it did 110 ms later. So the window seems to be back while it hasn't even gone. Then it
+    /// shows up in its corner, with 18x76 of it in sight, and that is no place that anybody has chosen.
+    @Test(arguments: [20, 60, 100, 140]) func o2AWindowComesBackBeforeItHasGone(_ later: Int) {
+        var late = shows(110.ms)
+        late.sliver = CGSize(width: 18, height: 76)
+        on(world([usual, late], [w(0, 1), w(1, 1, free), w(0, 2)])) { run in
+            run.does("workspace 2; wait \(later); workspace 1; wait 3000")
+            #expect(run.window(2).shown == free)
         }
     }
 
@@ -933,7 +964,7 @@ import Testing
 
     /// 32, seed 22. The key comes before the engine has learnt that the window it moves is a tab of the one before it.
     @Test(arguments: [1, 40, 70]) func j32ATabThatWasMovedStaysThere(_ cost: Int) {
-        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)]), known: cost < 40 ? nil : "32: the tab goes back to where the tab before it was") { run in
+        on(world([takes(cost.ms), usual], [w(0, 1), w(1, 2)])) { run in
             run.does("changeTab -1; wait 600; move-node-to-workspace 2; wait 4000")
             #expect(run.home(of: 3) == "2")
         }

@@ -139,6 +139,8 @@ extension MacWorld {
         habits.tellsMinimisedAfter = [0, 330.ms, 330.ms, 200.ms][Int(seed / 4 % 4)]
         // Some apps do as they are told, some don't
         var apps = (0 ..< 5).map { _ in App(traits: .random(&random), flag: random.number(0 ... 1) == 1) }
+        // Beside the upright display each of these leaves a strip over there (33). Nothing else would be seen on that desk
+        if displays.last?.frame == FakeMac.Display.desk[1].frame { for index in apps.indices { apps[index].traits.sliver = nil } }
         // What came later has dice of its own, too
         var more = BenchRandom(seed: ~(seed &* 7919))
         for index in apps.indices { apps[index].traits.addRandom(&more) }
