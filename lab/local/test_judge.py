@@ -359,7 +359,7 @@ class FakeTool(gate.Tool):
         m = self.mac
         m.log.append(line)
         p = line.split("\t" if "\t" in line else " ")
-        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1], "chord": p[-1]}.get(p[0])
+        tag = {"key": p[-1], "run": p[1] if len(p) > 1 else "", "probe": p[1] if len(p) > 1 else "", "click": p[-1], "tap": p[-1], "chord": p[3] if p[0] == "chord" else ""}.get(p[0])
         if tag:
             self.events.append({"t": self.t(), "e": "go", "tag": tag})
         if p[0] == "chord":
@@ -489,7 +489,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
-        self.style = style
+        self.style, self.crosses = style, False
         self.asleep, self.sheets, self.stretch, self.last, self.full, self.follows = set(), {}, 0, None, False, False
         self.displays, self.log, self.said, self.switched, self.touched_at, self.stubborn, self.deaf = displays, [], [], 0, touched_at, stubborn, deaf
         self.at, self.focus, self.free, self.paused, self.left, self.asked = "6", {}, {}, False, False, ""
@@ -535,11 +535,17 @@ class Mac:
 
     def scroll_key(self, code, mods):
         way = {4: -1, 37: 1}.get(code)
+        if self.at != self.scrolls:  # On the display beside: back over the edge
+            return self.go(self.scrolls) if way == -1 and mods == "alt" else None
         here = [w for w, v in self.windows.items() if v[0] == self.at]
         focus = self.focus[self.at] = self.focus.get(self.at) if self.focus.get(self.at) in here else here[0]
         at = next(i for i, c in enumerate(self.columns) if focus in c)
         if way is None:
             self.sizes[focus] = self.sizes.get(focus, self.displays[self.display(self.at)]["area"][2] // 2 - 5) + (100 if code == 24 else -100)
+        elif mods == "alt" and self.crosses and way == 1 and at == len(self.columns) - 1 and len(self.shown) > 1:
+            self.go(self.shown[1])
+            if self.crosses == "lost":
+                self.focus[self.scrolls] = self.columns[0][0]
         elif mods == "alt" and 0 <= at + way < len(self.columns):
             self.focus[self.at] = self.columns[at + way][0]
         elif mods == "alt+shift" and len(self.columns[at]) > 1:
@@ -568,7 +574,8 @@ class FakeGate(gate.Gate):
         ended.wait()
         self.wm = ended.pid
         self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105", set(gate.CODES)
-        self.binding = {"alt-h": "focus --boundaries x left", "alt-l": "focus --boundaries x right", "alt-shift-h": "move left", "alt-shift-l": "move right",
+        how = "all-monitors-outer-frame" if self.mac.crosses else "workspace"
+        self.binding = {"alt-h": f"focus --boundaries {how} left", "alt-l": f"focus --boundaries {how} right", "alt-shift-h": "move left", "alt-shift-l": "move right",
                         "alt-ctrl-l": "join-with right", "alt-minus": "resize width -100", "alt-equal": "resize width +100", "alt-1": "workspace 1"}
         self.read_displays()
         self.home_shown = dict(self.shown)
@@ -593,8 +600,9 @@ class FakeGate(gate.Gate):
             return m.at
         elif args[0] == "list-windows":
             return "\n".join(f"{w}|{ws}|{pid}|{app}" for w, (ws, pid, app) in m.windows.items())
-        elif args[0] == "focus":
+        elif args[0] == "focus" and (fail or window in m.windows):
             m.focus[m.windows[window][0]] = window
+            m.go(m.windows[window][0])  # The window's workspace comes with it
         elif args[0] == "arrange":
             kept = m.settings["workspaces"][args[2]]
             if args[3] == "scrolling":
@@ -769,6 +777,23 @@ class Flow(unittest.TestCase):
             for row in ("each step of the walk", "stacked", "unstacked", "one in the middle closed", "switched away in the middle of a scroll", "the app of a hidden column comes forward"):
                 self.assertRegex(said, rf"S Scrolling: {row} \| 0 of [1-9]\d* \| 0 wrong \| pass")
             self.assertEqual((gate.json.dumps(mac.settings), mac.scrolls, mac.at), (before, None, "6"))
+
+    def test_the_walk_stops_at_the_last_column(self):
+        row = "S Scrolling: past the last column to the display beside, and back to the same column"
+        for crosses, empty, wrong in ((True, False, 0), (True, True, 0), ("lost", False, 1)):
+            mac = Mac(PAIR)
+            mac.crosses = crosses
+            if empty:  # Nothing is open on the display beside
+                mac.windows = {w: v for w, v in mac.windows.items() if v[0] != "6"}
+            real, went = mac.go, []
+            mac.go = lambda ws: (went.append(ws) if mac.scrolls and mac.at == mac.scrolls and mac.display(ws) == 1 else None, real(ws))
+            g, stopped, said = self.run_gate(mac, ["strip"])
+            self.assertIsNone(stopped)
+            self.assertEqual(next(r for r in g.rows if r[0] == row)[1], f"{wrong} of 2", said)
+            self.assertEqual(len(went), 1)
+            self.assertNotIn("was not sent", said)
+            if not wrong:
+                self.assertNotIn("**FAIL**", said, said)
 
     def test_a_scrolling_layout_with_a_fault_or_none_at_all(self):
         mac = Mac()

@@ -1333,14 +1333,15 @@ class Gate:
                 self.notes.append(f"The stored setting of workspace {ws} is not as before: {json.dumps(now)}, it was {json.dumps(before)}.")
             self.rows.append(judge.count("S The owner's setting is as before", "0 wrong", int(now != before), 1, 1))
 
-    def chord(self, *words):
-        """Presses the owner's own key for a command, for example focus left. Whether there is one and it was sent."""
+    def chord(self, *words, empty=False):
+        """Presses the owner's own key for a command, for example focus left. Whether there is one and it was sent.
+        `empty`: also with no test app in front, on the way back from an empty workspace."""
         for name, command in self.binding.items():
             parts = command.split() if isinstance(command, str) else []
             *mods, last = name.split("-")
             if parts[:1] == [words[0]] and parts[-1:] == [words[-1]] and "alt" in mods and set(mods) <= {"alt", "shift", "ctrl"} and last in KEYS:
                 tag = self.tool.tag()
-                self.tool.tell(f"chord {KEYS[last]} {'+'.join(mods)} {tag}")
+                self.tool.tell(f"chord {KEYS[last]} {'+'.join(mods)} {tag}{' empty' if empty else ''}")
                 end = clock() + 2
                 while clock() < end:
                     for e in reversed(self.tool.events[-200:]):
@@ -1429,21 +1430,51 @@ class Gate:
             if not self.chord(*words):
                 self.notes.append(f"The key for '{' '.join(words)}' was not sent: another program was in front.")
 
+        def beside(way):
+            """The display on that side, if the owner's key goes on to it."""
+            x, y, width, height = display["screen"]
+            command = next((c for c in self.binding.values() if isinstance(c, str) and c.split()[:1] == ["focus"] and c.split()[-1] == way), "")
+            if "all-monitors" not in command:
+                return None
+            on = [(i, o["screen"]) for i, o in enumerate(self.displays) if i != d and min(y + height, o["screen"][1] + o["screen"][3]) > max(y, o["screen"][1])]
+            return next((i for i, o in on if (o[0] >= x + width if way == "right" else o[0] + o[2] <= x)), None)
+
+        ends = {}  # The outermost column on each side, once it is known
+
         def walk(way):
-            """The windows that get the focus on the way to that end."""
+            """The windows that get the focus on the way to that end. It stops at the last column: one more key would go
+            on to the next display. The first walk to a side finds that end, and its last key is the one check of it."""
             seen = [t.top]
-            for _ in range(len(ids) + 2):
+            while len(seen) <= len(ids) and t.top != ends.get(way):
                 press("focus", way)
                 self.settle(0.35)
-                if t.top not in ids:  # Over the end to the next display
-                    self.cli("focus", "--window-id", seen[-1])
-                    self.settle()
-                    break
-                if t.top == seen[-1]:
+                if self.current() != ws or t.top == seen[-1]:
+                    over(way, seen[-1])
                     break
                 seen.append(t.top)
                 rows.setdefault("each step of the walk", []).append(wrong())
             return seen
+
+        def over(way, column):
+            """After the key past the last column: where it went, and the way back."""
+            there, at, out = beside(way), self.current(), []
+            if there is None:
+                if at != ws:
+                    out.append(f"the {way} end was left, workspace {at} shown")
+            elif self.display_of.get(at) != there:
+                out.append(f"over the {way} end came workspace {at}, not the display beside")
+            if at != ws:
+                self.answers()
+                if not self.chord("focus", "left" if way == "right" else "right", empty=True):
+                    out.append("the key back was not sent")
+                self.settle(0.5)
+                if self.current() != ws:
+                    out.append(f"back came workspace {self.current()}, not {ws}")
+                elif t.top != column:
+                    out.append(f"back came {ids.get(t.top, 'another window')}, not {ids[column]}")
+                self.cli("focus", "--window-id", column)
+                self.settle()
+            rows.setdefault("past the last column to the display beside, and back to the same column", []).append(out + wrong())
 
         def middle():
             """Focus on a column with others on both sides."""
@@ -1457,6 +1488,8 @@ class Gate:
         gaps = judge.strip_gaps(shown())
         self.strip_gaps = (gaps[0][0] if gaps[0] else None, gaps[1][0] if gaps[1] else None)
         step("laid out")
+        for way in ("left", "right"):
+            ends[way] = walk(way)[-1]
         for _ in range(2):
             walk("left")
             passed = walk("right")

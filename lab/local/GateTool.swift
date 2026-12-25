@@ -5,7 +5,7 @@
 //   gatetool burn <pid>    keeps one core busy until that process ends
 // Commands: "track <window> ..." the windows to look at, "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
 // "hold on|off" keeps Option down between keys (let go by itself after 3 s and at the end), "tap <tag>" presses Option alone twice,
-// "chord <code> <alt+shift+ctrl> <tag>" the same with other modifiers, only while an own app is in front,
+// "chord <code> <alt+shift+ctrl> <tag>" the same with other modifiers, only while an own app is in front, or with "empty" after the tag for the window manager's own keys on an empty workspace,
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
 // "command <code>,<code> ... <tag>" those keys with Command held down, only while an own app is in front, "say <app> <word>" tells a test
@@ -220,7 +220,8 @@ final class Eyes: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendabl
     func start(_ turn: Int) async {
         guard lock.withLock({ wanted && self.turn == turn }) else { return }
         // Asking without the permission would bring up the system's question, so this only looks whether it is there.
-        guard CGPreflightScreenCaptureAccess() else { return emit(["t": now(), "e": "eyes", "d": index, "ok": false, "why": "no permission"]) }
+        // macOS says no for a moment now and then although it is allowed, so a no is asked again like a broken stream.
+        guard CGPreflightScreenCaptureAccess() else { return lost(NSError(domain: "no permission", code: 0), nil, turn) }
         var made: SCStream?
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -401,7 +402,7 @@ func record(hands: Bool) {
                 press(CGKeyCode(UInt16(p[1])!), option: true)
             case "chord":
                 guard shared.wm != 0, kill(shared.wm, 0) == 0 else { refuse(p[3], "the window manager is not running"); break }
-                guard frontPid().map({ shared.own.contains($0) }) == true else { skip(p[3], "another program is in front"); break }
+                guard p.count > 4 || frontPid().map({ shared.own.contains($0) }) == true else { skip(p[3], "another program is in front"); break }
                 emit(["t": now(), "e": "go", "tag": p[3]])
                 chord(CGKeyCode(UInt16(p[1])!), p[2].split(separator: "+").map(String.init))
             case "command":  // Command stays down over all of them, so Tab after W is one gesture
