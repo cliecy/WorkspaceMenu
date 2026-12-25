@@ -945,7 +945,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let plan = FramePlan.make([:], held: nil, paused: false)
         return plan.displays.reduce(into: []) { out, display in
             guard let strip = display.strip else { return }
-            out.formUnion(Set(strip.keys).subtracting(display.windows.map(\.window.number)))
+            out.formUnion(Set(strip.keys).subtracting(display.windows.map { $0.window.number }))
         }
     }
 
