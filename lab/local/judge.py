@@ -8,6 +8,8 @@ from analyse import middle, p95
 MOST_COVER = 4500
 AT_REST = "WorkspaceMenu Motion"  # The slide overlay stays in the list with nothing drawn; only the colours say when it is used
 
+BLUR = "WorkspaceMenu Blur"  # The soft style's cover. What happens beneath it can be seen, so it hides nothing
+
 
 def covers(events, end):
     """[(on, off, which window)]: when a window of the window manager itself lay over the display."""
@@ -48,6 +50,10 @@ def drawn_covers(shown, steps, scene, blank, frame):
 def standing(cover):
     """Whether this is no cover of a switch but a window that was left there."""
     return (cover[1] - cover[0]) * 1000 > MOST_COVER
+
+
+def see_through(cover):
+    return cover[2].startswith(f"'{BLUR}'")
 
 
 def under(cover, t):
@@ -261,8 +267,8 @@ def bare_by_colour(shown, surely, maybe, points, rest, wall, frame, own, cover, 
 
 
 def switch(events, app_events, scene, w):
-    """analyse.switch for the display of the last workspace asked for, twice where a cover was up: as it happened, and as
-    it could be seen. Then the other displays."""
+    """analyse.switch for the display of the last workspace asked for, twice where a slide was up: as it happened, and as
+    it could be seen. A blur is no slide: beneath it everything counts when it happens. Then the other displays."""
     everything = compact([e for e in events if e["t"] <= w["end"]], w["start"] - 0.5)
     d = scene["workspaces"][w["to"]]["display"]
     display = scene["displays"][d]
@@ -288,7 +294,8 @@ def switch(events, app_events, scene, w):
         if not cover:
             cover = drawn_covers(shown_colours, analyse.timeline(events, scene["windows"]), scene, blank, frame)
             by_colour = bool(cover)
-    r = analyse.switch(lifted(events, cover), app_events, scene, w["go"], w["end"], w["to"], w["start"]) if cover else raw
+    solid = [c for c in cover if not see_through(c)]
+    r = analyse.switch(lifted(events, solid), app_events, scene, w["go"], w["end"], w["to"], w["start"]) if solid else raw
     r["display"], r["hz"] = d, display["hz"]
     look = looks(events, w["go"])
     span = lambda ms, kind="win": None if ms is None else (look[kind].get(ms, ms), ms)
@@ -304,18 +311,24 @@ def switch(events, app_events, scene, w):
     seen_first = span(min(x["shown"] for x in arrived)) if arrived else None
     r["together"] = between(span(max(x["placed"] for x in arrived)), seen_first) if len(arrived) > 1 else None  # One window is always together
     r["old_after"] = between(span(timed["old_gone"]), seen_first) if timed["old_gone"] is not None and seen_first else None
-    seen = events if shown_colours else lifted(events, cover)  # The colours know themselves what lay on top
-    p_of = lambda t: w["go"] + span(round((t - w["go"]) * 1000, 1))[0] / 1000
+    seen = events if shown_colours else lifted(events, solid)  # The colours know themselves what lay on top
+    p_of = lambda t, kind="win": w["go"] + span(round((t - w["go"]) * 1000, 1), kind)[0] / 1000
     spans = bare_bounds(analyse.timeline(seen, scene["windows"]), w["start"], w["end"], scene["points"], p_of)
     r["bare_span"] = (length(spans[0]), length(spans[1])) if spans else None  # By the window list alone
     r["bare_sure"], r["bare_maybe"] = None, bool(spans) and r["bare_span"][1] > frame * 1000
+    # Points with a test app before and after. Only there the pictures show what a person sees.
+    in_view = lambda state, p: any(scene["windows"][i].get("color") and analyse.covers(rect, p) for i, rect in state.items())
+    both = lambda: [p for p in scene["points"] if all(in_view(state, p) for state in ends)]
     if scene.get("eyes"):
         ends = [analyse.at(analyse.timeline(events, scene["windows"]), t) for t in (w["start"], w["end"])]
         rest = {scene["points"].index(p) for p in analyse.resting(ends, scene["points"])}
         lab = lambda c: any(max(abs(x - y) for x, y in zip(c, k)) <= 40 for k in scene["colors"]) if c else False
         if shown_colours:
             r["bare_sure"], r["bare_maybe"] = bare_by_colour(shown_colours, *(spans or ([], [])), scene["points"], rest, wall, frame,
-                                                             lab if w.get("group", "own") != "owner" else None, cover if len(rest) == len(scene["points"]) else [], w["start"], w["end"])
+                                                             lab if w.get("group", "own") != "owner" else None, solid if len(rest) == len(scene["points"]) else [], w["start"], w["end"])
+            if r["bare_sure"] is None and spans and w.get("group") == "owner" and not solid:
+                # The owner's windows are not in the pictures anyway. Without a slide the list alone decides
+                r["bare_sure"] = length([x for x in spans[0] if x[1] - x[0] > frame])
     r["slide_unsure"] = [role for role, x in r["windows"].items() if x["shown"] is not None and x["steps"] < 2 and x["shown"] - span(x["shown"])[0] > HIDES_A_SLIDE]
     # In front means this window, not just its app
     focus = scene["workspaces"][w["to"]]["focus"]
@@ -329,12 +342,14 @@ def switch(events, app_events, scene, w):
         frames = analyse.timeline(events, mine)
         base = analyse.at(frames, w["start"])
         moved = next((t for t, state in frames if t > w["start"] and state != base), None)
-        drawn = None
-        if scene.get("eyes") and shown_colours:
+        drawn, blur = None, not solid
+        if scene.get("eyes") and shown_colours and (not blur or both()):
             inside = [c for a, b, _ in cover for x, y, c in shown_colours if y > a + frame * 1.5 and x < b - frame]
             drawn = all(any(blank[i] is not None and not is_blank(k, blank[i]) for i, k in enumerate(c)) for c in inside) if inside else None
         r["cover"] = {"longest": round(max(b - a for a, b, _ in cover) * 1000), "count": len(cover), "by_colour": by_colour,
-                      "in_time": moved is None or cover[0][0] <= moved + 0.001, "drawn": drawn}
+                      "blur": blur, "drawn": drawn,
+                      # Late only if it was not there yet at the look before, when the first window had moved already
+                      "in_time": moved is None or p_of(cover[0][0], "cover") <= moved + 0.001}
     other = [elsewhere(everything, scene, w, n) for n in range(len(scene["displays"])) if n != d]
     r["other"] = [f for during, atend in other for f in during + atend] if other else None
     r["other_end"] = [f for _, atend in other for f in atend]
@@ -469,9 +484,10 @@ def switch_rows(found, title, need, hz=60):
     if listed:
         drawn = [x["drawn"] for x in listed if x["drawn"] is not None]
         longest = max(x["longest"] for x in listed)
-        rows += [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a),
-                 count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a),
-                 [f"12 Longest cover, {title}", f"{longest} ms", f"{MOST_COVER} ms", "FAIL" if longest > MOST_COVER else "pass", title]]
+        if not (found[0].get("group") == "owner" and all(x["blur"] for x in listed)):  # A blur over windows that are not in the pictures
+            rows += [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a),
+                     count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a)]
+        rows += [[f"12 Longest cover, {title}", f"{longest} ms", f"{MOST_COVER} ms", "FAIL" if longest > MOST_COVER else "pass", title]]
     # Pictures say that something lay on top, but not to the millisecond since when, so this is no judgement
     coloured = [w["cover"]["longest"] for w in found if w["cover"] and w["cover"]["by_colour"]]
     if coloured:

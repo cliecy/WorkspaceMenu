@@ -90,7 +90,47 @@ class Judging(unittest.TestCase):
         r = judged(bad + cover, SEEN)
         self.assertEqual((r["bare_sure"], r["slides"], r["first"]), (None, 0, (52, 60)))
         self.assertEqual(judged(bad + cover)["bare_span"], (0, 0))  # Without pictures the list alone says so
-        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "in_time": True, "drawn": True})
+        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "blur": False, "in_time": True, "drawn": True})
+
+    def blurred(self, steps, colours, on=10.01, off=10.3, **more):
+        """A switch under the soft style's blur. `colours`: what the four points show while it is up."""
+        cover = {"e": "cover", "d": 0, "w": 90}
+        events = [e for e in recording(steps) if e["e"] != "seen"]
+        events += [{"t": 5, "e": "seen", "d": 0, "c": more.pop("first", WALL)}, {"t": 10.02, "e": "seen", "d": 0, "c": colours}, {"t": 10.32, "e": "seen", "d": 0, "c": more.pop("last", WALL)},
+                   {"t": on, "p": on - 0.008, **cover, "on": True, "name": judge.BLUR, "layer": 2}, {"t": off, "p": off - 0.008, **cover, "on": False}]
+        return judged(events, more.pop("scene", FOUR), **more)
+
+    def test_the_owners_windows_are_judged_by_the_list(self):
+        names = lambda r: {x[0]: x for x in judge.switch_rows([{**r, "names": {}}], "g", 1)}
+        # Their windows are not in the pictures, so the wallpaper is all that shows
+        r = self.blurred(GOOD, WALL, group="owner")
+        self.assertEqual((r["bare_sure"], r["bare_maybe"], r["old_after"]), (0, False, judged(recording(GOOD))["old_after"]))
+        self.assertEqual({k for k in names(r) if k.startswith("12")}, {"12 Longest cover, g"})
+        # A real gap in the list is bare, also beneath the blur, and a short one is only possible
+        gap = [(0.02, A, OUT), (0.1, B, IN)]
+        self.assertGreater(self.blurred(gap, WALL, group="owner")["bare_sure"], 50)
+        r = self.blurred([(0.02, A, OUT), (0.034, B, IN)], WALL, group="owner")
+        self.assertEqual((r["bare_sure"], r["bare_maybe"]), (0, True))
+        # The same without any cover
+        wall = {"t": 5, "e": "seen", "d": 0, "c": WALL}
+        for scene in (FOUR, {**FOUR, "wallpaper": []}):  # Nor does it need the wallpaper
+            for steps, bare in ((GOOD, False), (gap, True)):
+                r = judged([e for e in recording(steps) if e["e"] != "seen"] + [wall], scene, group="owner")
+                self.assertEqual((r["cover"], r["bare_sure"] > 50), (None, bare))
+
+    def test_a_blur_hides_nothing(self):
+        red, blue, mixed = [[200, 0, 0]] * 4, [[0, 0, 200]] * 4, [[120, 60, 90]] * 4
+        r = self.blurred(GOOD, mixed, first=red, last=blue, group="own")
+        self.assertEqual((r["old_after"], r["bare_sure"], r["cover"]["drawn"], r["cover"]["in_time"]), (judged(recording(GOOD))["old_after"], 0, True, True))
+        r = self.blurred(GOOD, WALL, first=red, last=blue, group="own")
+        self.assertEqual((r["bare_sure"] > 0, r["cover"]["drawn"]), (True, False))
+        # From one of the owner's windows nothing can be said about what is drawn
+        owners = {**FOUR, "windows": {**FOUR["windows"], A: {**FOUR["windows"][A], "color": None}}}
+        self.assertIsNone(self.blurred(GOOD, WALL, last=blue, scene=owners, group="own")["cover"]["drawn"])
+
+    def test_a_cover_is_late_only_if_the_look_before_says_so(self):
+        for on, in_time in ((10.026, True), (10.05, False)):  # The first window moves at 10.02, a look takes 8 ms
+            self.assertEqual(self.blurred(GOOD, WALL, on=on)["cover"]["in_time"], in_time)
 
     def test_a_cover_that_comes_late_or_draws_nothing_fails(self):
         cover = [{"t": 10.05, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[0, 0, 0]]}]
