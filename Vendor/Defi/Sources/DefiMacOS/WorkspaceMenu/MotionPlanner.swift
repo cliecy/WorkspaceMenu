@@ -25,6 +25,8 @@ struct MotionPlanner {
         var focused: WindowID?
         var isLayout: Bool
         var run: Run
+        /// Front to back, all windows.
+        var order: [CGWindowID]
     }
 
     enum Outcome {
@@ -34,9 +36,9 @@ struct MotionPlanner {
         case plain(String)
     }
 
-    /// Apps whose windows never quite leave the screen, so that a cover would wait for them in vain:
-    /// iPhone Mirroring and Zoom. They do not slide in or out.
-    static let neverSlides: Set<String> = ["com.apple.ScreenContinuity", "us.zoom.xos"]
+    /// Apps whose windows never quite leave the screen: iPhone Mirroring and Zoom. What is left of them in the corner is
+    /// not drawn. They slide like others, but without a picture they are left out.
+    static let neverGone: Set<String> = ["com.apple.ScreenContinuity", "us.zoom.xos"]
 
     /// Windows from this level on lie above the overlay, so a picture would show them twice.
     static let overlayLevel = elevatedWindowDimLevel + 1
@@ -65,7 +67,10 @@ struct MotionPlanner {
             let leaves = window.role == .leaves
             if leaves { run.gone.insert(window.id) } else { run.places[window.id] = window.asked }
             if scene.hideAtOnce.contains(window.id) || layers[window.id, default: 0] >= Self.overlayLevel { continue }
-            if leaves || window.role == .arrives, Self.neverSlides.contains(window.bundleId) { continue }
+            if leaves || window.role == .arrives, Self.neverGone.contains(window.bundleId) {
+                let isInCorner = leaves && running?.ends[window.id] == nil && !area.contains(CGPoint(x: window.now.midX, y: window.now.midY))
+                if isInCorner || !hasPicture(window.id) { continue }
+            }
             guard let path = path(window, travel: travel, running: running) else { continue }
 
             // Defi draws the app's icon on a window without a picture, but only if it has an app.
@@ -120,7 +125,7 @@ struct MotionPlanner {
         let managed = scene.managed.union(scene.hideAtOnce).union(planned)
         return .slide(Slide(
             windows: windows, nativeTargets: nativeTargets, requested: requested,
-            managed: Set(managed.map(\.motion)), focused: plan.focused?.motion, isLayout: run.isLayout, run: run
+            managed: Set(managed.map(\.motion)), focused: plan.focused?.motion, isLayout: run.isLayout, run: run, order: scene.order
         ))
     }
 

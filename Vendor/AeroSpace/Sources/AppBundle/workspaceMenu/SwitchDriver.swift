@@ -343,7 +343,9 @@ final class SwitchDriver {
         }
         let ours = motion?.overlayWindows ?? []
         world.onScreen = sight.onScreen().filter { !ours.contains($0.id) }.map { .init(id: $0.id, pid: $0.pid, layer: $0.layer, frame: $0.frame) }
-        world.focused = currentFocus.live.windowOrNil?.number
+        let focus = currentFocus.live.windowOrNil
+        world.focused = focus?.number
+        if let focus, FocusOwner.shared.isToRaise(focus) { world.raised = focus.number }
         return world
     }
 

@@ -18,6 +18,8 @@ final class FakeHost: MotionHosting {
     private(set) var outcomes: [CGDirectDisplayID: [MotionPlanner.Outcome]] = [:]
     private(set) var runs: [CGDirectDisplayID: MotionPlanner.Run] = [:]
     private(set) var landed: [CGDirectDisplayID] = []
+    /// Of the pictures, front to back.
+    private var order: [CGWindowID] = []
     private(set) var cancelled: [CGDirectDisplayID?] = []
     private(set) var fullscreen: [Set<CGDirectDisplayID>] = []
     var noted: [[MotionWindow]] = []
@@ -51,9 +53,12 @@ final class FakeHost: MotionHosting {
             switch outcome {
                 case .slide(let slide):
                     runs[plan.display] = slide.run
+                    order = slide.order
                     unsafe covered.insert(plan.display)
                     answers[plan.display] = .covered
-                case .running: answers[plan.display] = .covered
+                case .running:
+                    order = scene.order
+                    answers[plan.display] = .covered
                 case .plain(let reason):
                     lift(plan.display)
                     answers[plan.display] = .plain(reason)
@@ -76,9 +81,16 @@ final class FakeHost: MotionHosting {
     var liftsAtOnce = false
     func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
     func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
+    func restack(_ scene: MotionScene) { order = scene.order }
     func displaysChanged() {}
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
+
+    /// The pictures of the last motion on this display, front to back.
+    func pictures(_ display: CGDirectDisplayID) -> [CGWindowID] {
+        let ways = ways(display)
+        return order.filter { ways[$0] != nil }
+    }
 
     /// The way of each window in the last motion on this display.
     func ways(_ display: CGDirectDisplayID) -> [CGWindowID: (from: CGRect, to: CGRect)] {
@@ -110,6 +122,12 @@ private final class SlidingMac {
     var isListBroken = false
     var isAppStuck = false
     var layers: [SwitchOwner.WindowId: Int] = [:]
+    /// Front to back. The others lie below, by their numbers.
+    var order: [SwitchOwner.WindowId] = []
+    /// What gets the keys comes to the front, but the list doesn't show it yet.
+    var isRaising = false
+    /// Where these stay although they were asked into the corner.
+    var slivers: [SwitchOwner.WindowId: CGPoint] = [:]
     var isDragging = false
     var outOfSight: Set<SwitchOwner.DisplayId> = []
     private(set) var log: [String] = []
@@ -128,7 +146,9 @@ private final class SlidingMac {
 
     var current: SwitchCover.World {
         var world = world
-        for (id, frame) in frames.sorted(by: { $0.key < $1.key }) where !isListBroken && world.windows[id]?.isClosed != true {
+        func depth(_ id: SwitchOwner.WindowId) -> Int { order.firstIndex(of: id) ?? order.count + Int(id) }
+        if isRaising { world.raised = world.focused }
+        for (id, frame) in frames.sorted(by: { depth($0.key) < depth($1.key) }) where !isListBroken && world.windows[id]?.isClosed != true {
             world.onScreen.append(.init(id: id, pid: 1, layer: layers[id] ?? 0, frame: frame))
         }
         for id in free { world.windows[id]?.isFree = true }
@@ -162,7 +182,7 @@ private final class SlidingMac {
                     log.append("hide \(id)")
                     if isAppStuck { break }
                     let old = frames[id]
-                    frames[id] = CGRect(origin: Self.corner, size: old?.size ?? .zero)
+                    frames[id] = CGRect(origin: slivers[id] ?? Self.corner, size: old?.size ?? .zero)
                     queue.append(.answered(number, .parked(from: old)))
                 case .look: queue.append(.looked(frames.mapValues { $0 }))
                 case .cover(let display, _): log.append("\(display) cover?")
@@ -891,6 +911,118 @@ struct SwitchCoverTest {
         slides.show("2")
         await slides.pass(200)
         #expect(slides.host.isCovered(1) && slides.blur.log.isEmpty)
+    }
+
+    // MARK: Which picture lies on top
+
+    /// 1 and 2 are tiles and reach into each other, 3 floats. The same with 4, 5 and 6 on the other workspace.
+    private func piled(_ order: [UInt32]) async -> SlidingMac {
+        let mac = SlidingMac(), small = CGRect(x: 100, y: 300, width: 200, height: 400)
+        for (first, workspace) in [(UInt32(1), "1"), (4, "2")] {
+            mac.add(first, workspace, CGRect(x: 0, y: 40, width: 1000, height: 960))
+            mac.add(first + 1, workspace, right)
+            mac.add(first + 2, workspace, small)
+            mac.free.insert(first + 2)
+            mac.frames[first + 2] = small // Its own place
+        }
+        await mac.start([1: "1"])
+        mac.order = order
+        return mac
+    }
+
+    /// Floating windows behind a tile, in front of one and between two, and either tile above the other.
+    @Test(arguments: [[1, 2, 3, 4, 5, 6], [3, 2, 1, 6, 5, 4], [2, 3, 1, 5, 6, 4], [6, 1, 5, 3, 4, 2]] as [[UInt32]])
+    func thePicturesLieLikeTheWindows(_ order: [UInt32]) async {
+        let mac = await piled(order)
+        mac.visible[1] = "2"
+        mac.wish()
+        await mac.pass(30)
+        #expect(mac.host.pictures(1) == order && mac.role(3) == .leaves && mac.role(6) == .arrives)
+    }
+
+    /// The list is read before macOS has raised it.
+    @Test(arguments: [4, 5, 6] as [UInt32]) func whatGetsTheKeysArrivesOnTop(_ id: UInt32) async {
+        let mac = await piled([3, 1, 2, 6, 4, 5])
+        mac.isRaising = true
+        mac.visible[1] = "2"
+        mac.wish(.window(id))
+        await mac.pass(30)
+        #expect(mac.host.pictures(1) == [id, 3, 1, 2] + [6, 4, 5].filter { $0 != id })
+    }
+
+    /// It has the keys already, so nothing raises it: a window that floats above it stays there.
+    @Test func whatHasTheKeysAlreadyStaysWhereItIs() async {
+        let mac = await piled([6, 4, 5, 1, 2, 3])
+        mac.visible[1] = "2"
+        mac.wish(.window(4))
+        await mac.pass(30)
+        #expect(mac.host.pictures(1) == [6, 4, 5, 1, 2, 3])
+    }
+
+    /// A second key or a click on the same workspace: no window moves, so there is no new motion.
+    @Test(arguments: [true, false]) func anotherOrderDuringTheSlideShowsAtOnce(_ isKey: Bool) async {
+        let mac = await piled([4, 5, 6, 1, 2, 3])
+        mac.visible[1] = "2"
+        mac.wish(.window(4))
+        await mac.pass(100)
+        let begun = mac.host.begun.count
+        #expect(mac.host.pictures(1).first == 4 && mac.host.isCovered(1))
+        if isKey {
+            mac.isRaising = true
+            mac.wish(.window(6))
+        } else {
+            mac.order = [6, 4, 5, 1, 2, 3]
+            mac.feed(.front(6))
+        }
+        #expect(mac.host.pictures(1) == [6, 4, 5, 1, 2, 3] && mac.host.begun.count == begun)
+    }
+
+    /// Whatever has changed the order meanwhile: what the pictures show at the end is what is there.
+    @Test func thePicturesEndInTheOrderOfTheWindows() async {
+        let mac = await piled([4, 5, 6, 1, 2, 3])
+        mac.host.mood = .waits
+        mac.visible[1] = "2"
+        mac.wish()
+        await mac.pass(20)
+        mac.order = [5, 6, 4, 1, 2, 3]
+        mac.host.goOn()
+        await mac.pass(400)
+        #expect(mac.host.landed == [1] && mac.host.pictures(1) == [5, 6, 4, 1, 2, 3])
+    }
+
+    @Test func aStripThatScrollsKeepsTheOrder() async {
+        let mac = SlidingMac()
+        mac.scroll("1", [1, 2, 3], to: 0)
+        await mac.start([1: "1"])
+        mac.order = [2, 3, 1]
+        mac.scroll("1", [1, 2, 3], to: 1)
+        mac.wish(.window(3))
+        await mac.pass(30)
+        #expect(mac.host.pictures(1) == [2, 3, 1])
+    }
+
+    /// iPhone Mirroring keeps a piece of its window in view. It came flying out of its corner over everything.
+    @Test(arguments: [["2"], ["3", "2"]]) func aWindowOfWhichAPieceStaysInViewArrivesWithTheOthers(_ way: [String]) async throws {
+        let mac = await piled([4, 5, 6, 1, 2, 3]), place = CGRect(x: 100, y: 300, width: 200, height: 400)
+        mac.add(7, "3", right)
+        mac.slivers[6] = CGPoint(x: 1580, y: 920)
+        mac.show("2")
+        await mac.pass(1500)
+        mac.host.lift(1)
+        await mac.pass(1500)
+        mac.show("1")
+        await mac.pass(1500)
+        mac.host.lift(1)
+        await mac.pass(1500)
+        #expect(mac.frames[6]?.origin == mac.slivers[6] && !mac.host.isCovered(1))
+        for workspace in way {
+            mac.show(workspace)
+            await mac.pass(30)
+        }
+        #expect(mac.role(6) == .arrives && mac.host.isCovered(1))
+        let path = try #require(mac.host.ways(1)[6])
+        #expect(path.from == place.offsetBy(dx: 0, dy: way.count == 1 ? height : -height) && path.to == place)
+        #expect(mac.host.pictures(1).prefix(3) == [4, 5, 6])
     }
 
     @Test func offShowsNothing() async {

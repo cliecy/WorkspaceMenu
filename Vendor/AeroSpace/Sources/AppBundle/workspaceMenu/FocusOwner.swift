@@ -359,6 +359,7 @@ final class FocusOwner {
     /// Nil is an empty workspace.
     fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
     fileprivate func isSure(of focus: Window?) -> Bool { requests.isSure(of: target(focus).window, isCommandDown: keys().isCommandDown, now: now) }
+    func isToRaise(_ window: Window) -> Bool { requests.isToRaise(target(window)) }
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
     private func holdDesktop() {
