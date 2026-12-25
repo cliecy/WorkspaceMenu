@@ -666,6 +666,18 @@ final class SwitchDriver {
         return it.seen.map { Rect($0) }
     }
 
+    /// Where it was seen last, and where it was asked to go. If it leaves the screen on its way, it can be at either.
+    func places(of id: UInt32) -> [CGRect] {
+        guard let it = state.windows[id] else { return [] }
+        let from = it.seen ?? it.ask?.from
+        let goal: CGRect? = switch it.goal {
+            case .at(let frame): frame
+            case .hidden: corners[id].map { CGRect(origin: $0.asCGPoint, size: slots[id] ?? from?.size ?? .zero) }
+            case nil: nil
+        }
+        return [from, goal].compactMap { $0 }
+    }
+
     /// Its app has made it too small to work in, and nobody has asked for that.
     func hasShrunk(_ window: Window) -> Bool {
         guard let it = state.windows[window.number], it.ask == nil, asks[window.number] == nil, it.seen?.size.isTooSmallToUse == true else { return false }

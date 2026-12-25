@@ -368,6 +368,63 @@ struct RefreshOwnerTest {
         try await bench.finish()
     }
 
+    /// A shortcut moves a window, and its tab changes at any moment after that. The next shortcut can come before the app has
+    /// said that there is a new one.
+    @Test(arguments: BenchTabs.allCases, [["layout tiling"], ["layout tiling", "workspace 2"], ["workspace 2"], ["workspace 2", "workspace 1"]])
+    func aTabThatChangesWhileItsWindowMovesTakesItsPlace(tabs: BenchTabs, commands: [String]) async throws {
+        /// How it ends, on workspace 1 and with the name of the first tab.
+        func play(changeAfter delay: Int?) async throws -> [String: String] {
+            let bench = try await makeBench([("a", "1"), ("tab", "1"), ("b", "2")])
+            bench.tabs = tabs
+            let tab = bench.windows[1]
+            bench.click(tab)
+            bench.command("layout floating")
+            try await bench.settle()
+            tab.movesItself(to: Point(x: 300, y: 200))
+            await bench.pass(500)
+            tab.benchApp.answers = .after(15)
+            bench.command(commands[0])
+            if let delay {
+                await bench.pass(delay)
+                bench.selectTab("new", insteadOf: tab)
+            }
+            for command in commands.dropFirst() {
+                await bench.pass(5)
+                bench.command(command)
+            }
+            await bench.pass(1500)
+            bench.command("workspace 1")
+            await bench.pass(1500)
+            var view = view(bench)
+            #expect(view["new"] != nil || delay == nil, "\(delay ?? 0) ms: \(view)")
+            view["tab"] = view["tab"] ?? view.removeValue(forKey: "new")
+            try await bench.finish()
+            return view
+        }
+        let end = try await play(changeAfter: nil)
+        #expect(end.keys.sorted() == ["a", "tab"])
+        for delay in stride(from: 0, through: 60, by: 4) {
+            let view = try await play(changeAfter: delay)
+            #expect(view == end, "\(delay) ms")
+        }
+    }
+
+    /// What ran in the tab has ended while its workspace was away. The next tab of the window stays on it.
+    @Test(arguments: BenchTabs.allCases) func aTabThatClosesOutOfSightStaysOnItsWorkspace(tabs: BenchTabs) async throws {
+        let bench = try await makeBench([("a", "1"), ("tab", "2"), ("b", "2")])
+        bench.tabs = tabs
+        try await bench.show("2")
+        let place = view(bench)["tab"]
+        try await bench.show("1")
+        let next = bench.selectTab("next", insteadOf: bench.windows[1])
+        bench.close(bench.windows[1])
+        let views = await views(bench)
+        #expect(views.map { $0.keys.sorted() } == [["a"]] && next.nodeWorkspace?.name == "2")
+        try await bench.show("2")
+        #expect(view(bench)["next"] == place)
+        try await bench.finish()
+    }
+
     /// It hangs, and can be read again after ten seconds. Or every call fails at once, as without the permission.
     @Test(arguments: [false, true]) func anAppThatSaysNothingKeepsItsWindows(fails: Bool) async throws {
         let bench = try await fifteenApps()

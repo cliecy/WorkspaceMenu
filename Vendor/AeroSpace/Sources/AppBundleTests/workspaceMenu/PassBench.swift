@@ -480,13 +480,23 @@ final class BenchApp: AbstractApp, @unchecked Sendable {
 
 // MARK: - Windows
 
-/// Where a window really is, over time. Tabs of one tab group share it.
+/// Which tabs of a window move when one of them is asked to. Nobody has measured what macOS does.
+enum BenchTabs: CaseIterable {
+    case together
+    /// Only the one that is asked, also if it isn't shown any more.
+    case apart
+    /// The one that is shown, whichever is asked.
+    case shown
+}
+
+/// Where a window really is, over time.
 @MainActor
 final class BenchPlace {
     private struct Move { let at: Int; let from: Rect; let to: Rect; let slide: Int }
     private var moves: [Move]
 
     fileprivate init(_ frame: Rect) { moves = [Move(at: .min / 2, from: frame, to: frame, slide: 0)] }
+    fileprivate init(_ other: BenchPlace) { moves = other.moves }
 
     /// Where it is going. An app that slides a window answers with this at once.
     var end: Rect { moves.last!.to }
@@ -517,6 +527,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     let benchApp: BenchApp
 
     @MainActor fileprivate(set) var place: BenchPlace
+    /// The tabs of one window have the same.
+    @MainActor fileprivate(set) var tabGroup = BenchTabGroup()
     /// It takes no smaller size.
     @MainActor var smallest = CGSize.zero
     @MainActor var refusesSizes = false
@@ -579,7 +591,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// The same window of the Mac as the next run of the engine finds it: `PassBench.start`.
     @MainActor fileprivate convenience init(foundAgain old: BenchWindow) {
         self.init(old.windowId.rawId, old.label, old.benchApp, frame: old.place.end)
-        (place, title, smallest) = (old.place, old.title, old.smallest)
+        (place, tabGroup, title, smallest) = (old.place, old.tabGroup, old.title, old.smallest)
         (refusesSizes, refusesPositions) = (old.refusesSizes, old.refusesPositions)
         (isBackgroundTab, kind, layer, nativeState) = (old.isBackgroundTab, old.kind, old.layer, old.nativeState)
         (isClosed, isOrderedOut) = (old.isClosed, old.isOrderedOut)
@@ -647,6 +659,8 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     }
 }
 
+final class BenchTabGroup {}
+
 /// The single Accessibility calls, as `AppWriter` makes them.
 struct BenchAx: WriterApp {
     /// How long AppKit slides a window.
@@ -684,9 +698,12 @@ struct BenchAx: WriterApp {
     }
     func raise(_ id: UInt32, limit: Duration) -> AppReply<Void> { .answer(()) } // `BenchMac.askFocus` plays that
 
+    /// The one that moves when this one is asked to.
+    @MainActor private func moving(_ window: BenchWindow) -> BenchWindow { bench.tabs == .shown ? bench.shownTab(of: window) : window }
+
     func setSize(_ id: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
         ask("size", id) { window in
-            let window = window!
+            let window = moving(window!)
             if app.takesFailure() { log(.failed(window.label)); return .refused }
             let old = window.place.end
             window.claimedSize = size
@@ -706,7 +723,7 @@ struct BenchAx: WriterApp {
 
     func setTopLeft(_ id: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void> {
         ask("position", id) { window in
-            let window = window!
+            let window = moving(window!)
             if app.takesFailure() { log(.failed(window.label)); return .refused }
             if bench.hasQuit { window.isRestored = true }
             if window.refusesPositions { log(.moved(window.label), "not really"); return .answer(()) }
@@ -852,7 +869,7 @@ final class BenchMac {
 
     fileprivate func bringToFront(_ window: BenchWindow) {
         guard !window.isClosed else { return }
-        let window = window.isBackgroundTab ? order.first { $0.place === window.place && !$0.isBackgroundTab } ?? window : window
+        let window = bench.shownTab(of: window)
         order.removeAll { $0 === window }
         order.insert(window, at: 0)
         window.benchApp.focusedWindow = window
@@ -1097,6 +1114,7 @@ final class PassBench {
     }
 
     private(set) var displays: [BenchDisplay]
+    var tabs = BenchTabs.together
     private let motion: (@MainActor (SwitchDriver) -> SwitchMotion)?
     private let gaps: Gaps
     private(set) var apps: [BenchApp] = []
@@ -1296,7 +1314,7 @@ final class PassBench {
                 let requests = FocusOwner.shared.requests
                 let focused = globalFocus.windowOrNil as? BenchWindow
                 // The user had clicked a tab that the engine takes for a new window here until it knows its group
-                let isTabFromElsewhere = focused.map { tab in places[ObjectIdentifier(tab)] == tab.nodeWorkspace && windows.contains { $0 !== tab && $0.place === tab.place && $0.isBound && $0.nodeWorkspace !== tab.nodeWorkspace } } ?? false
+                let isTabFromElsewhere = focused.map { tab in places[ObjectIdentifier(tab)] == tab.nodeWorkspace && windows.contains { $0 !== tab && $0.tabGroup === tab.tabGroup && $0.isBound && $0.nodeWorkspace !== tab.nodeWorkspace } } ?? false
                 let isBefore = requests.newest?.app != nil && !requests.isUnasked || isTabFromElsewhere && before?.window === focused
                 wish = isBefore ? before : (globalFocus.workspace.name, focused)
                 wishes = number
@@ -1599,13 +1617,19 @@ final class PassBench {
         report(window.benchApp, kAXWindowMiniaturizedNotification)
     }
 
+    fileprivate func shownTab(of window: BenchWindow) -> BenchWindow {
+        window.isBackgroundTab ? windows.first { $0.tabGroup === window.tabGroup && !$0.isBackgroundTab && !$0.isClosed } ?? window : window
+    }
+
     /// Another tab of the window's tab group shows in its place: a new one, or one that was there before.
     @discardableResult
     func selectTab(_ label: String, insteadOf old: BenchWindow) -> BenchWindow {
         let known = windows.first { $0.label == label && !$0.isClosed }
         let new = known ?? make(label, old.benchApp, nil)
         wish = nil
-        new.place = old.place
+        new.tabGroup = old.tabGroup
+        new.place = tabs == .apart ? BenchPlace(old.place) : old.place
+        if tabs == .shown { old.place = BenchPlace(old.frame) } // What is on its way goes on with the new one
         new.isBackgroundTab = false
         old.isBackgroundTab = true
         log.add(.opened(label), "in place of \(old.label)")
