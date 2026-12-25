@@ -2722,6 +2722,39 @@ import Testing
         }
     }
 
+    /// A dialog opens over the window that they are in: "Open…", for example. It floats where its app has put it and has the keys. Once it is closed the
+    /// window below has them again, and nothing has moved.
+    @Test(arguments: [1, 40, 120], [false, true]) func v7ADialogOverAWindow(_ cost: Int, _ isScrolling: Bool) {
+        for way in ["shut front", "close"] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)], displays: [.wide, .right])
+            if isScrolling { world.layouts = [1: .scrolling] }
+            on(world) { run in
+                @MainActor func tiles() -> [CGRect] { [run.window(1).shown, run.window(2).shown] }
+                run.does("click -1; wait 2000")
+                let before = tiles()
+                run.does("dialog; wait 2000")
+                run.expect(1, 4)
+                #expect(run.window(4).shown.size == CGSize(width: 520, height: 360) && tiles() == before)
+                run.does("\(way); wait 2000")
+                run.expect(1, 1)
+                #expect(tiles() == before)
+            }
+        }
+    }
+
+    /// They go to another workspace while it is open, and come back. It is there again, in front and with the keys.
+    @Test(arguments: [1, 40, 120]) func v8ADialogWaitsOnItsWorkspace(_ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait 2000; dialog; wait 2000")
+            let place = run.window(4).shown
+            run.does("workspace 2; wait 2000")
+            run.expect(2, 3)
+            run.does("workspace 1; wait 2000")
+            run.expect(1, 4)
+            #expect(run.window(4).shown == place)
+        }
+    }
+
     /// The border between two tiles in somebody's hand. Both follow it, and it stays where they let it go.
     @Test(arguments: [1, 15, 40, 70, 120], [250, -300, 40]) func e1TheBorderBetweenTwoTiles(_ cost: Int, _ way: Int) {
         for isLeftSlow in [true, false] {

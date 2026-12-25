@@ -758,6 +758,12 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         goOn()
     }
 
+    /// A dialog opens over the window that they are in. It stays where its app has put it.
+    @MainActor func opensDialog(_ window: UInt32, at frame: CGRect, isRace: Bool) {
+        opens(window, isRace: isRace)
+        if !isRace { places[window] = frame }
+    }
+
     /// An app that they have started at that moment is in front now, and has no window yet. If they have gone on since, nobody can say who is to have the
     /// keys: it may be that app, or the window that they have gone to.
     @MainActor func hasStarted(since: Micro) {
@@ -1281,14 +1287,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             find(.picture, at: since, "\(what), for \((now - since) / 1000) ms, and it is still up")
             wrongPictures[what] = (now, limit)
         }
+        // Its app may say something else (`cutsSizesFor`), but this is the size that everybody sees
         let rows = mac.displays.compactMap { RestingRow(on: $0.id) }
         for view in mac.rowViews.values.sorted(by: { $0.window < $1.window }) {
             guard let row = rows.first(where: { $0.frames[view.window] != nil }), let fake = mac.windows[view.window], fingers.row?.end != nil || fingers.row == nil else { continue }
             let frame = row.frames[view.window]!, name = "that of window \(view.window)"
             if !isAway(fake) { find(.picture, "\(name) is up at \(Self.text(view.part)), and the window itself is there at \(Self.text(fake.shown))") }
             if abs(view.frame.minX - frame.minX) > 2 || abs(view.frame.minY - frame.minY) > 2 { find(.picture, "\(name) stands at \(Self.text(view.frame)), and the row has it at \(Self.text(frame))") }
-            if abs(view.frame.width - fake.own.width) > 2 || abs(view.frame.height - fake.own.height) > 2 { find(.picture, "\(name) is \(Self.text(view.frame)), and the window is \(Int(fake.own.width))x\(Int(fake.own.height))") }
-            if abs(view.size.width - fake.own.width) > 2 || abs(view.size.height - fake.own.height) > 2 { find(.picture, "\(name) shows it \(Int(view.size.width))x\(Int(view.size.height)), and it is \(Int(fake.own.width))x\(Int(fake.own.height))") }
+            if abs(view.frame.width - fake.shown.width) > 2 || abs(view.frame.height - fake.shown.height) > 2 { find(.picture, "\(name) is \(Self.text(view.frame)), and the window is \(Int(fake.shown.width))x\(Int(fake.shown.height))") }
+            if abs(view.size.width - fake.shown.width) > 2 || abs(view.size.height - fake.shown.height) > 2 { find(.picture, "\(name) shows it \(Int(view.size.width))x\(Int(view.size.height)), and it is \(Int(fake.shown.width))x\(Int(fake.shown.height))") }
             if now - view.takenAt > 1000.ms { find(.picture, "\(name) is \((now - view.takenAt) / 1000) ms old") }
         }
     }
