@@ -1,1 +1,1 @@
-{"builds": "d1eb787", "arrivals": 20, "candidate": "d1eb787", "reference": "", "bad": "", "gate": true, "measure": false}
+{"builds": "0d51a14 d1eb787", "arrivals": 20, "candidate": "d1eb787", "reference": "0d51a14", "bad": "", "gate": true, "measure": false, "parts": "switch keys"}

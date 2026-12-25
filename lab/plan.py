@@ -26,5 +26,6 @@ print(f"arrivals={arrivals}")
 print(f"blocks={blocks}")
 print("candidate=" + (os.environ.get("CANDIDATE") or settings.get("candidate", "")).replace("/", "-"))
 print("reference=" + (os.environ.get("REFERENCE") or settings.get("reference", "")).replace("/", "-"))
+print("parts=" + settings.get("parts", ""))  # Of the gate; empty = all, else both builds run in every style
 for part in ("measure", "gate"):  # Either can be left out with false in run.json
     print(f"{part}={json.dumps(settings.get(part, True))}")

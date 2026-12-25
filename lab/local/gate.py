@@ -1522,12 +1522,17 @@ class Gate:
                 focus(c, one)  # The app before this one, so Command and Tab choose it
                 focus(a, "extra")
                 doing[0] = f"Cmd-W{' and Tab' if tab else ' of the last window'}"
+                since = clock()
                 pressed = press(*([W, TAB] if tab else [W]))
                 t.sleep(1.5)
                 if not pressed:
                     found.append(None)
                 elif not tab:
                     found.append(shown(a) + to())
+                elif t.front == self.wm:  # Command and Tab never offer it, so it took the front from the chosen one
+                    fronts = [e["pid"] for e in t.events if e["e"] == "front" and e["t"] >= since]
+                    lost = next((name(p) for p in reversed(fronts) if p in self.pids.values() and p != self.pids["extra"]), None)
+                    found.append([f"{lost} came to the front and WorkspaceMenu took it back" if lost else "WorkspaceMenu is in front, not the chosen app"])
                 elif t.front not in self.pids.values() or t.front == self.pids["extra"]:
                     self.notes.append(f"daily: Command, W and Tab chose {name(t.front)}.")
                     found.append(None)

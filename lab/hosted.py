@@ -145,6 +145,7 @@ def main():
     a.add_argument("--candidate", required=True)
     a.add_argument("--reference")
     a.add_argument("--parts", nargs="+", default=PARTS)
+    a.add_argument("--compare", action="store_true")
     a.add_argument("--styles", nargs="+", default=STYLES)
     a.add_argument("--out", type=pathlib.Path, required=True)
     a = a.parse_args()
@@ -164,7 +165,8 @@ def main():
     todo = [(f"{name}-{style}", app, style) for style in a.styles]
     if a.reference:
         name, app = a.reference.split("=", 1)
-        todo.append((name, app, None))
+        # With --compare in every style and in turn, so both builds have the same Mac under the same conditions
+        todo = [x for i, style in enumerate(a.styles) for x in (todo[i], (f"{name}-{style}", app, style))] if a.compare else [*todo, (name, app, None)]
     text, wrong, bad = [], [], 0
     for label, app, style in todo:
         print(f"\n== {label}", flush=True)

@@ -440,6 +440,8 @@ class FakeTool(gate.Tool):
                     m.go(m.windows[m.last][0])
                     m.focus[m.at] = m.last
                 self.show()
+                if code == "48" and m.takes_back and "13" in p[1]:  # The chosen app was in front for a moment
+                    self.take({"t": self.t(), "e": "front", "pid": m.wm})
         if p[0] == "say":
             app = p[1]
             mine = [w for w, v in m.windows.items() if v[2] == app]
@@ -580,7 +582,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
-        self.menus, self.no_menu = 0, False
+        self.menus, self.no_menu, self.takes_back, self.wm = 0, False, False, 1
         self.hung, self.kept, self.clings = 0, set(), False  # Windows that are closed but still known to macOS; `clings`: Cmd-W does nothing
         self.throws, self.strays, self.helds = False, None, []  # `throws`: a window that goes takes the person to the app's other one; `strays`: what the first Cmd-H shows on display 1
         self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
@@ -679,7 +681,7 @@ class FakeGate(gate.Gate):
         self.info = {"displays": self.displays, "pictures": bool(self.mac.paint), "macOS": "simulated"}
         ended = gate.subprocess.Popen(["/usr/bin/true"])
         ended.wait()
-        self.wm = ended.pid
+        self.wm = self.mac.wm = ended.pid
         self.command, self.home, self.home_window, self.keys = "/a path/aerospace", self.current(), "105" if self.mac.at == "6" else "100", set(gate.CODES)
         how = "all-monitors-outer-frame" if self.mac.crosses else "workspace"
         self.binding = {"alt-h": f"focus --boundaries {how} left", "alt-l": f"focus --boundaries {how} right", "alt-shift-h": "move left", "alt-shift-l": "move right",
@@ -891,6 +893,15 @@ class Flow(unittest.TestCase):
         self.assertIn("extra of workspace ", told[0])
         self.assertIn("extra got the key", told[0])
         self.assertIn("the workspace empty", told[-1])
+
+    def test_the_chosen_app_is_sent_back(self):
+        """Command and Tab never offer WorkspaceMenu, so in front it is a fault and not another choice."""
+        mac = Mac()
+        mac.takes_back = True
+        g, stopped, said = self.run_gate(mac, ["daily"])
+        row, = [r for r in g.rows if r[0].startswith("14 Cmd-W and Tab")]
+        self.assertEqual((row[1], row[3]), ("5 of 5", "FAIL"), said)
+        self.assertIn("came to the front and WorkspaceMenu took it back", g.faulty[-1][2])
 
     def test_hiding_through_the_menu(self):
         """Once per day, and without a menu the row stands on the keys alone."""

@@ -49,6 +49,7 @@ jobs:
       reference: ${{ steps.plan.outputs.reference }}
       measure: ${{ steps.plan.outputs.measure }}
       gate: ${{ steps.plan.outputs.gate }}
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -134,16 +135,17 @@ jobs:
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           REFERENCE: ${{ needs.plan.outputs.reference }}
+          PARTS: ${{ needs.plan.outputs.parts }}
         run: |
           app() { echo "$1=/tmp/lab/builds/$1/WorkspaceMenu.app"; }
           other=()
           if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then other=(--reference "$(app "$REFERENCE")"); fi
+          if [[ -n $PARTS ]]; then read -ra some <<<"$PARTS"; other+=(--compare --parts "${some[@]}"); fi
           mkdir -p out
-          # Requests for the front that macOS dropped, and which processes were WorkspaceMenu
-          expired='eventMessage CONTAINS "Rejecting expired request"'
-          /usr/bin/log stream --level debug --style compact --predicate "$expired" > out/expired-stream.txt 2>&1 &
+          # Requests for the front that macOS dropped, and which processes were WorkspaceMenu. Read only afterwards: a
+          # stream of the log slows the Mac down
           (while sleep 1; do pgrep -x WorkspaceMenu | sed "s/^/$(date +%T) /"; done > out/wm-pids.txt) &
-          trap 'kill $(jobs -p) 2>/dev/null || true; /usr/bin/log show --last 60m --info --debug --predicate "$expired" > out/expired.txt 2>&1 || true' EXIT
+          trap 'kill $(jobs -p) 2>/dev/null || true; /usr/bin/log show --last 90m --info --debug --predicate "eventMessage CONTAINS \"Rejecting expired request\"" > out/expired.txt 2>&1 || true' EXIT
           python3 -B lab/hosted.py --candidate "$(app "$CANDIDATE")" ${other[@]+"${other[@]}"} --out out
       - if: always()
         run: |
