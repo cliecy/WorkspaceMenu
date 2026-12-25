@@ -8,7 +8,7 @@ import Common
 // Where windows live, so a restart changes nothing and none is lost off screen (§ window places).
 //
 //  - While running, the arrangement (windows, workspaces and displays: SavedArrangement.swift) is kept on disk,
-//    written at most every few seconds. A crash leaves the latest one behind.
+//    written at most once a second. A crash leaves the latest one behind.
 //  - Before the engine starts it gets what the last run left, and puts everything back by itself (SavedPlaces.swift).
 //    After a login the apps open one by one. For a while their places stay free.
 //  - Quitting normally (Quit, ⌘Q, AppleScript, logout, SIGTERM) moves every parked window back to where it belongs,
@@ -68,7 +68,7 @@ final class WindowRecorder {
     private let queue = DispatchQueue(label: "WorkspaceMenu.WindowRecorder", qos: .utility)
 
     init(file: ArrangementFile = ArrangementFile(), boot: TimeInterval = WindowRecorder.bootTime, session: String = WindowRecorder.loginSession,
-         delay: TimeInterval = 3) {
+         delay: TimeInterval = 1) {
         self.file = file
         self.boot = boot
         self.session = session
@@ -365,7 +365,7 @@ final class WindowPlacesController {
 
     // MARK: Recording
 
-    /// Something may have changed. Called in every layout pass; the recorder looks a few seconds later.
+    /// Something may have changed. Called in every layout pass; the recorder looks a second later.
     func note() { if ready { recorder.note() } }
 
     private func capture() -> SavedArrangement? {
