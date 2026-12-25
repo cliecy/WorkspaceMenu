@@ -680,7 +680,7 @@ struct FocusBenchTest {
             bench.command("workspace 8")
             await bench.pass(pause)
             #expect(bench.mac.isDesktop)
-            bench.chooseApp(of: bench.windows[1], isHeard: false) // keys-5: the keys go to our own app
+            bench.chooseApp(of: bench.windows[1]) // keys-5: our own app has the keyboard, and hears the key itself
             try await bench.settle()
             expectEnd("1", bench, "\(pause) ms on the empty workspace")
             try await bench.finish()
@@ -840,6 +840,31 @@ struct FocusBenchTest {
                 expectEnd(back ? "1" : "3", bench, "Cmd-Tab \(pause) ms after the switch")
                 try await bench.finish()
             }
+        }
+    }
+
+    /// Both workspaces are visible, and the app on the other display comes right after a key.
+    /// By itself it changes nothing for a second. What the user does there counts at once.
+    @Test(arguments: ["by itself", "a click", "Cmd-Tab"], [100, 300, 900, 1200]) func anAppOnTheOtherDisplayRightAfterAKey(_ how: String, _ pause: Int) async throws {
+        for isVisible in how == "a click" ? [true] : [true, false] {
+            let bench = try await bench(["8", "5"], .sideBySide)
+            if isVisible { #expect(bench.displays[1].setVisibleWorkspace(Workspace.get(byName: "8"))) }
+            let chat = bench.windows[0]
+            bench.command("workspace 8")
+            try await bench.settle()
+            await bench.pass(1500)
+            bench.command("workspace 5")
+            await bench.pass(pause)
+            #expect(bench.mac.front?.label == "w5")
+            switch how {
+                case "a click": bench.click(chat)
+                case "Cmd-Tab": bench.chooseApp(of: chat)
+                default: bench.comesByItself(chat)
+            }
+            await bench.pass(400)
+            try await bench.settle()
+            expectEnd(how == "by itself" && pause < 1000 ? "5" : "8", bench, "\(how), \(pause) ms after the key, visible: \(isVisible)")
+            try await bench.finish()
         }
     }
 

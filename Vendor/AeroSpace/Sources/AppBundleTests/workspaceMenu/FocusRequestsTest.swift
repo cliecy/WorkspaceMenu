@@ -203,11 +203,31 @@ struct FocusRequestsTest {
         #expect(comes(9, 1055) == [] && report(nine, 1060) == [] && requests.newest?.state == .confirmed)
     }
 
-    /// Nobody told us why, but the user can have done it in a way that says nothing: a link, a gesture, a script.
-    @Test(arguments: [FocusRequests.Target.desktop, target(9)]) func whatComesOnceTheRequestIsThereIsFollowed(_ target: FocusRequests.Target) {
-        arrive(target, 0)
+    /// Nobody told us why. Within a second of the command that means that the user has done nothing. The time counts from when
+    /// the app came, not from when it says which window it has.
+    @Test(arguments: [FocusRequests.Target.desktop, target(9)]) func whatComesByItselfRightAfterACommandIsNotFollowed(_ target: FocusRequests.Target) {
+        for (time, answer) in [(100, 101), (999, 1300), (1001, 1002)] {
+            requests.reset()
+            arrive(target, 0)
+            _ = comes(2, time)
+            let actions = report(two, answer)
+            #expect(time < 1000 ? sends(actions) == [target.window] && follows(actions) == nil : follows(actions) == 2)
+        }
+    }
+
+    @Test(arguments: ["Command", "Option", "a click"]) func whatTheUserBringsRightAfterACommandIsFollowed(_ how: String) {
+        arrive(nine, 0)
+        if how == "a click" { _ = requests.clicked(nil, now: at(90)) } else { requests.pressed(isCommand: how == "Command") }
         _ = comes(2, 100)
         #expect(follows(report(two, 101)) == 2)
+    }
+
+    /// The user has started a program, or has swiped to a Space. No key and no click says so.
+    @Test(arguments: [true, false]) func aNewWindowOrASpaceIsFollowedRightAfterACommand(isNew: Bool) {
+        arrive(nine, 0)
+        _ = comes(2, 100)
+        let actions = requests.reported(.window(two, isElsewhere: true, isNew: isNew, hasSpace: !isNew), read: requests.nextNumber(), now: at(101))
+        #expect(follows(actions) == 2)
     }
 
     @Test func whatComesWhileTheRequestIsStillOnItsWayIsLate() {
@@ -215,8 +235,8 @@ struct FocusRequestsTest {
         _ = comes(2, 100)
         #expect(sends(report(two, 110)) == [9])
         _ = comes(9, 120); _ = report(nine, 120)
-        _ = comes(2, 200)
-        #expect(follows(report(two, 201)) == 2)
+        _ = comes(2, 1200)
+        #expect(follows(report(two, 1201)) == 2)
     }
 
     /// It was asked twice and never came. Its time is over.
@@ -808,6 +828,7 @@ struct FocusRequestsTest {
 /// The same struct behind a reference, because `#expect` can't call what changes a value.
 private final class Rules {
     private var rules = FocusRequests()
+    func reset() { rules = FocusRequests() }
     var newest: FocusRequests.Request? { rules.newest }
     var isUnasked: Bool { rules.isUnasked }
     func isInFront(_ window: OpaqueWindowId) -> Bool { rules.isInFront(window) }
