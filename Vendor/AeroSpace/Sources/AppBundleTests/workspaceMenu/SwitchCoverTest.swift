@@ -762,13 +762,13 @@ struct SwitchCoverTest {
 
     @Test func aChoiceTakesEffectAtOnce() {
         let mac = SlidingMac()
-        #expect(mac.host.enabled && mac.motion.slides && mac.blur.log == ["prepare"])
+        #expect(mac.host.enabled && mac.motion.slides && mac.blur.log == ["dismantle"], "With pictures there is no blur window")
         SwitchMotion.style = .soft
-        #expect(!mac.host.enabled && !mac.motion.slides)
+        #expect(!mac.host.enabled && !mac.motion.slides && mac.blur.log.last == "prepare")
         SwitchMotion.style = .off
         #expect(!mac.host.enabled && mac.blur.log.last == "dismantle")
         SwitchMotion.style = .slide
-        #expect(mac.host.enabled && mac.blur.log.last == "prepare")
+        #expect(mac.host.enabled && mac.blur.log.last == "dismantle")
     }
 
     @Test func noBlurWhileDraggingOrBehindAFullscreenSpaceAndNoneIsLeft() async {

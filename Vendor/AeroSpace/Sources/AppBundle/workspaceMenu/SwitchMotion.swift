@@ -63,8 +63,8 @@ final class SwitchMotion {
         if host.enabled != slides { host.enabled = slides }
         if slides { cover.noteWindows() }
         blur.end()
-        // Also for `slide`, which falls back on it
-        if Self.style == .off { blurring.dismantle() } else { blurring.prepare() }
+        // `slide` falls back on it without pictures. If only one of them is missing, `press` makes it
+        if Self.style == .off || cover.canSlide { blurring.dismantle() } else { blurring.prepare() }
     }
 }
 
