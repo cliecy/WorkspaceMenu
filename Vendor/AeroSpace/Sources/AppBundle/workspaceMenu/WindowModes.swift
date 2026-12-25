@@ -663,7 +663,9 @@ private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
     let currentlyMaximized: Bool = if hasRestoreFrame {
         // If the user manually dragged or resized the window away, treat it as no longer maximized so
         // pressing fullscreen maximizes from its new spot rather than jumping back to a stale frame.
+        // A window that takes no such size is as large as it gets.
         currentRect.map { approximatelyMatches($0, targetFrame) } ?? true
+            || SwitchDriver.shared.askedWhereItRests(window).map { approximatelyMatches(Rect($0), targetFrame) } ?? false
     } else {
         // A window already filling the workspace (e.g. Maximize all, 1-window Columns, or top-edge snap)
         // is already maximized, so toggling fullscreen should un-maximize cleanly instead of looping no-op.

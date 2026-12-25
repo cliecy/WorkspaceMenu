@@ -65,7 +65,52 @@ struct SwitchDriverTest {
         try await bench.finish()
     }
 
+    /// It takes no other size, so it only goes to the corner of the workspace. The next press brings it back.
+    @Test func aWindowWithAFixedSizeComesBackFromFullscreen() async throws {
+        let bench = try await PassBench()
+        let window = free(bench, x: 200, 200)
+        window.refusesSizes = true
+        try await bench.onePass()
+        bench.click(window)
+        let before = window.frame.cgRect
+        for _ in 0 ..< 2 {
+            bench.command("fullscreen"); try await bench.settle(); await bench.pass(3000)
+            #expect(window.frame.topLeftX == 0 && window.frame.width == 600)
+            bench.click(window); try await bench.settle(); await bench.pass(1000) // Any click has the engine look again
+            bench.command("fullscreen"); try await bench.settle(); await bench.pass(3000)
+            #expect(window.frame.cgRect == before)
+        }
+        try await bench.finish()
+    }
+
     // MARK: Free windows stay
+
+    /// Its workspace has never been shown, so nobody has seen them side by side.
+    @Test func hiddenTilesThatBecomeFreeComeOutSideBySide() async throws {
+        let bench = try await PassBench()
+        let tiles = (1 ... 3).map { bench.window("w\($0)", on: "2") }
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        for tile in tiles { tile.bindAsFloatingWindow(to: Workspace.get(byName: "2")) }
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        bench.command("workspace 2"); try await bench.settle(); await bench.pass(2000)
+        #expect(tiles.map(\.frame.topLeftX) == [0, 640, 1280])
+        try await bench.finish()
+    }
+
+    /// Its middle is on the first display, and the tall one beside it shows more of it.
+    @Test func aFreeWindowOverTheEdgeComesBackThere() async throws {
+        let bench = try await PassBench([BenchDisplay(1, "Main", 1512, 982), BenchDisplay(2, "Upright", x: 1512, y: -458, 1080, 1920)])
+        let window = free(bench, x: 1040, 500, 900, 700)
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        bench.click(window)
+        for _ in 0 ..< 2 {
+            bench.command("workspace 3"); try await bench.settle(); await bench.pass(2000)
+            bench.command("workspace 1"); try await bench.settle(); await bench.pass(2000)
+            // All of it on its own display, as every window that comes back, and so in that corner
+            #expect(window.frame.cgRect == CGRect(x: 612, y: 282, width: 900, height: 700))
+        }
+        try await bench.finish()
+    }
 
     /// Its centre is on the first display, and most of what shows of it is on the second.
     @Test func aFreeWindowAcrossTwoDisplaysStays() async throws {

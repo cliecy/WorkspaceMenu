@@ -530,7 +530,7 @@ private struct Step {
     private mutating func take(_ answer: Owner.Answer, _ number: Int) {
         // Also if the ask is over, because the window went away meanwhile: nothing else says where it was
         if answer != .moved, let id = state.windows.first(where: { $0.value.firstPark == number })?.key {
-            if case .parked(let from?) = answer, state.windows[id]!.home == nil, !isHidden(from) { state.windows[id]!.home = home(from) }
+            if case .parked(let from?) = answer, state.windows[id]!.home == nil, !isHidden(from) { state.windows[id]!.home = home(from, state.windows[id]!.display) }
             state.windows[id]!.firstPark = nil
         }
         guard let id = state.windows.first(where: { $0.value.ask?.number == number })?.key else {
@@ -553,7 +553,7 @@ private struct Step {
                 state.windows[id]!.ask!.doneAt = now
                 // Newer than any list: it may have been dragged right before. An app that always ends up a little beside
                 // its place says that one, and with it the window would creep at each visit
-                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(state.windows[id]!.asked(for: from) ?? from) }
+                if let from, !state.windows[id]!.ask!.isOnItsWay, !isHidden(from) { state.windows[id]!.home = home(state.windows[id]!.asked(for: from) ?? from, state.windows[id]!.display) }
             case .failed:
                 var window = state.windows[id]!
                 // It takes its place each time and refuses the rest. Where it is seen decides, as after any other answer
@@ -564,7 +564,7 @@ private struct Step {
                 // Nobody knows where it was, but it is still there
                 if window.ask?.goal == .hidden, window.home == nil, !(window.seen.map(isHidden) ?? false) {
                     window.isFromHome = false
-                    window.home = window.seen.flatMap(home)
+                    window.home = window.seen.flatMap { home($0, window.display) }
                 }
                 // A repeat was no try, so there is nothing to take back. Else an app that refuses each of them is asked for ever
                 if window.ask?.hasRepeated != true { window.tries = max(0, window.tries - 1) }
@@ -766,7 +766,7 @@ private struct Step {
     private mutating func see(_ window: inout Owner.Window, _ before: CGRect?) {
         let inView = window.seen.flatMap { isHidden($0) ? nil : $0 }
         if window.seen != nil, inView == nil { (window.isFromHome, window.isAdrift) = (true, false) }
-        if !window.isWanted, let inView, let place = home(inView) { window.display = place.display.id } // The one it covers
+        if !window.isWanted, let inView, let place = home(inView, nil) { window.display = place.display.id } // The one it covers
 
         if let before, let seen = window.seen, before.isAt(seen, 1, 1) {} else { window.stillSince = now }
         var isRight = false
@@ -793,7 +793,7 @@ private struct Step {
                     // Its own place stays the one it was asked for, whatever it made of it. Else each visit moves it further
                     if ask.goal == window.goal, window.rested!.isSure {
                         window.isFromHome = false
-                        if let home = home(frame) { window.moveHome(home, now) }
+                        if let home = home(frame, window.display) { window.moveHome(home, now) }
                     }
                 } else if ask.goal == .hidden, let inView, isSliver(inView) {
                     window.rests(.hidden, at: inView)
@@ -806,7 +806,7 @@ private struct Step {
             if !window.isFromHome {
                 let hasMoved = before.map { !$0.isSame(inView) } ?? true
                 // Nobody asked it to go there, so it is the user's or the app's choice
-                if hasMoved, !(window.home?.frame.isSame(inView) ?? false), let home = home(window.asked(for: inView) ?? inView) { window.moveHome(home, now) }
+                if hasMoved, !(window.home?.frame.isSame(inView) ?? false), let home = home(window.asked(for: inView) ?? inView, window.display) { window.moveHome(home, now) }
                 window.goal = goal(window)
                 if window.goal != nil, window.goal != .hidden, !isReached(window), before != nil, hasMoved {
                     window.isAdrift = true
@@ -823,12 +823,18 @@ private struct Step {
         }
     }
 
-    private func home(_ frame: CGRect) -> Owner.Home? {
+    /// A window that hangs over the edge belongs where its middle is, as in the plan, although more of it may show on a taller
+    /// display beside it. Without its own display it is about what it covers, and there the largest part counts.
+    private func home(_ frame: CGRect, _ own: Owner.DisplayId?) -> Owner.Home? {
         func shared(_ stage: Owner.Stage) -> CGFloat {
             let part = stage.display.area.intersection(frame)
             return part.isNull ? 0 : part.width * part.height
         }
-        return state.stages.max { shared($0) < shared($1) }.map { Owner.Home(frame: frame, display: $0.display) }
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        let its = own.flatMap { own in
+            state.stages.first { $0.display.area.contains(middle) } ?? state.stages.first { $0.display.id == own && shared($0) > 0 }
+        }
+        return (its ?? state.stages.max { shared($0) < shared($1) }).map { Owner.Home(frame: frame, display: $0.display) }
     }
 
     /// At its goal, or at what it made of it.
@@ -990,6 +996,7 @@ private struct Step {
         state.isFocusOpen = true
         state.lastNumber += 1
         let from: Owner.Echo.From = if case .window(let id) = focus.target, let app = state.windows[id]?.app { .app(app) } else { .desktop }
+        state.echoes.removeAll { now > $0.until }
         state.echoes.append(Owner.Echo(from: from, until: now + Limit.echo))
         actions.append(.focus(focus.target, number: state.lastNumber))
     }

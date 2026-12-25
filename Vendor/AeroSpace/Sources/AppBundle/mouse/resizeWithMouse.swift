@@ -32,7 +32,11 @@ func windowResized(_ window: Window?, of pid: pid_t, _ notif: String) async thro
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    if currentlyManipulatedWithMouseWindowId != nil {
+    let held = currentlyManipulatedWithMouseWindowId
+    // WorkspaceMenu: a slow app has not said yet that its window was moved, or only the beginning
+    let inHand = held.flatMap { id in Window.all.first { $0.windowId == id } } ?? globalFocus.windowOrNil
+    let isCarried = TrayMenuModel.shared.isEnabled && inHand.map(carriesToItsDisplay) ?? false
+    if held != nil || isCarried {
         currentlyManipulatedWithMouseWindowId = nil
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()

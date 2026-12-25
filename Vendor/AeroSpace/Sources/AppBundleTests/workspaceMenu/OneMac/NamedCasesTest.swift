@@ -338,6 +338,27 @@ import Testing
         }
     }
 
+    /// 14 in the judge's second list: the slow app says where its window is when the next workspace is there already.
+    @Test(arguments: ["workspace 2", "tab 1"], [1, 70, 120]) func j14ADraggedWindowStaysOnItsWorkspace(_ next: String, _ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 1)])) { run in
+            run.does("drag -1 200 100; \(next); wait 2500")
+            #expect(run.home(of: 1) == "1")
+            run.expect(2, 2)
+            run.does("workspace 1; wait 2000")
+            #expect(run.window(1).shown == free.offsetBy(dx: 200, dy: 100))
+        }
+    }
+
+    /// In one quick move to the other display, let go at once, and the app is slow to say where it is.
+    @Test(arguments: [1, 15, 40, 70, 120]) func p1AQuickDragToTheOtherDisplayStays(_ cost: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1, free), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("drag -1 1900 60; wait 2500")
+            #expect(run.home(of: 1) == "3" && run.window(1).shown == free.offsetBy(dx: 1900, dy: 60))
+            run.does("drag -1 -1900 -60; wait 2500")
+            #expect(run.home(of: 1) == "1" && run.window(1).shown == free)
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in
@@ -512,6 +533,18 @@ import Testing
             let written = run.positions
             run.does("mission 1500; wait 1500")
             #expect(run.positions == written)
+        }
+    }
+
+    /// 18 in the judge's second list: it goes to the Dock, closes, or its app takes it off the screen while everything is small.
+    @Test(arguments: ["minimise -2", "shut -2", "hide 1", "minimise -1"]) func j18TheEngineRestsAfterMissionControl(_ step: String) {
+        on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 1)])) { run in
+            run.does("workspace 1; wait 1000") // A look at rest, so that their sizes are known
+            run.judge.disturbs()
+            run.mac.beginsMissionControl()
+            run.does("wait 400; workspace 1; wait 100; \(step); wait 700")
+            run.mac.endsMissionControl()
+            run.does("wait 3000")
         }
     }
 

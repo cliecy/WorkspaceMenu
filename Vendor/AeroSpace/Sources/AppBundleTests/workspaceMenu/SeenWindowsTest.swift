@@ -322,6 +322,31 @@ struct SeenWindowsTest {
         #expect(sight.look(at: ids).seenOrNil?.isProven == true)
     }
 
+    /// To the Dock, or behind a native fullscreen Space, while everything is small. Nobody asks for its size any more, and
+    /// the looks end.
+    @Test func aSmallWindowThatLeavesTheScreenIsNoSuspect() {
+        let server = FakeServer([5: left, 7: right])
+        let sight = WindowSight(from: server.source)
+        _ = sight.lookAtAll()
+        for id in [5, 7] as [UInt32] { server[id]?.frame.size = CGSize(width: 376, height: 471) }
+        _ = sight.look(at: [5, 7])
+        server.now += .milliseconds(310)
+        _ = sight.look(at: [5, 7])
+        #expect(sight.sizesToAsk == [5, 7])
+        sight.appSays(5, left.size)
+        for id in [5, 7] as [UInt32] { server[id]?.isOnScreen = false }
+        _ = sight.look(at: [5, 7])
+        #expect(!sight.hasSuspects)
+        server.now += .seconds(3)
+        #expect(sight.look(at: [5, 7]).seenOrNil?[5] == .offScreen && sight.sizesToAsk == [])
+        // One that has closed, and that nobody asks for since
+        for id in [5, 7] as [UInt32] { server[id]?.isOnScreen = true }
+        _ = sight.look(at: [5, 7])
+        #expect(sight.hasSuspects)
+        sight.keepSuspects(among: [])
+        #expect(!sight.hasSuspects)
+    }
+
     @Test func aWindowOfOnePointIsNoSign() {
         let server = FakeServer([5: left])
         let sight = WindowSight(from: server.source)
