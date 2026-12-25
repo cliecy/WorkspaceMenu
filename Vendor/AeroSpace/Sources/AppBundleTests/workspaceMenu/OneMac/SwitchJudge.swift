@@ -99,10 +99,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var homes: [UInt32: String] = [:]
     private var shown: [UInt32: String] = [:]
     private var display: [String: UInt32] = [:]
-    private var current = ""
+    private var current = "" { didSet { if current != oldValue { tellWish() } } }
     /// Nil: nobody can say.
     private var previous: String?
-    private var keys = Keys.open
+    private var keys = Keys.open { didSet { if keys != oldValue { tellWish() } } }
+    private func tellWish() { mac.trace.add("  the person wants workspace \(current), was on \(previous ?? "any") before, keys: \(keys)") }
     /// Displays have changed, so the program may have moved whole workspaces.
     private var isRearranged = false
     /// While it was paused the program followed nobody. Now it begins where macOS is.
@@ -167,11 +168,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             for window in workspace.allLeafWindowsRecursive { homes[window.number] = workspace.name }
         }
         shown = Dictionary(globalUnsortedMonitorInfos.map { (UInt32($0.monitorAppKitNsScreenScreensId), $0.visibleWorkspace.name) }) { $1 }
-        current = globalFocus.workspace.name
+        adoptWorkspace()
         keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop
         // If macOS has another one, that is found once, and the person goes on from there
         if let key = mac.keyWindow?.id, homes[key] != nil { keys = .window(key) }
         (isRearranged, isJustResumed, isAnyonesGuess, isOtherDisplayOpen) = (false, false, false, false)
+    }
+
+    /// Only the engine can say which one it is. Then nobody can say which one was before it.
+    @MainActor private func adoptWorkspace() {
+        let workspace = globalFocus.workspace.name
+        if workspace != current { previous = nil }
+        current = workspace
     }
 
     @MainActor private static func display(of workspace: Workspace) -> UInt32 { UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) }
@@ -231,7 +239,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
     @MainActor private func willRun(_ raw: String) {
         guard keys == .open || keys == .other, !raw.hasPrefix("list-"), case .command(raw)? = acts.first?.what else { return }
-        if isRearranged || isJustResumed { current = globalFocus.workspace.name }
+        if isRearranged || isJustResumed { adoptWorkspace() }
         if globalFocus.workspace.name == current { (keys, wantedSince, hadKeys, takenAt) = (keys(of: globalFocus.windowOrNil?.number), mac.clock.now, false, nil) }
     }
 
@@ -1206,10 +1214,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
         if !globalFocus.workspace.isVisible { find(.shown, "workspace \(globalFocus.workspace.name) has the focus and is not shown") }
         // Later pieces begin from what is, so that one fault is found once
-        let workspace = current, isElsewhere = keys == .other && isRight == true
+        let isElsewhere = keys == .other && isRight == true
         learn()
         if isElsewhere { keys = .other }
-        if current != workspace { previous = nil }
         takenAt = nil
         hadKeys = isRight ?? false
     }
