@@ -390,8 +390,6 @@ final class MotionStart: Sendable {
         if running { stage.noteWindows(windows) }
     }
 
-    public nonisolated func noteInput(click: Bool) { stage.noteInput() }
-
     public var overlayWindows: Set<CGWindowID> { stage.overlayWindows }
 
     public func health() -> MotionHealth {
