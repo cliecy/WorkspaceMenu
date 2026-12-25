@@ -93,6 +93,8 @@ struct Scenario {
     var perWorkspace = false
     /// The first window of the selected workspace is maximized and covers the others.
     var maximized = false
+    /// Workspace 1 scrolls. Older checkouts don't know the key and show its layout before.
+    var scrolling = false
 }
 
 let scenarios: [Scenario] = [
@@ -116,12 +118,16 @@ let scenarios: [Scenario] = [
     Scenario(name: "keep-empty", dark: false, unified: true, selected: "4", perWorkspace: true),
     Scenario(name: "keep-570", dark: false, unified: true, selected: nil, width: 570, perWorkspace: true),
     Scenario(name: "keep-720", dark: false, unified: true, selected: nil, width: 720, windowCount: 5, perWorkspace: true),
+    Scenario(name: "keep-scrolling", dark: false, unified: true, selected: nil, windowCount: 5, perWorkspace: true, scrolling: true),
+    Scenario(name: "keep-scrolling-zh-dark", dark: true, unified: true, selected: nil, chinese: true, windowCount: 5, perWorkspace: true, scrolling: true),
     Scenario(name: "keep-720-dark", dark: true, unified: true, selected: nil, width: 720, windowCount: 2, perWorkspace: true),
 ]
 
 @MainActor
 func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> AppModel {
-    defaults.set(Data((scenario.perWorkspace ? unifiedSettings : mockSettings).utf8), forKey: "workspaceMenu.windowModes")
+    let settings = scenario.perWorkspace ? unifiedSettings : mockSettings
+    let scrolls = settings.replacingOccurrences(of: #""1":{"#, with: #""1":{"scrolling":true,"#)
+    defaults.set(Data((scenario.scrolling ? scrolls : settings).utf8), forKey: "workspaceMenu.windowModes")
     defaults.set(scenario.unified, forKey: "workspaceMenu.unifiedMode")
     defaults.set(scenario.chinese ? "zh-Hans" : "en", forKey: "workspaceMenu.language")
     AppLanguage.current = scenario.chinese ? .chinese : .english
@@ -139,6 +145,11 @@ func makeModel(_ scenario: Scenario, defaults: UserDefaults, folder: URL) -> App
         spaces[index].apps = spaces[index].windows.map(\.app)
         spaces[index].pids = spaces[index].windows.map(\.pid)
     }
+    #if WINDOWS_ASIDE
+    if scenario.scrolling, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
+        spaces[index].aside = WindowsAside(left: 1, right: 2)
+    }
+    #endif
     #if MAXIMIZED_HINT
     if scenario.maximized, let index = spaces.firstIndex(where: { $0.name == (scenario.selected ?? "1") }) {
         let window = spaces[index].windows[0]

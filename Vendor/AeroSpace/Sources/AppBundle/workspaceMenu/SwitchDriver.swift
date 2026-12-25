@@ -281,7 +281,8 @@ final class SwitchDriver {
                 let place = size.map { SwitchOwner.Place.frame(CGRect(origin: out.topLeft.asCGPoint, size: $0)) }
                 return SwitchOwner.Shown(window: out.window.number, app: out.window.app.pid, place: place ?? .ownPlace)
             }
-            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id))
+            scenes[display.id] = SwitchOwner.Scene(workspace: workspace.name, windows: placed + staying + out, isOutOfSight: covered.contains(display.id),
+                                                         strip: display.strip)
         }
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
@@ -330,6 +331,8 @@ final class SwitchDriver {
             away.remove(id)
             sentAway.remove(id)
         }
+        let known = Set(windows.values.map(\.windowId.rawId))
+        smallestSizes = smallestSizes.filter { known.contains($0.key) }
         answeredAt = answeredAt.filter { windows[$0.key] != nil }
         let unseen = windows.filter { id, window in state.windows[id]?.seen == nil && window.nodeWorkspace != nil && !window.inNativeSpace }
         if !state.hasLooked || !unseen.isEmpty { look(also: Set(unseen.keys)) }
@@ -450,13 +453,57 @@ final class SwitchDriver {
             case .ended(let end, let before):
                 requests[pid]?[news.number] = nil
                 switch end {
-                    case .taken where state.windows[request.window]?.ask?.goal == .hidden: tell(.answered(request.number, .parked(from: before)))
-                    case .taken(let frame): tell(.answered(request.number, frame.map { .took($0) } ?? .done))
+                    case .taken(let frame):
+                        noteSize(request.window, frame?.size)
+                        let isHidden = state.windows[request.window]?.ask?.goal == .hidden
+                        tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
                     case .failed, .withdrawn, .gone: tell(.answered(request.number, .failed))
                     // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
                     case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
         }
+    }
+
+    /// What an app made of the size its window was asked for, if it is a larger one. The writer has asked twice.
+    private var refusals: [UInt32: CGSize] = [:]
+
+    private func noteSize(_ id: UInt32, _ answer: CGSize?) {
+        guard let answer, let slot = slotSize(id) else { return }
+        let isWider = answer.width > slot.width + Self.width, isHigher = answer.height > slot.height + Self.height
+        refusals[id] = isWider || isHigher ? CGSize(width: isWider ? answer.width : 0, height: isHigher ? answer.height : 0) : nil
+        if refusals[id] != nil { lookAfterEcho() }
+    }
+
+    /// The size a tile was asked for. Some apps snap to whole lines, so a small difference says nothing.
+    private static let width: CGFloat = 3, height: CGFloat = 12
+    private func slotSize(_ id: UInt32) -> CGSize? {
+        guard windows[id]?.parent is TilingContainer else { return nil }
+        if case .at(let frame) = state.windows[id]?.goal { return frame.size }
+        return slots[id]
+    }
+
+    /// The app may only have been late. If its window still has that size when everything has calmed down, it is the smallest
+    /// it takes, and a scrolling workspace makes room for it.
+    private func learnSmallestSizes() {
+        var hasLearned = false
+        for (id, refused) in refusals {
+            guard let window = windows[id] else { refusals[id] = nil; continue }
+            guard state.windows[id]?.ask == nil, answeredAt[id].map({ now - $0 >= Self.echo }) ?? true, let seen = state.windows[id]?.seen?.size else { continue }
+            refusals[id] = nil
+            var smallest = smallestSizes[window.windowId.rawId] ?? .zero
+            if refused.width > 0, abs(seen.width - refused.width) <= 1 { smallest.width = refused.width }
+            if refused.height > 0, abs(seen.height - refused.height) <= 1 { smallest.height = refused.height }
+            if smallest == .zero || smallest == smallestSizes[window.windowId.rawId] { continue }
+            smallestSizes[window.windowId.rawId] = smallest
+            hasLearned = hasLearned || window.scrollingWorkspace != nil
+        }
+        // It takes a smaller one after all
+        for (id, window) in windows {
+            guard let smallest = smallestSizes[window.windowId.rawId], let seen = state.windows[id]?.seen?.size else { continue }
+            let new = CGSize(width: seen.width < smallest.width - 1 ? 0 : smallest.width, height: seen.height < smallest.height - 1 ? 0 : smallest.height)
+            if new != smallest { smallestSizes[window.windowId.rawId] = new == .zero ? nil : new }
+        }
+        if hasLearned { RefreshOwner.shared.request(.layout, .globalObserver("smallest size")) }
     }
 
     /// The app has ended, or isn't managed any more.
@@ -467,15 +514,18 @@ final class SwitchDriver {
         let id = window.number
         if state.windows[id]?.ask != nil { return true }
         guard let until = answeredAt[id].map({ $0 + Self.echo }), now < until else { return false }
-        // Most likely. If somebody else moved it right after us, one more look says so
-        if echoLook == nil {
-            echoLook = Task.startUnstructured { @MainActor in
-                await EngineTime.current.sleep(until)
-                self.echoLook = nil
-                self.lookSoon()
-            }
-        }
+        lookAfterEcho() // Most likely. If somebody else moved it right after us, one more look says so
         return true
+    }
+
+    private func lookAfterEcho() {
+        guard echoLook == nil else { return }
+        let until = now + Self.echo
+        echoLook = Task.startUnstructured { @MainActor in
+            await EngineTime.current.sleep(until)
+            self.echoLook = nil
+            self.lookSoon()
+        }
     }
 
     // MARK: Looking
@@ -563,6 +613,7 @@ final class SwitchDriver {
             }
         }
         tell(.looked(frames))
+        learnSmallestSizes()
         endAsks()
         let usable = displays.map { Rect($0.area) }
         for id in sentAway {
@@ -651,6 +702,7 @@ final class SwitchDriver {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
         (sizedFor[old], sizedFor[new]) = (nil, nil)
+        refusals[old] = nil
         (askNumbers[new], carriedOut[new]) = (askNumbers[old], carriedOut[old])
         (askNumbers[old], carriedOut[old]) = (nil, nil)
         away.remove(new)

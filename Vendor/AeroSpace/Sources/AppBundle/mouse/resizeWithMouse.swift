@@ -34,6 +34,7 @@ func resetManipulatedWithMouseIfPossible() async throws {
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
         }
+        releaseEdge() // WorkspaceMenu
         // WorkspaceMenu: the user let go, so the windows go to their places at once
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         Task.startUnstructured { @MainActor in try await runLightSession(.resetManipulatedWithMouse, token) {} }
@@ -56,6 +57,10 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
             guard let rect = try await window.getAxRect(.cancellable) else { return }
             noAwait {
                 guard isLeftMouseButtonDown else { return } // The mouse was released while we were awaiting. The drag is already finished
+                if let workspace = window.scrollingWorkspace { // WorkspaceMenu
+                    currentlyManipulatedWithMouseWindowId = window.windowId
+                    return dragEdge(of: window, to: rect.cgRect, in: workspace)
+                }
                 guard let lastAppliedLayoutRect = window.lastAppliedLayoutPhysicalRect else { return }
                 let (lParent, lOwnIndex, _) = window.closestParent(hasInhabitedChildrenInDirection: .left, withLayout: .tiles) ?? (nil, nil, nil)
                 let (dParent, dOwnIndex, _) = window.closestParent(hasInhabitedChildrenInDirection: .down, withLayout: .tiles) ?? (nil, nil, nil)

@@ -1,0 +1,272 @@
+@testable import AppBundle
+import AppKit
+import Common
+import Strip
+import Testing
+
+// WorkspaceMenu: a scrolling workspace on the screen (`FramePlan`, `SwitchDriver`), with the bench's apps and displays.
+@MainActor
+@Suite(.serializedGlobally)
+struct ScrollingScreenTest {
+    private func bench(_ displays: [BenchDisplay] = .one, windows: [String] = ["a", "b", "c", "d"]) async throws -> PassBench {
+        let bench = try await PassBench(displays)
+        bench.refreshesFollow = true
+        scroll(["1", "11"])
+        for label in windows { bench.window(label, on: "1") }
+        try await bench.onePass()
+        return bench
+    }
+
+    private func scroll(_ names: [String]) {
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: Dictionary(uniqueKeysWithValues: names.map { ($0, .scrolling) }))
+    }
+
+    private func places(_ bench: PassBench, _ name: String = "1") -> [UInt64: StripPlacement] {
+        let ws = Workspace.get(byName: name)
+        return Dictionary(uniqueKeysWithValues: strips[name]!.strip.placements(on: ws.stripScreen).map { ($0.window, $0) })
+    }
+
+    /// What is wrong with the windows of a scrolling workspace that is shown.
+    private func faults(_ bench: PassBench, _ name: String = "1") -> [String] {
+        let places = places(bench, name)
+        return Workspace.get(byName: name).rootTilingContainer.allLeafWindowsRecursive.compactMap { $0 as? BenchWindow }.compactMap { window in
+            guard let place = places[window.windowId.rawId] else { return "\(window) has no place" }
+            if place.isParked { return window.isInCorner ? nil : "\(window) is at \(window.frame), but out of view" }
+            let (is_, wanted) = (window.frame.cgRect, place.stripFrame)
+            let isThere = abs(is_.minX - wanted.minX) <= 1 && abs(is_.minY - wanted.minY) <= 1 && abs(is_.width - wanted.width) <= 1 && abs(is_.height - wanted.height) <= 1
+            return isThere ? nil : "\(window) is at \(is_), not \(wanted)"
+        }
+    }
+
+    private func inSight(_ bench: PassBench) -> [String] { bench.windows.filter { !$0.isInCorner }.map(\.label) }
+
+    @Test func theFocusedColumnIsAlwaysOnScreen() async throws {
+        let bench = try await bench()
+        for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
+            bench.command(command)
+            try await bench.settle()
+            #expect(faults(bench) == [], "after \(command)")
+            #expect((globalFocus.windowOrNil as? BenchWindow)?.isInCorner == false)
+            #expect(inSight(bench).count == 2)
+            // What the panel says: the ones before and after those in view
+            let first = bench.windows.firstIndex { !$0.isInCorner }!, aside = workspaceMenuWindowsAside()["1"]
+            #expect(aside?.left == first && aside?.right == 2 - first)
+        }
+        bench.pause()
+        try await bench.settle()
+        #expect(workspaceMenuWindowsAside().isEmpty)
+        try await bench.finish()
+    }
+
+    /// The other columns follow the edge while it is dragged, nobody writes to the window under the mouse, and in the end
+    /// every column is in its place.
+    @Test func theOthersFollowADraggedEdge() async throws {
+        let bench = try await bench()
+        let window = bench["c"], ws = Workspace.get(byName: "1")
+        for command in ["focus left", "focus left", "focus right"] { bench.command(command); try await bench.settle() } // b and c are in view
+        bench.forgetAsked()
+        var frame = window.frame.cgRect
+        let right = frame.maxX
+        for _ in 0 ..< 10 {
+            frame = CGRect(x: frame.minX - 15, y: frame.minY, width: frame.width + 15, height: frame.height)
+            let now = frame
+            window.movesItself(to: Point(x: now.minX, y: now.minY))
+            window.resizesItself(to: now.size)
+            bench.session("drag") {
+                currentlyManipulatedWithMouseWindowId = window.windowId
+                dragEdge(of: window, to: now, in: ws)
+            }
+            try await bench.settle()
+            #expect(abs(bench["b"].frame.maxX - now.minX) <= 1)
+        }
+        #expect(window.asked.size == nil && window.asked.topLeft == nil)
+        currentlyManipulatedWithMouseWindowId = nil
+        releaseEdge()
+        bench.session("let go") {}
+        try await bench.settle()
+        #expect(faults(bench) == [] && abs(window.frame.maxX - right) <= 1)
+        try await bench.finish()
+    }
+
+    /// Nothing moves when nothing has changed, and a parked column is not asked again and again.
+    @Test func anotherPassAsksNobody() async throws {
+        let bench = try await bench()
+        bench.forgetAsked()
+        try await bench.onePass()
+        #expect(bench.windows.allSatisfy { $0.asked.topLeft == nil && $0.asked.size == nil }, "\(bench.windows.map { "\($0) \($0.asked)" }) \(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// Pictures of the columns slide by what the strip scrolls. A wider column that scrolls nothing has none.
+    @Test func theStripSlidesWhenItScrolls() async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
+        SwitchMotion.style = nil
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
+        host.liftsAtOnce = true
+        bench.refreshesFollow = true
+        scroll(["1"])
+        for label in ["a", "b", "c", "d"] { bench.window(label, on: "1") }
+        try await bench.onePass()
+        await bench.pass(3000) // Not right after the displays have changed
+        #expect(!blur.log.contains { $0.hasPrefix("press") }, "\(blur.log)")
+        blur.log = []
+        let start = host.begun.count, old = places(bench)
+        for _ in 0 ..< 2 {
+            bench.command("focus left")
+            try await bench.settle()
+        }
+        #expect(host.begun.count == start + 1) // The first one only moves the focus, the second scrolls
+        let plan = try #require(host.begun.last?.first), new = places(bench)
+        for window in bench.windows {
+            let id = window.windowId.rawId
+            let role = plan.windows.first { $0.id == window.number }?.role
+            switch (old[id]!.isParked, new[id]!.isParked) {
+                case (true, true): #expect(role == nil)
+                case (true, false): #expect(role == .arrives)
+                case (false, true): #expect(role == .leaves)
+                case (false, false): #expect(role == .moves)
+            }
+        }
+        guard case .strip(let travel) = plan.kind else { Issue.record("\(plan.kind)"); return }
+        let shift = new[bench["b"].windowId.rawId]!.stripFrame.minX - old[bench["b"].windowId.rawId]!.stripFrame.minX
+        #expect(travel.dy == 0 && abs(travel.dx - shift) <= 1 && shift > 100)
+        #expect(!host.isCovered(1) && blur.log.isEmpty && faults(bench) == [])
+        try await bench.finish()
+    }
+
+    @Test func aSwitchHidesAllAndBringsTheSameBack() async throws {
+        let bench = try await bench()
+        bench.command("focus left")
+        try await bench.settle()
+        let before = bench.windows.map(\.frame.cgRect)
+        try await bench.show("2")
+        #expect(inSight(bench) == [])
+        try await bench.show("1")
+        #expect(bench.windows.map(\.frame.cgRect) == before)
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// The engine lets go: every column is in sight, and as it was once it takes over again.
+    @Test func pauseAndQuitBringEveryColumnBack() async throws {
+        for quits in [false, true] {
+            for displays in [[BenchDisplay].one, .sideBySide, .wideAndTall, .dock(.left)] {
+                let bench = try await bench(displays)
+                if quits { bench.quit() } else {
+                    bench.pause()
+                    try await bench.settle()
+                }
+                for window in bench.windows {
+                    let own = displays[0].visibleRect.cgRect.insetBy(dx: -1, dy: -1)
+                    #expect(own.contains(window.frame.cgRect), "\(quits ? "quit" : "pause"): \(window) is at \(window.frame)")
+                }
+                if !quits {
+                    bench.resume()
+                    try await bench.settle()
+                    #expect(faults(bench) == [])
+                }
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// A window that opened or closed while paused is not in the strip yet.
+    @Test func whatCameAndWentWhilePausedIsShownToo() async throws {
+        let bench = try await bench()
+        bench.pause()
+        try await bench.settle()
+        bench.close(bench["b"])
+        bench.open("e")
+        try await bench.settle()
+        #expect(inSight(bench).contains("e"))
+        bench.resume()
+        try await bench.settle()
+        #expect(faults(bench) == [])
+        assertEquals(places(bench).count, 4)
+        try await bench.finish()
+    }
+
+    /// With a neighbour display, a column goes to the corner instead of onto it.
+    @Test func nothingStandsOnTheNeighbourDisplay() async throws {
+        let bench = try await bench(.sideBySide)
+        for command in ["focus left", "focus left", "focus left", "focus right", "focus right", "focus right"] {
+            bench.command(command)
+            try await bench.settle()
+            for window in bench.windows where !window.isInCorner {
+                #expect(!window.frame.cgRect.intersects(bench.displays[1].rect.cgRect.insetBy(dx: 2, dy: 2)), "\(command): \(window) \(window.frame)")
+            }
+            #expect(faults(bench) == [])
+        }
+        try await bench.finish()
+    }
+
+    @Test func aWindowThatStaysWiderGetsAWiderColumn() async throws {
+        let bench = try await bench(windows: ["a", "b", "c"])
+        bench["b"].smallest = CGSize(width: 1100, height: 0)
+        bench.command("balance-sizes")
+        for command in ["focus left", "resize width -50"] {
+            bench.command(command)
+            try await bench.settle()
+        }
+        #expect(smallestSizes[bench["b"].windowId.rawId]?.width == 1100)
+        #expect(faults(bench) == [])
+        #expect(places(bench)[bench["b"].windowId.rawId]?.stripFrame.width == 1100)
+        try await bench.finish()
+    }
+
+    /// An app that answers late still has its old size for a while. That is no smallest size.
+    @Test func aLateAppHasNoSmallestSize() async throws {
+        let bench = try await bench()
+        bench["a"].benchApp.answers = .after(200)
+        bench.command("focus left"); bench.command("focus left"); bench.command("focus left")
+        bench.command("resize width -200")
+        try await bench.settle()
+        #expect(smallestSizes[bench["a"].windowId.rawId] == nil)
+        #expect(faults(bench) == [])
+        try await bench.finish()
+    }
+
+    /// Whatever the user does and in whatever order, the windows end where the strip says.
+    @Test func afterRandomChangesEveryColumnIsInItsPlace() async throws {
+        let seed = ProcessInfo.processInfo.environment["WM_STRIP_SEED"].flatMap { UInt64($0) } ?? UInt64.random(in: 0 ... 999_999_999)
+        print("ScrollingScreenTest: WM_STRIP_SEED=\(seed)")
+        let commands = [
+            "focus left", "focus right", "focus left", "focus right", "focus up", "focus down", "move left", "move right", "join-with left", "join-with right",
+            "resize width +150", "resize width -150", "resize height +80", "fullscreen", "balance-sizes", "swap left", "swap right", "workspace 1",
+            "workspace 2", "workspace 11", "move-node-to-workspace 11", "move-node-to-workspace --focus-follows-window 1", "layout floating tiling",
+            "focus-monitor --wrap-around next", "flatten-workspace-tree",
+        ]
+        var parked = 0, checked = 0
+        let only = ProcessInfo.processInfo.environment["WM_STRIP_ONLY"].flatMap { UInt64($0) }
+        for sequence in 0 ..< UInt64(60) where only == nil || only == sequence {
+            var random = BenchRandom(seed: seed &+ sequence)
+            let bench = try await bench(random.pick([.one, .sideBySide, .wideAndTall, .portrait]))
+            var next = 0, log: [String] = []
+            func act(_ what: String, _ body: () async throws -> Void) async throws { log.append(what); try await body() }
+            for step in 0 ..< 25 {
+                switch random.number(0 ... 14) {
+                    case 0: next += 1; try await act("open w\(next)") { bench.open("w\(next)") }
+                    case 1:
+                        let open = bench.windows.filter { !$0.isClosed }
+                        if !open.isEmpty { let window = random.pick(open); try await act("close \(window)") { bench.close(window) } }
+                    case 2: try await act("pause and resume") { bench.pause(); try await bench.settle(); bench.resume() }
+                    case 3: try await act("click") {
+                        let shown = bench.windows.filter { !$0.isClosed && $0.isBound && !$0.isInCorner }
+                        if !shown.isEmpty { bench.click(random.pick(shown)) }
+                    }
+                    default: let raw = random.pick(commands); try await act(raw) { bench.command(raw) }
+                }
+                if random.number(0 ... 2) == 0 { continue } // The next one comes at once
+                try await bench.settle()
+                for name in ["1", "11"] where Workspace.get(byName: name).isVisible && strips[name]?.strip.isEmpty == false {
+                    let faults = faults(bench, name)
+                    if !faults.isEmpty { Issue.record("seed \(seed), sequence \(sequence), step \(step), workspace \(name): \(faults)\nafter \(log.joined(separator: ", "))"); if only != nil { print(bench.log.text) }; try await bench.finish(); return }
+                    parked += places(bench, name).values.count(where: \.isParked)
+                    checked += 1
+                }
+            }
+            try await bench.finish()
+        }
+        #expect(parked > 200 && checked > 500, "\(parked) \(checked)")
+    }
+}

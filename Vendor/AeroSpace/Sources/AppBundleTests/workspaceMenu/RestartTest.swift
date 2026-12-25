@@ -171,7 +171,7 @@ struct RestartTest {
     // MARK: Layouts
 
     nonisolated static let layouts: [WorkspaceMenuTilingLayout] = [
-        .free, .shaped(.main), .shaped(.evenSplit), .shaped(.grid(stacked: nil)), .shaped(.centered(stacked: nil)),
+        .scrolling, .free, .shaped(.main), .shaped(.evenSplit), .shaped(.grid(stacked: nil)), .shaped(.centered(stacked: nil)),
         .shaped(.customColumns([2, 1, 1])),
         .shaped(.customSlots([CGRect(x: 0, y: 0, width: 0.3, height: 1), CGRect(x: 0.3, y: 0, width: 0.7, height: 0.4),
                               CGRect(x: 0.3, y: 0.4, width: 0.7, height: 0.6)])),
@@ -196,6 +196,73 @@ struct RestartTest {
             }
             try await bench.finish()
         }
+    }
+
+    /// Everything of a strip: widths, stacks, heights, the focus of each column and where it is scrolled to.
+    @Test(arguments: [true, false], [[BenchDisplay].one, .sideBySide])
+    func aStripIsAsItWas(crash: Bool, _ displays: [BenchDisplay]) async throws {
+        let bench = try await PassBench(displays)
+        bench.refreshesFollow = true
+        let settings = keep(.scrolling)
+        settings()
+        for i in 1 ... 6 { bench.window("a\(i)", on: "1"); bench.window("b\(i)", on: "2") }
+        for (workspace, commands) in [("2", ["focus left", "join-with left", "resize height +70", "resize width +90", "focus left", "focus left"]),
+                                      ("1", ["resize width -200", "focus left", "join-with left", "focus up", "focus left", "fullscreen", "focus right"])] {
+            try await bench.show(workspace)
+            for command in commands { bench.command(command); try await bench.settle() }
+        }
+        bench.command("layout floating --window-id \(bench["a2"].windowId.rawId)"); try await bench.settle()
+        let old = strips.mapValues(\.strip).filter { ["1", "2"].contains($0.key) }
+        #expect(old["1"]!.offset != 0 && old["2"]!.offset != 0 && old["1"]!.away == [bench["a2"].windowId.rawId])
+        #expect(old.values.allSatisfy { strip in strip.columns.contains { $0.windows.count > 1 } && strip.columns.contains { $0.hasOwnWidth } })
+        try await expectSame(bench) { try await bench.restart(crash: crash, finding: ["b3", "a4", "b1", "a1", "a6", "a5", "b5", "a2", "b6", "b4", "a3", "b2"], settings) }
+        #expect(strips.mapValues(\.strip).filter { ["1", "2"].contains($0.key) } == old)
+        try await bench.finish()
+    }
+
+    /// The apps come back one after the other, and the user has gone on meanwhile.
+    @Test func columnsWaitForTheirWindows() async throws {
+        let bench = try await PassBench()
+        bench.refreshesFollow = true
+        let settings = keep(.scrolling)
+        settings()
+        let labels = (1 ... 5).map { "w\($0)" }
+        for label in labels { bench.window(label, on: "2", app: label) }
+        try await bench.show("2")
+        for command in ["resize width +200", "focus left", "join-with left", "focus left", "resize width -300"] { bench.command(command); try await bench.settle() }
+        func columns() -> [String] {
+            strips["2"]!.strip.columns.map { column in
+                column.windows.map { id in bench.windows.last { $0.windowId.rawId == id }?.label ?? "?" }.joined(separator: "+") + " \((column.width * 1000).rounded())"
+            }
+        }
+        let before = columns()
+        try await bench.reboot(settings)
+        bench.open("new", app: "new"); try await bench.onePass()
+        for (index, label) in ["w4", "w1", "w5", "w3", "w2"].enumerated() {
+            bench.open(label, app: label); try await bench.onePass(); try await bench.settle()
+            #expect(bench[label].nodeWorkspace?.name == "2")
+            if index == 1 { bench.command("move left"); bench.command("focus right"); try await bench.settle() }
+            if index == 2 { #expect(bench.save().workspaces.first { $0.name == "2" }?.scroll?.columns.flatMap(\.windows).count == 6) }
+        }
+        #expect(columns().filter { !$0.hasPrefix("new") }.sorted() == before.sorted())
+        try await bench.finish()
+    }
+
+    /// While the screen is locked macOS shows no windows, and they come back one by one.
+    @Test func aStripIsBackAfterTheScreenWasLocked() async throws {
+        let bench = try await PassBench()
+        bench.refreshesFollow = true
+        keep(.scrolling)()
+        for i in 1 ... 5 { bench.window("w\(i)", on: "1") }
+        try await bench.onePass()
+        for command in ["resize width +200", "focus left", "join-with left", "focus left", "resize width -300"] { bench.command(command); try await bench.settle() }
+        let before = strips["1"]!.strip
+        try await bench.lock()
+        for label in ["w4", "w2", "w5", "w1", "w3"] { try await bench.unlock([label]) }
+        bench.command("focus --window-id \(before.focusedWindow!)"); try await bench.settle()
+        #expect(strips["1"]!.strip.columns.map(\.windows) == before.columns.map(\.windows))
+        #expect(strips["1"]!.strip.columns.map(\.width) == before.columns.map(\.width))
+        try await bench.finish()
     }
 
     @Test func eachWorkspaceHasItsOwn() async throws {
@@ -775,7 +842,8 @@ struct RestartTest {
         }
         let after = Picture(bench)
         #expect(after.places == before.places && after.shown == before.shown)
-        #expect(after.frames == before.frames)
+        // A strip shows what has the focus, so it doesn't stay scrolled as it was while there are only some of its windows
+        #expect(layout == .scrolling ? after.frames.mapValues(\.size) == before.frames.mapValues(\.size) : after.frames == before.frames)
         try await bench.finish()
     }
 

@@ -45,7 +45,11 @@ import Foundation
             hiddenInCorner: SwitchDriver.shared.mayBeParked(window),
             hiddenPosition: position,
             floatingSize: home?.size ?? window.lastFloatingSize,
-            tileFrame: (maximized ?? window.lastAppliedLayoutPhysicalRect).map(\.cgRect),
+            // A column out of view goes to the nearer side of its display, not to a corner nor to another display
+            tileFrame: (maximized ?? window.lastAppliedLayoutPhysicalRect).map { rect in
+                guard window.scrollingWorkspace != nil, let monitor else { return rect.cgRect }
+                return WindowPlaces.fit(rect.cgRect, in: monitor.visibleRectPaddedByOuterGaps.cgRect)
+            },
             monitorFrame: monitor.map(\.rect.cgRect),
             monitorVisibleFrame: monitor.map(\.visibleRect.cgRect),
         )

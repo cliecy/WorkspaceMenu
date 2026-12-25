@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import Strip
 
 /// WorkspaceMenu: where every window belongs right now, worked out without touching anything.
 ///
@@ -148,6 +149,8 @@ struct FramePlan {
         /// While paused also the windows of the display's other workspaces.
         fileprivate(set) var windows: [Shown] = []
         fileprivate(set) var stays: [Staying] = []
+        /// Where each window of a scrolling workspace stands on its strip, in and out of view. Nil for other workspaces.
+        fileprivate(set) var strip: [UInt32: CGRect]?
         fileprivate let info: any MonitorInfo
     }
 
@@ -314,6 +317,7 @@ struct FramePlan {
             workspace: workspace, display: index, area: displays[index].info.visibleRectPaddedByOuterGaps,
             gaps: ResolvedGaps(gaps: config.gaps, monitor: displays[index].info),
             held: held, isPaused: paused, mostRecentTiled: root?.mostRecentWindowRecursive,
+            strip: scrollingStrip(of: workspace.name), screen: StripScreen(displays[index].info, all: displays.map(\.rect)),
         )
         let layout = Layout(root, context, fullscreenFrame)
         if isShown { show(workspace, root, layout, context) }
@@ -331,6 +335,9 @@ struct FramePlan {
         let held: OpaqueWindowId?
         let isPaused: Bool
         let mostRecentTiled: Window?
+        /// Of a scrolling workspace.
+        let strip: ColumnStrip?
+        let screen: StripScreen
     }
 
     private func fullscreenFrame(_ window: Window, _ context: Context) -> Rect {
@@ -344,6 +351,7 @@ struct FramePlan {
         rows += layout.rows
         endFullscreen += layout.endFullscreen
         leftAlone += layout.leftAlone
+        displays[context.display].strip = context.isPaused ? nil : layout.strip
         displays[context.display].windows += layout.slots.filter(\.isInView).map {
             Shown(window: $0.window, workspace: workspace, topLeft: $0.frame.topLeftCorner, size: $0.frame.size, source: $0.isFullscreen ? .fullscreen : .slot)
         }
@@ -450,7 +458,7 @@ struct FramePlan {
         let window: Window
         let frame: Rect
         let isFullscreen: Bool
-        /// False for a column that is scrolled out of a visible workspace. No layout here has one yet.
+        /// False for a column that is scrolled out of a visible workspace.
         var isInView = true
     }
 
@@ -461,6 +469,7 @@ struct FramePlan {
         private(set) var rects: [Rects] = []
         private(set) var endFullscreen: [Window] = []
         private(set) var leftAlone: [LeftAlone] = []
+        private(set) var strip: [UInt32: CGRect]?
 
         private let context: Context
         private let fullscreenFrame: @MainActor (Window, Context) -> Rect
@@ -473,7 +482,34 @@ struct FramePlan {
             // But I also faced this problem in monitors horizontal configuration. ¯\_(ツ)_/¯
             let room = Room(topLeft: context.area.topLeftCorner, width: context.area.width, height: context.area.height - 1)
             note(context.workspace, room.rect, context.area)
-            if let root, !context.workspace.floatsByMode { addTiles(root, room, virtual: context.area) }
+            if let root, !context.workspace.floatsByMode {
+                if let strip = context.strip { addColumns(root, strip) } else { addTiles(root, room, virtual: context.area) }
+            }
+        }
+
+        /// A scrolling workspace. The tree has the same columns, but not their places. Its sizes stay as they are.
+        @MainActor private mutating func addColumns(_ root: TilingContainer, _ kept: ColumnStrip) {
+            let windows = root.allLeafWindowsRecursive, live = windows.filter(\.lifeStatus.isInhabited)
+            // While paused nobody has told the strip what came and went
+            var columns = kept
+            columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen).map { ($0.window, $0) })
+            for container in windows.compactMap({ $0.parent as? TilingContainer }) { note(container, context.area, context.area) }
+            leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
+            var stands: [UInt32: CGRect] = [:]
+            defer { self.strip = stands }
+            for window in live {
+                guard let place = places[window.windowId.rawId] else { continue }
+                stands[window.number] = place.stripFrame
+                note(window, Rect(place.stripFrame), Rect(place.stripFrame))
+                if window.isFullscreen { endFullscreen.append(window) }
+                if window.windowId == context.held { leftAlone.append(LeftAlone(window: window, reason: .heldByMouse)); continue }
+                var frame = place.stripFrame
+                if place.isParked { // Where it would be once it is scrolled in, and where it goes when the engine lets go
+                    frame.origin.x = min(max(frame.minX, context.area.minX), max(context.area.maxX - frame.width, context.area.minX))
+                }
+                slots.append(Slot(window: window, frame: Rect(frame), isFullscreen: false, isInView: !place.isParked || context.isPaused))
+            }
         }
 
         /// A rect that keeps lengths below zero, which layouts with too little room get. `Rect` makes them zero, and the

@@ -27,6 +27,7 @@ struct MoveNodeToMonitorCommand: Command {
                     focusFollowsWindow: args.focusFollowsWindow,
                     failIfNoop: args.failIfNoop,
                     index: index,
+                    moving: args.target.val.directionOrNil,
                 )
             case .failure(let msg):
                 return .fail(io.err(msg))

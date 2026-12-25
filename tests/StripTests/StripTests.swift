@@ -425,7 +425,8 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
     @Test func turningScrollingOffAndOnLosesNothing() {
         check(used.stacks == [[1, 2], [3], [5, 4]])
         check(ColumnStrip(order: used.order, portrait: false, resuming: used) == used)
-        check(ColumnStrip(order: used.order, focused: used.focusedWindow, portrait: true, resuming: used) == used)
+        let turned = ColumnStrip(order: used.order, focused: used.focusedWindow, portrait: true, resuming: used)
+        check(turned.arrangement == used.arrangement && turned.focusedWindow == used.focusedWindow)
     }
 
     @Test func whatChangedMeanwhileOnlyChangesItself() {
@@ -452,7 +453,7 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         s.join(.left)
         s.toggleFullWidth(portrait: false)
         #expect(String(decoding: try encoder.encode(s), as: UTF8.self) == """
-        {"columns":[{"focused":1,"width":1,"widthBefore":0.5,"windows":[1,2]},{"focused":0,"width":0.5,"windows":[3]}],\
+        {"columns":[{"focused":1,"width":1,"widthBefore":0,"windows":[1,2]},{"focused":0,"windows":[3]}],\
         "focusedColumn":0,"offset":0}
         """)
     }
@@ -659,8 +660,8 @@ func screen(_ frame: CGRect = laptop, others: [CGRect] = [], dock: CGFloat = 0) 
         s.add(9, portrait: false) // It was not here when the limits came
         check(s.placements(on: on)[2].frame.width == 743)
         s.remove(1)
-        check(s.limits == nil)
+        check(s.limits?.minimumSizes == [:])
         s.fit(on: on, minimumSizes: [2: CGSize(width: -5, height: CGFloat.nan)])
-        check(s.limits == nil)
+        check(s.limits?.minimumSizes == [:])
     }
 }

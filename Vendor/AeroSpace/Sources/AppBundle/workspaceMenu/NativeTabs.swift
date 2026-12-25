@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import Strip
 
 // WorkspaceMenu extension: a native macOS tab group counts as one window.
 //
@@ -115,6 +116,9 @@ final class NativeTabs {
     /// Takes no space in the layout for now.
     func isLeftOut(_ id: OpaqueWindowId) -> Bool { background[id] != nil || held[id] != nil }
 
+    /// A window that opened since the last layout pass. The pass finds out whether it is a tab.
+    func isUnseen(_ id: OpaqueWindowId) -> Bool { observing && !known.contains(id) }
+
     func isBackgroundTab(_ id: OpaqueWindowId) -> Bool { background[id] != nil || fullscreenBackground.contains(id) }
 
     /// The tab to act on for a window id recorded earlier: the one showing now, when the recorded one is in the
@@ -138,9 +142,10 @@ final class NativeTabs {
 
     /// Start of every model refresh, before commands run: the answers of the apps made windows alive again. No query.
     func beforeModelChanges() {
-        guard observing else { return }
+        guard observing else { bringStripsInLine(); return }
         applyStatuses()
         noteClosedWindows()
+        bringStripsInLine() // Closed windows are noted with the strip they were in
         snapshots = [:]
         for workspace in Workspace.all { snapshots[workspace.name] = TreeSnapshot(workspace) }
     }
@@ -380,7 +385,7 @@ final class NativeTabs {
         guard let workspace = Workspace.all.first(where: { $0.name == snapshot.workspace }), let place = snapshot.places[old] else { return }
         let focused = globalFocus.windowOrNil
         let previous = new.nodeWorkspace
-        replaceInState(old, by: new.windowId, workspace.name, order: snapshot.slotOrder)
+        replaceInState(old, by: new.windowId, workspace.name, before: snapshot)
         SwitchDriver.shared.tabChanged(from: UInt32(truncatingIfNeeded: old.rawId), to: new.number)
         if place.fullscreen {
             if new.nodeWorkspace !== workspace { new.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST) }
@@ -418,8 +423,8 @@ final class NativeTabs {
         if let focused, focused.windowId == old || focused == new && FocusOwner.shared.requests.isSettled(on: new.windowId) { _ = new.focusWindow() }
     }
 
-    private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, order: [OpaqueWindowId]? = nil) {
-        replaceSlot(old, by: new, workspace, order: order)
+    private func replaceInState(_ old: OpaqueWindowId, by new: OpaqueWindowId, _ workspace: String, before: TreeSnapshot? = nil) {
+        replaceSlot(old, by: new, workspace, order: before?.slotOrder, strip: before?.strip)
         replaceWindowFlags(old, by: new, workspace)
         replaceInWindowSet(old, by: new, workspace)
     }
@@ -474,6 +479,7 @@ struct TreeSnapshot {
     let workspace: String
     let places: [OpaqueWindowId: Place]
     let slotOrder: [OpaqueWindowId]?
+    let strip: ColumnStrip?
     private let root: Node
     private let live: Set<OpaqueWindowId>
 
@@ -486,6 +492,7 @@ struct TreeSnapshot {
                                     tile: window.lastAppliedLayoutPhysicalRect?.cgRect))
         }, uniquingKeysWith: { first, _ in first })
         slotOrder = slotOrders[workspace.name]
+        strip = strips[workspace.name]?.strip
         root = Self.node(workspace.rootTilingContainer, weight: 1)
         live = Self.liveTiled(workspace)
     }
