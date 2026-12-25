@@ -130,6 +130,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     private var homes: [UInt32: String] = [:]
+    /// Where a new window came up, if the person was there for sure. The program may need long to find out what it is, and by then they can have gone on.
+    private var cameOn: [UInt32: String] = [:]
+    /// When they did what the judge is working through.
+    private var doneAt: Micro = 0
     private var shown: [UInt32: String] = [:]
     private var display: [String: UInt32] = [:]
     private var current = "" {
@@ -252,7 +256,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private static func display(of workspace: Workspace) -> UInt32 { UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) }
 
     @MainActor private func goes(to workspace: String) {
-        if workspace != current { (previous, current) = (current, workspace) }
+        if workspace != current {
+            // They have seen it here, so it stays here
+            for (window, home) in cameOn where home == current && homes[window] == nil && doneAt - openedAt[window, default: doneAt] >= 300.ms { homes[window] = home }
+            (previous, current) = (current, workspace)
+        }
         // One that is empty opens where the focus is. The tree knows
         if let known = Workspace.all.first(where: { $0.name == workspace }) { display[workspace] = Self.display(of: known) }
         if let display = display[workspace] { shown[display] = workspace }
@@ -289,7 +297,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if !raw.hasPrefix("list-") { isPutThere = true }
         begins(isPlain: true)
         overtakesPick()
-        let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
+        // One that is just starting may answer nothing for a while, and the program waits a moment for it
+        let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0) + (mac.front?.isStarting == true ? 200.ms : 0)
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || mac.clock.now < heardAt || lastPick > lastCommand && (isRight == false || !isPickInView)
         if !Self.isClose(raw) { chosen = nil }
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need, seen: mac.keyWindow?.id, chosen: chosen, isSeenAway: mac.keyWindow.map(isAway) ?? false, row: row, isCalm: !isBlind && mac.clock.now - lastStep > 1500.ms + 10 * need))
@@ -422,6 +431,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func goOn() {
         while let act = acts.first, act.isOver {
             acts.removeFirst()
+            doneAt = act.at
             switch act.what {
                 case .command(let raw):
                     ran(raw, act)
@@ -758,6 +768,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         openedAt[window] = mac.clock.now
         ruled[window] = isBack ? nil : mac.windows[window].flatMap { mac.habits.sends[$0.app.name] }
         chosen = window
+        cameOn[window] = isRace || isBack || isAnyonesGuess || isRearranged || ruled[window] != nil || !acts.isEmpty ? nil : current
         wants(mac.windows[window]?.app)
         begins(isPlain: false)
         overtakesPick()
@@ -907,6 +918,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for window in windows {
             leavesHole(window)
             homes[window] = nil
+            cameOn[window] = nil
         }
     }
 

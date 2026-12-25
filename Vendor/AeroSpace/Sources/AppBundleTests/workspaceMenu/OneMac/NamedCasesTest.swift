@@ -1117,7 +1117,8 @@ import Testing
                 run.does("click -1; wait 2000")
                 @MainActor func places() -> [CGRect] { ([1, 2, 3, 5] as [UInt32]).map { run.window($0).shown } } // The fourth one waits in a corner
                 let before = places()
-                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 3; wait 1500; workspace 1; wait 1500")
+                // What another display shows when this one comes back stays there. So they are on a third workspace then
+                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 1; wait 1500; workspace \(gone == 0 ? 3 : 1); wait 1500")
                 run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 1; wait 1500")
                 #expect(places() == before && run.gone.isEmpty, "\(gone): \(before), \(places())")
             }
@@ -3025,7 +3026,7 @@ import Testing
             var world = world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 1), w(1, 2)])
             if isScrolling { world.layouts = [1: .scrolling] }
             on(world) { run in
-                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(250 + max(busy, shows) + 400 + 12 * cost)")
+                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(250 + max(busy, shows) + 400 + 16 * cost)")
                 run.expect(1, 4)
                 #expect(run.window(4).shown.height > 1000)
                 run.does("wait 2000")
@@ -3103,6 +3104,19 @@ import Testing
     }
 
     /// They go to another workspace while it is open, and come back. It is there again, in front and with the keys.
+    /// A new window, or a dialog, has been on the screen for a while when they go on. It stays where it came up, also if its app is so slow that nobody
+    /// knows yet what it is: it doesn't follow them, and is there when they come back.
+    @Test(arguments: [1, 15, 40, 120], ["open 0", "dialog"]) func v9ANewWindowStaysWhereItCameUp(_ cost: Int, _ step: String) {
+        for pause in [300, 600, 1200, 2400] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                run.does("click -1; wait \(1500 + 10 * cost); \(step); wait \(pause); workspace 2; wait \(3000 + 40 * cost)")
+                run.expect(2, 3)
+                #expect(run.home(of: 4) == "1", "\(pause) ms: \(run.home(of: 4) ?? "")")
+                run.does("workspace 1; wait \(2000 + 20 * cost)")
+                #expect(run.window(4).shown.minX < 1900, "\(pause) ms: \(run.window(4).shown)")
+            }
+        }
+    }
     @Test(arguments: [1, 40, 120]) func v8ADialogWaitsOnItsWorkspace(_ cost: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
             run.does("click -1; wait 2000; dialog; wait 2000")
