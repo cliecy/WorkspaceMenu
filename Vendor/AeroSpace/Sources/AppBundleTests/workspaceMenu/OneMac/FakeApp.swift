@@ -18,6 +18,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate(set) var settles: Micro = 0
     /// A change by hand ends what is on its way.
     fileprivate var motion = 0
+    /// It slides there by itself until then.
+    fileprivate var slide: (target: CGPoint, end: Micro)?
     /// What its app is about to say about it.
     fileprivate var unsaid: Set<String> = []
     /// Where it was before native fullscreen.
@@ -88,6 +90,8 @@ final class FakeApp: @unchecked Sendable {
         /// Sizes are whole numbers of these, as in a terminal.
         var cell: CGSize?
         var refusesSizes = false
+        /// macOS gives no picture of its windows.
+        var refusesPictures = false
         /// It puts a window this far from where it was asked to, for example out from under the menu bar.
         var shift = CGPoint.zero
         /// Another program switches the flag on this long after the app came to the front.
@@ -491,27 +495,41 @@ extension FakeMac {
         return window
     }
 
-    /// The app's own idea changes at once, the screen later. What is on its way arrives first.
+    /// The app's own idea changes at once, the screen later. What is on its way arrives first. But nothing ends a slide (AppWriter.swift):
+    /// a place asked for meanwhile is taken at once, and the next step of the slide takes it away again. It ends where it was going.
     fileprivate func move(_ window: FakeWindow, to frame: CGRect, after delay: Micro, slides: Bool) {
         if window.place == .fullscreen { return }
-        window.own = frame
-        let start = max(clock.now + delay, window.settles), motion = window.motion
-        window.settles = start + (slides ? Self.slide : 0)
+        let motion = window.motion
         func show(_ frame: CGRect) {
             guard window.motion == motion, window.shown != frame else { return }
             hasChanged(window, to: frame)
         }
+        if let slide = window.slide, clock.now < slide.end {
+            let isSize = frame.size != window.own.size
+            window.own = frame
+            if !isSize { return show(CGRect(origin: frame.origin, size: window.shown.size)) }
+            window.settles = max(window.settles, clock.now + delay)
+            clock.at(clock.now + delay) { show(CGRect(origin: window.shown.origin, size: frame.size)) }
+            return
+        }
+        let start = max(clock.now + delay, window.settles)
         if !slides {
+            window.own = frame
+            window.settles = start
             if start == clock.now { show(frame) } else { clock.at(start) { show(frame) } }
             return
         }
+        window.settles = start + Self.slide
+        window.slide = (frame.origin, window.settles)
         var from = window.shown
         clock.at(start) { from = window.shown }
         // All steps now: what is asked for later arrives later, also if that is at the same time as the last step
         for step in 1 ... Self.slideSteps {
             clock.at(start + Self.slide * step / Self.slideSteps) {
+                guard window.motion == motion else { return }
                 // Only its place. A size that was asked for later may be there already
-                show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
+                window.own.origin = step == Self.slideSteps ? frame.origin : from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin
+                show(CGRect(origin: window.own.origin, size: window.shown.size))
             }
         }
     }
@@ -520,6 +538,7 @@ extension FakeMac {
     func put(_ window: FakeWindow, at frame: CGRect) {
         window.motion += 1
         window.settles = clock.now
+        window.slide = nil
         window.own = frame
         guard window.shown != frame else { return }
         hasChanged(window, to: frame)
@@ -840,8 +859,9 @@ extension FakeMac {
     /// The window of the tabs is one thing on the screen. What is on its way for it arrives for the tab that shows.
     private func shows(_ new: FakeWindow, insteadOf old: FakeWindow) {
         new.motion += 1
-        (new.own, new.shown, new.settles) = (old.shown, old.shown, 0)
-        if old.own != old.shown { move(new, to: old.own, after: max(0, old.settles - clock.now), slides: false) }
+        let slide = old.slide.flatMap { clock.now < $0.end ? $0 : nil }, target = CGRect(origin: slide?.target ?? old.own.origin, size: old.own.size)
+        (new.own, new.shown, new.settles, new.slide) = (old.shown, old.shown, 0, nil)
+        if target != old.shown { move(new, to: target, after: max(0, old.settles - clock.now), slides: false) }
         order.removeAll { $0 === new }
         order[order.firstIndex { $0 === old }!] = new
         if old.app.mainWindow === old { old.app.becomes(new, isOtherTab: old.place != .closed) }

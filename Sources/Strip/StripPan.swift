@@ -63,8 +63,8 @@ extension ColumnStrip {
     /// `at`: where the view is seen, if that isn't its offset.
     public mutating func beginPan(at seen: Double? = nil) {
         if isEmpty { return pan = nil }
-        let offset = seen.flatMap { $0.isFinite ? $0 : nil } ?? offset
-        let home = pan?.goal?.offset ?? pan?.home ?? offset, window = pan == nil ? focusedWindow : panWindow
+        // Home is where a key has sent it, and not a place on the way there
+        let home = pan?.goal?.offset ?? pan?.home ?? self.offset, offset = seen.flatMap { $0.isFinite ? $0 : nil } ?? self.offset, window = pan == nil ? focusedWindow : panWindow
         pan = StripPan(from: offset, home: home, homeWindow: window, held: offset, offset: offset, ends: leftEnds)
         pan!.from = pulled(offset, panRange)
         workspace.scrollOffset = offset

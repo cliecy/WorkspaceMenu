@@ -221,7 +221,8 @@ final class DirectionJudge: @unchecked Sendable {
             let start = start(command, window, here, key, slack: slack)
             guard let index = mac.displays.firstIndex(where: { $0.id == here }) else { return nil }
             let targets = DirectionRule.displays(mac.displays.map(\.frame), from: index, start, key).map { mac.displays[$0] }
-            guard let target = last(targets) ?? (command.options.contains("--wrap-around") ? farthest(key.opposite, from: index) : nil), target.id != here else { return stays }
+            let wraps = command.options.contains("--wrap-around") || command.options.contains("wrap-around-all-monitors")
+            guard let target = last(targets) ?? (wraps ? farthest(key.opposite, from: index) : nil), target.id != here else { return stays }
             return crossing(command, window, to: target.id, landing: lands(on: target.id, from: start, key, command), here)
         }
         return answers.isEmpty ? nil : answers

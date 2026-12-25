@@ -84,6 +84,8 @@ open class Window: TreeNode, Hashable {
     @MainActor func isListedAlone() async -> Bool { die("Not implemented") }
     @MainActor func quitApp() -> Bool { die("Not implemented") } // WorkspaceMenu
     @MainActor func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
+    /// WorkspaceMenu: what its app says, whatever the engine knows.
+    @MainActor func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await getAxRect(cm) }
     @MainActor func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
 
     /// WorkspaceMenu: for commands. A wish carries it out (`SwitchDriver`).

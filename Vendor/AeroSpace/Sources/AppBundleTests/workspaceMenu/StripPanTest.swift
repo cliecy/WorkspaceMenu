@@ -623,6 +623,85 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    // MARK: What becomes of a swipe
+
+    /// What the switch log would say while this runs.
+    private func notes(_ body: () async throws -> Void) async rethrows -> [String] {
+        let before = notesSwipe
+        var notes: [String] = []
+        notesSwipe = { notes.append($0) }
+        defer { notesSwipe = before }
+        try await body()
+        return notes
+    }
+
+    enum PicturesFail: CaseIterable { case never, always, later }
+
+    /// To and fro at the beginning of a row between two displays, as somebody has swiped it. macOS can stop giving pictures of a window
+    /// at any time, and a busy Mac says everything late and at once.
+    @Test(arguments: PicturesFail.allCases, [false, true]) func toAndFroBetweenTwoDisplays(_ fail: PicturesFail, _ isBurst: Bool) async throws {
+        let displays = RowFillTest.both, host = FakeHost(Dictionary(uniqueKeysWithValues: displays.map { (CGDirectDisplayID($0.monitorAppKitNsScreenScreensId), $0.visibleRect.cgRect) }))
+        SwitchMotion.style = .soft
+        let bench = try await PassBench(displays, motion: { $0.makeMotion(host: host, blur: FakeBlur()) })
+        displaysClipWindows = { true }
+        let pictures = FakeRowPictures()
+        RowFill.shared = RowFill(pictures)
+        host.liftsAtOnce = true
+        bench.refreshesFollow = true
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .scrolling])
+        for label in ["a", "b", "c", "d", "e"] { bench.window(label, on: "1") }
+        try await bench.onePass()
+        while focused != "a" { bench.command("focus left"); try await bench.settle() }
+        await bench.pass(3000)
+        if fail == .always { pictures.protected = Set(bench.windows.map(\.number)) }
+        for round in 1 ... 12 {
+            if fail == .later, round == 5 { pictures.protected = Set(bench.windows.map(\.number)) }
+            let isForth = round % 2 == 1, before = (focused, strip.offset)
+            let ways: [CGFloat] = isForth ? [-13, -33, -81, -133, -187, -239, -277, -316] : [25, 71, 93, 117, 128, 139, 150]
+            let notes = await notes {
+                #expect(pan(.began), "\(round)")
+                for way in ways {
+                    #expect(pan(.changed, way, isForth ? -2651 : 944), "\(round)")
+                    if !isBurst { await bench.pass(17) }
+                }
+                #expect(pan(.ended, ways.last!, isForth ? -2651 : 944), "\(round)")
+                await bench.pass(1500)
+            }
+            #expect(notes == [], "\(round): \(notes)")
+            #expect(focused != before.0 || abs(strip.offset - before.1) > 0.1, "\(round): \(focused ?? "") at \(strip.offset)")
+            #expect(pannedDisplay() == nil && !strip.isPanned)
+        }
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
+    /// Each swipe that comes to nothing says so, and one that moves the row says nothing.
+    @Test func whatTheLogSays() async throws {
+        let (bench, _) = try await bench()
+        unsafe mouseForTests = (true, Point(x: 900, y: 500))
+        var notes = await notes { for _ in 0 ..< 5 { #expect(ask(.began) == .busy); await bench.pass(16) } }
+        #expect(notes == ["not taken: the left button is down"])
+        unsafe mouseForTests = mouseAtRest
+        notes = await self.notes { #expect(pan(.began) && pan(.ended)); await bench.pass(600) }
+        #expect(notes.count == 1 && notes[0].hasPrefix("ended without a step"), "\(notes)")
+        notes = await self.notes {
+            #expect(pan(.began))
+            await drag(bench, to: -600)
+            #expect(pan(.ended, -600))
+            await bench.pass(600)
+        }
+        #expect(notes == [])
+        // The pointer is somewhere else than one thinks
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: [:])
+        try await bench.settle()
+        notes = await self.notes { #expect(ask(.began) == .noRow) }
+        #expect(notes == ["no row under the pointer, on display 1"])
+        workspaceMenuSetTilingLayouts(default: .free, workspaces: ["1": .scrolling])
+        try await bench.settle()
+        try await expectRest(bench)
+        try await bench.finish()
+    }
+
     /// The swipe has its window, but the app in front doesn't say yet which of its windows has the focus. A second touch that
     /// comes to nothing meanwhile takes nothing back.
     @Test(arguments: [false, true], [100, 400]) func aSecondTouchBeforeTheFocusIsThere(_ slides: Bool, _ pause: Int) async throws {
@@ -683,27 +762,27 @@ struct StripPanTest {
         unsafe mouseForTests = (false, pointer)
         defer { unsafe mouseForTests = mouseAtRest }
         for point in [Point(x: 300, y: 500), pointer] {
-            mouseMoved(to: point) { _ in true }
+            mouseMoved(to: point) { _ in .unknown }
             try await bench.settle()
         }
         #expect(focused == "b")
         bench.command("focus left"); try await bench.settle()
-        mouseMoved(to: pointer) { _ in true }; try await bench.settle()
+        mouseMoved(to: pointer) { _ in .unknown }; try await bench.settle()
         #expect(focused == "a") // The swipe goes on to b, and c comes below the pointer
         #expect(pan(.began))
         await drag(bench, to: -100)
         #expect(pan(.ended, -100, -900))
         let after = try #require(bench.windows.first { $0.windowId.rawId == strip.panWindow }?.label)
         for step in 1 ... 12 {
-            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in true }
+            mouseMoved(to: Point(x: pointer.x + CGFloat(step) / 2, y: pointer.y)) { _ in .unknown }
             await bench.pass(16)
         }
         try await expectRest(bench)
         #expect(focused == after && after == "b")
-        mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in true }
+        mouseMoved(to: Point(x: pointer.x + 9, y: pointer.y)) { _ in .unknown }
         try await bench.settle()
         #expect(focused == after)
-        mouseMoved(to: Point(x: 300, y: 500)) { _ in true } // Into another window it does
+        mouseMoved(to: Point(x: 300, y: 500)) { _ in .unknown } // Into another window it does
         try await bench.settle()
         #expect(bench.windows.first { $0.frame.contains(Point(x: 300, y: 500)) }?.label == focused)
         try await bench.finish()
@@ -896,6 +975,19 @@ struct StripPanTest {
         pan(.cancelled)
         await bench.pass(1500)
         try await expectRest(bench, isFlush: seed % 2 == 0, "\(seed): \(log)")
+        try await bench.finish()
+    }
+
+    /// A key has sent the row on its way, and the fingers catch it there. Nothing comes of them: it goes where the key sent it.
+    @Test(arguments: [40, 100, 160]) func theFingersCatchARowThatGlides(_ time: Int) async throws {
+        let (bench, _) = try await bench(.one)
+        bench.command("focus right"); await bench.pass(600)
+        bench.command("focus right"); await bench.pass(time)
+        #expect(pan(.began))
+        await bench.pass(40)
+        #expect(pan(.cancelled))
+        try await expectRest(bench)
+        #expect(focused == "c")
         try await bench.finish()
     }
 }

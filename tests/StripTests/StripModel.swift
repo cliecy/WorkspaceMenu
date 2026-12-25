@@ -421,7 +421,7 @@ struct StripModel {
                 defer { x += width * unit }
                 let window = CGRect(x: screen.area.minX + x, y: screen.area.minY, width: width * unit - screen.columnGap, height: 10)
                 let part = window.intersection(screen.visible)
-                let isCut = isCutLeft && window.minX < screen.visible.minX - 0.01 || isCutRight && window.maxX > screen.visible.maxX + 0.01
+                let isCut = isCutLeft && window.minX < screen.frame.minX - 0.01 || isCutRight && window.maxX > screen.frame.maxX + 0.01
                 if part.isNull || part.width < 40 || isCut && (!screen.clipsWindows || window.intersection(screen.frame).width < 0.51 * window.width) { continue }
                 sum += max(0, min(x + width * unit, unit) - max(x, 0))
             }
@@ -433,8 +433,9 @@ struct StripModel {
             let points = width * unit - screen.columnGap
             // At its left end, at its right end, and where only just enough of it is here at either side
             var least = 40.1, most = screen.visible.maxX - 40.1
-            if isCutRight { most = min(most, screen.frame.maxX - points * 0.51 - 0.1) }
-            if isCutLeft { least = max(least, screen.frame.minX - screen.visible.minX + points * 0.51 + 0.1) }
+            let here = screen.clipsWindows ? points * 0.51 + 0.1 : points
+            if isCutRight { most = min(most, screen.frame.maxX - here) }
+            if isCutLeft { least = max(least, screen.frame.minX - screen.visible.minX + here) }
             ways += [x, x + width - 1, x - (most - screen.area.minX) / unit, x + (points - least - screen.visible.minX + screen.area.minX) / unit]
             x += width
         }
