@@ -79,7 +79,7 @@ All workspaces:
 
 Panel and the rest:
 
-26. The panel shows one Keep layout switch, the five layouts and More on one row, in English and Chinese; More opens in place, and a workspace using Cascade shows it in More's place. With 1, 2, 3 and 5 windows the cards fill the width, and an empty workspace shows one line. Clicking anything there neither switches workspaces nor moves focus.
+26. The panel shows one Keep layout switch, the six layouts and More on one row, in English and Chinese; More opens in place, and a workspace using Cascade shows it in More's place. With 1, 2, 3 and 5 windows the cards fill the width, and an empty workspace shows one line. Clicking anything there neither switches workspaces nor moves focus.
 27. The strip is unchanged and its width doesn't change with window counts. In the panel overview, chips show a lock only when the workspace keeps its layout.
 28. New install (settings deleted, no `aerospace.toml`): before access is granted, setup says windows will tile and lets you turn Keep layout off; after granting, the current desktop tiles with Main window following the screen and Stage Manager turns off with a message. A new install with an `aerospace.toml` defaults to Free tiling.
 29. Stage Manager turns off while any visible workspace keeps its layout and comes back when none does.

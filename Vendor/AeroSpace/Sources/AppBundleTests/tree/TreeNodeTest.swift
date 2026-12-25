@@ -155,6 +155,27 @@ struct TreeNodeTest {
         assertEquals(workspace.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .v_tiles([.window(2), .window(3)])]))
     }
 
+    /// The same when the marked container becomes the root and takes its mark along
+    @Test func testNormalizeContainers_flattenIntoRootThatWasMarked() {
+        config.enableNormalizationFlattenContainers = true
+        let workspace = Workspace.get(byName: name)
+        var leaving: [Window] = []
+        workspace.rootTilingContainer.apply {
+            leaving.append(TestWindow.new(id: 1, parent: $0))
+            TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
+                TestWindow.new(id: 2, parent: $0).lifeStatus = .invisible
+                TilingContainer.newHTiles(parent: $0, adaptiveWeight: 1).apply {
+                    TestWindow.new(id: 3, parent: $0)
+                    leaving.append(TestWindow.new(id: 4, parent: $0))
+                }
+            }
+        }
+        workspace.normalizeContainers()
+        for window in leaving { window.bindAsFloatingWindow(to: workspace) }
+        workspace.normalizeContainers()
+        assertEquals(workspace.rootTilingContainer.layoutDescription, .v_tiles([.window(2), .window(3)]))
+    }
+
     @Test func testMostRecentWindowRecursive_skipsEmptyFloatingContainer() {
         let workspace = Workspace.get(byName: name)
         var window2: Window!
