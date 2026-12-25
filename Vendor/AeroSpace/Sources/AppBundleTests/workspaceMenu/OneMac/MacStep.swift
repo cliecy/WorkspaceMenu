@@ -303,8 +303,10 @@ final class MacRun {
     private func restarts(_ isCrash: Bool, after time: Int) {
         let saved = engine.save(), before = DeskPicture(mac), number = mac.windows.count, covered = judge.covered
         if !isCrash {
+            judge.quits()
             mac.main.post("quit") { [engine] in engine.quit() }
             mac.pass(2200.ms)
+            judge.looksAround()
         }
         mac.programEnds()
         engine.finish()

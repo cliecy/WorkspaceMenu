@@ -191,7 +191,7 @@ final class FakeMain: @unchecked Sendable {
 
     func stops() { isOver = true }
     /// The process that comes after it. Nothing waits there yet.
-    func starts() { (jobs, isOver, isEnding, isBusy) = ([], false, false, false) }
+    func starts() { (jobs, isOver, isEnding, isBusy, longest) = ([], false, false, false, (0, "", 0)) }
 
     /// After a run: whatever still waits here comes to its end, and no time passes. Something that never ends is left behind.
     @MainActor func endsEverything() {
