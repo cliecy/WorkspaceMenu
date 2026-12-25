@@ -31,6 +31,8 @@ enum SwitchOwner {
         static let still = 16
         /// Between two looks while something waits for a window to be seen.
         static let look = 10
+        /// Between two looks that the steps of a moving row ask for.
+        static let pannedLook = 100
         /// How often a window is asked for the same goal: once, and twice more if it doesn't stay there.
         static let tries = 3
         /// So much of a hidden window may stay in view, if its app or macOS insists.
@@ -585,6 +587,13 @@ private struct Step {
             // It came to the front before anyone knew it. If it is in view, it keeps the keys
             if window.isWanted { follow(front) } else { state.front = nil; self.front(front) }
         }
+        looksSoon()
+    }
+
+    /// A row that moves with its windows wishes at every refresh, and each look reads the whole window list on the main thread. The last
+    /// place of each window is looked at in any case (`nextLook`).
+    private mutating func looksSoon() {
+        if state.stages.contains(where: \.isPanned), now < state.lastLook + Limit.pannedLook { return }
         needsLook = true
     }
 
@@ -595,7 +604,7 @@ private struct Step {
             state.windows[id]!.firstPark = nil
         }
         guard let id = state.windows.first(where: { $0.value.ask?.number == number })?.key else {
-            needsLook = true // Too late, but the window may have moved
+            looksSoon() // Too late, but the window may have moved
             switch answer {
                 case .moved, .done, .took, .parked:
                     for id in state.windows.keys where state.windows[id]!.ask?.leaving?.number == number { state.windows[id]!.ask!.leaving!.until = now + Limit.rest }
