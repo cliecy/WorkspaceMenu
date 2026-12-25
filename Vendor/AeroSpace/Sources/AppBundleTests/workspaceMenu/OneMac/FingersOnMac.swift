@@ -17,12 +17,12 @@ import Common
         switch touch {
             case .began:
                 if let row { _ = workspaceMenuStripPan(.cancelled, translation: 0, velocity: 0, at: row) }
-                row = workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: pointer) ? pointer : nil
-            case .moved: if let place = row, !workspaceMenuStripPan(.changed, translation: x, velocity: speed, at: place) { row = nil }
+                row = workspaceMenuStripPan(.began, translation: 0, velocity: 0, at: pointer) == .taken ? pointer : nil
+            case .moved: if let place = row, workspaceMenuStripPan(.changed, translation: x, velocity: speed, at: place) != .taken { row = nil }
             case .lifted, .cancelled:
                 guard let place = row else { break }
                 row = nil
-                let isOver = workspaceMenuStripPan(touch == .lifted ? .ended : .cancelled, translation: touch == .lifted ? x : 0, velocity: touch == .lifted ? speed : 0, at: place)
+                let isOver = workspaceMenuStripPan(touch == .lifted ? .ended : .cancelled, translation: touch == .lifted ? x : 0, velocity: touch == .lifted ? speed : 0, at: place) == .taken
                 return hasHeard?(touch, isOver) ?? ()
         }
         hasHeard?(touch, row != nil)
