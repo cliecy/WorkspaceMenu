@@ -67,6 +67,18 @@ struct SwitchDriverTest {
 
     // MARK: Free windows stay
 
+    /// Its workspace has never been shown, so nobody has seen them side by side.
+    @Test func hiddenTilesThatBecomeFreeComeOutSideBySide() async throws {
+        let bench = try await PassBench()
+        let tiles = (1 ... 3).map { bench.window("w\($0)", on: "2") }
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        for tile in tiles { tile.bindAsFloatingWindow(to: Workspace.get(byName: "2")) }
+        try await bench.onePass(); try await bench.settle(); await bench.pass(2000)
+        bench.command("workspace 2"); try await bench.settle(); await bench.pass(2000)
+        #expect(tiles.map(\.frame.topLeftX) == [0, 640, 1280])
+        try await bench.finish()
+    }
+
     /// Its middle is on the first display, and the tall one beside it shows more of it.
     @Test func aFreeWindowOverTheEdgeComesBackThere() async throws {
         let bench = try await PassBench([BenchDisplay(1, "Main", 1512, 982), BenchDisplay(2, "Upright", x: 1512, y: -458, 1080, 1920)])

@@ -144,6 +144,8 @@ final class SwitchDriver {
     private var corners: [UInt32: Point] = [:]
     /// The size of its slot, if it is a tile.
     private var slots: [UInt32: CGSize] = [:]
+    /// Where a tile would be if its workspace were shown. Its home if it becomes free before anybody has seen it there.
+    private var slotHomes: [UInt32: FramePlan.Home] = [:]
     /// What commands want of windows, until they are seen there.
     private var asks: [UInt32: FramePlan.Ask] = [:]
     /// Which one it is, and which one the last plan has carried out.
@@ -221,6 +223,7 @@ final class SwitchDriver {
             corners[hidden.window.number] = hidden.topLeft
             // A free window that was asked for a size while it is hidden takes it there too
             slots[hidden.window.number] = hidden.size ?? asks[hidden.window.number]?.size
+            if let slot = hidden.slot, let display = hidden.window.nodeMonitorInfo { slotHomes[hidden.window.number] = FramePlan.Home(slot, on: display.rect) }
             if hidden.window.isFloating, let it = known[hidden.window.windowId], it.sight == .stays, let seen = it.seen { hidden.window.lastFloatingSize = seen.size }
         }
         for window in plan.leftAlone {
@@ -347,6 +350,7 @@ final class SwitchDriver {
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
             (asks[id], told[id], corners[id], slots[id], sizedFor[id], askNumbers[id], carriedOut[id]) = (nil, nil, nil, nil, nil, nil, nil)
+            slotHomes[id] = nil
             away.remove(id)
             sentAway.remove(id)
         }
@@ -377,7 +381,7 @@ final class SwitchDriver {
                 known.sight = sentAway.contains(id) || it.goal == .hidden ? .returns : it.isFromHome || away.contains(id) ? .appears : .stays
                 known.seen = it.seen.map { Rect($0) }
                 if it.ask != nil, case .at(let frame) = it.goal { known.seen = Rect(frame) } // Else a slide would send it to a new place
-                known.home = home(of: it)
+                known.home = home(of: it) ?? slotHomes[id]
             }
             known.seen = known.seen ?? told[id]
             known.ask = asks[id]
@@ -720,6 +724,7 @@ final class SwitchDriver {
     func tabChanged(from old: UInt32, to new: UInt32) {
         (asks[new], told[new], corners[new], slots[new]) = (asks[old], told[old], corners[old], slots[old])
         (asks[old], told[old], corners[old], slots[old]) = (nil, nil, nil, nil)
+        slotHomes[new] = slotHomes.removeValue(forKey: old)
         (sizedFor[old], sizedFor[new]) = (nil, nil)
         refusals[old] = nil
         (askNumbers[new], carriedOut[new]) = (askNumbers[old], carriedOut[old])
