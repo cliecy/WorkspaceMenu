@@ -313,6 +313,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             && !openedAt.keys.contains { mac.windows[$0]?.isOnDesktop == true && !known.contains(tab(of: $0)) } && !isJustResumed && !isAnyonesGuess
             && !mac.apps.contains { $0.isHidden && !$0.isKnownToBeHidden } && mac.clock.now - lastLoss > 1000.ms
             && !toldToClose.contains { mac.clock.now - $0.value < 3000.ms && mac.windows[$0.key]?.isOnDesktop == true }
+            && mac.clock.now - mac.spacesChangedAt > 1000.ms // A window goes into native fullscreen, and nobody has said so yet
             && window.map { mac.clock.now - tabAt[$0, default: -9000.ms] > 1500.ms || Window.get(byId: OpaqueWindowId(UInt64($0)))?.nodeWorkspace != nil } ?? true
             && window.map { mac.windows[$0].map { $0.isOnScreen && ($0.place == .desktop || mac.spaces[display] === $0) } ?? false } ?? true
         acts[index].look = directions.looks(raw, window, on: workspace, display, isKnown: isKnown)
@@ -1215,7 +1216,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private func judgeFollowing(_ row: PanJudge.Row) {
         guard let worst = row.worst, !row.isMixed else { return }
-        find(.fingers, at: worst.at, "window \(worst.window) is \(Int(worst.by)) points away from where they have it", isExcused: piece?.isHard ?? false)
+        // Another program has set the flag again meanwhile, and the window slides. The next ones have to wait for that
+        let isSurprised = (mac.windows[worst.window]?.surprisedAt).map { worst.at - $0 < 1000.ms } ?? false
+        find(.fingers, at: worst.at, "window \(worst.window) is \(Int(worst.by)) points away from where they have it", isExcused: piece?.isHard ?? false || isSurprised)
     }
 
     /// Everything is at rest, and nothing else has happened since they were lifted.
@@ -1392,7 +1395,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             let isRefusing = asked[window]?.values.contains(where: \.isRefused) ?? false || mac.windows[window]?.app.traits.refusesSizes ?? false
             // The program looks after 150 ms whether the window is there, and asks once more if not
             let isShownLate = mac.windows[window].map { $0.app.traits.showsAfter.upperBound > 100.ms } ?? false
-            let limit = 1 + (piece.commands + piece.picks) * (isRefusing ? 5 : 1) + (piece.insists.contains(window) ? 10 : 0) + (isShownLate ? 4 : 0)
+            // Behind a window in native fullscreen it can't see whether they are where they should be. It asks once more and leaves it at that
+            let isBehind = mac.windows[window].map { $0.place == .desktop && mac.spaces[mac.display(of: $0)] != nil } ?? false
+            let limit = 1 + (piece.commands + piece.picks) * (isRefusing || isBehind ? 5 : 1) + (piece.insists.contains(window) ? 10 : 0) + (isShownLate ? 4 : 0)
             if writes.useless <= limit { continue }
             find(.writes, at: piece.since, "window \(window): \(writes.positions) positions and \(writes.sizes) sizes, \(writes.useless) of them for nothing", isExcused: piece.isHard)
         }
@@ -1653,7 +1658,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
             // A column hangs over the edge, and its window is too narrow to reach into view
             let isNarrow = slot.map { window.shown.isAbout($0) && self.isAway($0, window.id) } ?? false
-            if isAway, !isNarrow { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
+            if isAway, !isNarrow, !Self.columnsOutOfView().contains(window.id) { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot {
                 // macOS may cut a size that its app insists on (`cutsSizesFor`), and then the window is right after all
                 if !window.shown.isAbout(slot), !window.shown.isAbout(slots[window.id]!) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
