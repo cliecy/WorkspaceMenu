@@ -225,6 +225,10 @@ final class RefreshOwner {
                 switch doubts.find(window.windowId, in: answer, now: now) {
                     case .there: isThere(window, answer)
                     case .out: leave(window)
+                    // For a moment after the screen was unlocked, an app can name no window at all. The window server has them
+                    case .gone where answer.windows.namesNone && SavedPlaces.shared.shownWindows?.contains(window.windowId.rawId) == true:
+                        unsettled.unread.insert(pid)
+                        continue
                     case .gone: remove(window)
                     case .unknown: break
                 }
@@ -283,6 +287,7 @@ final class RefreshOwner {
     private func remove(_ window: Window) {
         leave(window)
         if let workspace = window.nodeWorkspace { before[workspace.name] = nil }
+        doubts.removed(window.windowId)
         window.garbageCollect()
     }
 

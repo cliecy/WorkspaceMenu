@@ -315,6 +315,8 @@ struct RefreshOwnerTest {
 
     @Test func aWindowMissingTwiceGoes() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1")])
+        bench.window("other", on: "2", app: "b")
+        try await bench.show("1")
         let b = bench.windows[1]
         b.isLeftOut = 2
         bench.refresh()
@@ -397,6 +399,33 @@ struct RefreshOwnerTest {
         bench.wake()
         try await bench.settle()
         #expect(bench.windows.map { $0.nodeWorkspace?.name } == tree && self.view(bench) == view)
+        try await bench.finish()
+    }
+
+    /// For a moment after the screen was unlocked, an app can name no window at all, and more often than a closed one needs to be
+    /// gone. The window server has them all the time.
+    @Test func anAppThatNamesNoWindowAfterUnlockingKeepsThem() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1"), ("c", "1"), ("d", "2")])
+        let b = bench.windows[1], before = view(bench)
+        bench.isAway = true
+        for window in bench.windows { window.isLeftOut = .max }
+        bench.wake()
+        await bench.pass(5000)
+        bench.isAway = false
+        for window in bench.windows { window.isLeftOut = window === b ? 6 : 0 }
+        bench.wake()
+        let views = await views(bench, 5000)
+        #expect(views == [before] && b.isLeftOut == 0 && b.isBound)
+
+        // It never answers better. Nobody asks for ever, and once the window has closed it goes
+        b.isLeftOut = .max
+        bench.log.clear()
+        bench.refresh()
+        try await bench.settle()
+        #expect(b.isBound && view(bench) == before && (5 ... 10).contains(reads(bench).count { $0 == "b" }), "\(reads(bench))")
+        bench.close(b)
+        try await bench.settle()
+        #expect(!b.isBound && bench.windows[0].frame.width == 960)
         try await bench.finish()
     }
 

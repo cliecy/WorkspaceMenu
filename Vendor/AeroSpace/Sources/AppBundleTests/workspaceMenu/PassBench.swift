@@ -1407,9 +1407,11 @@ final class PassBench {
 
     // MARK: What happens to the Mac
 
-    /// The screen is locked, and nothing says so: every app has no windows, and the engine takes them for closed.
+    /// The screen is locked, and nothing says so: every app has no windows, the window server says nothing, and the engine takes
+    /// them for closed.
     func lock() async throws {
         for window in windows { window.isLocked = true }
+        server.fails = true
         try await onePass()
         await pass(1100) // Within a second of a window's end, one of the same app at the same frame counts as another tab of it
         try await onePass()
@@ -1418,6 +1420,7 @@ final class PassBench {
 
     /// The screen was unlocked, and these windows are there again. The engine has new objects for them.
     func unlock(_ labels: [String]) async throws {
+        server.fails = false
         let again = Dictionary(uniqueKeysWithValues: labels.map { (self[$0].windowId, BenchWindow(foundAgain: self[$0])) })
         windows = windows.map { again[$0.windowId] ?? $0 }
         mac.replace(again)

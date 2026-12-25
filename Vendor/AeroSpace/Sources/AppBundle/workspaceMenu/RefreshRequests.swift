@@ -304,6 +304,8 @@ enum AppWindows: Equatable, Sendable {
     case silent
     case quit
 
+    var namesNone: Bool { if case .has([:], _, _) = self { true } else { false } }
+
     /// Not if the window came into the tree only after the app was asked. If it has closed since, the app has to be asked again
     /// to say so.
     func isAbout(_ id: OpaqueWindowId) -> Bool {
@@ -379,15 +381,16 @@ struct WindowDoubts {
         doubts[id] = Doubt(thereFrom: now + Self.closeTime, isOut: true)
     }
 
+    /// It has left the tree.
+    mutating func removed(_ id: OpaqueWindowId) { doubts[id] = nil }
+
     /// A window goes when it is missing at two looks in a row. If its app had news, it counts as closed from the first one
     /// on: the windows next to it take its space without waiting. If the app was only asked with the others, nothing
     /// happens until then.
     mutating func find(_ id: OpaqueWindowId, in answer: RefreshRequests.Answer, now: ContinuousClock.Instant) -> Finding {
         switch answer.windows {
             case .silent: return .unknown
-            case .quit:
-                doubts[id] = nil
-                return .gone
+            case .quit: return .gone
             case .has(let windows, _, _) where windows[id] != nil:
                 if let doubt = doubts[id], answer.asked < doubt.thereFrom {
                     doubts[id]?.goneFrom = nil
@@ -398,10 +401,7 @@ struct WindowDoubts {
             case .has(_, let missing, _):
                 guard missing.contains(id) else { return .unknown }
                 var doubt = doubts[id] ?? Doubt(thereFrom: answer.asked, isOut: false)
-                if let goneFrom = doubt.goneFrom, answer.asked >= goneFrom {
-                    doubts[id] = nil
-                    return .gone
-                }
+                if let goneFrom = doubt.goneFrom, answer.asked >= goneFrom { return .gone }
                 doubt.goneFrom = doubt.goneFrom ?? now + RefreshRequests.secondLook
                 doubt.isOut = doubt.isOut || answer.hasNews
                 doubts[id] = doubt

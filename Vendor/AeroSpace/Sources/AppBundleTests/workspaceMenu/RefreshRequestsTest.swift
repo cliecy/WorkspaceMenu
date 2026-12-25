@@ -308,7 +308,8 @@ struct RefreshRequestsTest {
             look(&doubts, asked: 105, lacks),
         ]
         #expect(looks == [.unknown, .unknown, .unknown, .gone])
-        #expect(!doubts.contains(one))
+        doubts.removed(one)
+        #expect(!doubts.contains(one) && look(&doubts, asked: 300, lacks) == .unknown)
     }
 
     @Test func aWindowThatIsThereAgainStartsAfresh() {
@@ -326,6 +327,7 @@ struct RefreshRequestsTest {
         var doubts = WindowDoubts()
         let closed = [look(&doubts, asked: 0, hasNews: true, lacks), look(&doubts, asked: 100, lacks)]
         #expect(closed == [.out, .gone])
+        doubts.removed(one)
         let mistake = [look(&doubts, asked: 0, lacks), look(&doubts, asked: 20, hasNews: true, lacks), look(&doubts, asked: 40, has)]
         #expect(mistake == [.unknown, .out, .there])
     }
@@ -758,6 +760,7 @@ private struct PretendMac {
                         note("\(id) is out")
                     case .gone:
                         tree[id] = nil
+                        doubts.removed(id)
                         out.remove(id)
                         note("\(id) is gone")
                         if apps[pid]?.windows.contains(id) == true { problems.append("\(now): \(id) was missing only once") }
