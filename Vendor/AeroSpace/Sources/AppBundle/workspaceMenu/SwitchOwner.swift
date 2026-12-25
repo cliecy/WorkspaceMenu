@@ -241,7 +241,7 @@ enum SwitchOwner {
     }
 
     /// Where a window came to rest after it was asked for a goal.
-    struct Rest {
+    struct Rest: Equatable {
         let goal: Goal
         let at: CGRect
         /// It is the goal, or the same place twice. Then it is what the app makes of this goal.
