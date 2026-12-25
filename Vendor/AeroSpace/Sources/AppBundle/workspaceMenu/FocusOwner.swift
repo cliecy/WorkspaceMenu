@@ -648,7 +648,7 @@ final class FocusTurn {
     /// The windows that were to be seen when the key was pressed, also those that the engine doesn't know. Nil: nobody has looked.
     private let seen: Set<UInt64>?
 
-    init(picksWorkspace: WorkspacePick?, picksFocus: Bool) {
+    init(picksWorkspace: WorkspacePick?, picksFocus: Bool, closes: Bool) {
         let owner = FocusOwner.shared
         self.picksWorkspace = picksWorkspace
         self.picksFocus = picksFocus
@@ -659,9 +659,10 @@ final class FocusTurn {
         let seen = picksWorkspace == nil && !picksFocus ? NativeTabs.shared.shownNow : nil
         self.seen = seen
         let isSure = owner.isSure(of: focus.live.windowOrNil)
-        // Another tab can be in front of the window that the engine knows. Then only the app can say which one, and a slow one gets longer
-        let isBehind = focus.live.windowOrNil.map { seen?.contains($0.windowId.rawId) == false } ?? false
-        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(1) : FocusOwner.sureLimit) : nil
+        // Another tab can be in front of the window that the engine knows. Then only the app can say which one, and for `close` a slow one gets longer.
+        // The others act on the tab that the engine knows, and the one in front takes over its place
+        let isBehind = closes && focus.live.windowOrNil.map { seen?.contains($0.windowId.rawId) == false } ?? false
+        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(3) : FocusOwner.sureLimit) : nil
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
@@ -762,6 +763,12 @@ final class FocusTurn {
     /// Runs the command. One that picks a workspace also decides when it finds that workspace already in front.
     func run<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         if !isOverruled { focus = currentFocus } else if let handedOn { focus = handedOn }
+        // Another tab has taken its place while a slow app was asked. The user means the window, not the tab behind
+        if let id = focus.windowId, NativeTabs.shared.isBackgroundTab(id), let shown = Window.get(byId: NativeTabs.shared.showing(id)), shown.windowId != id,
+           let live = shown.toLiveFocusOrNil()
+        {
+            focus = live.frozen
+        }
         begun.fire()
         previous = nil
         defer {
