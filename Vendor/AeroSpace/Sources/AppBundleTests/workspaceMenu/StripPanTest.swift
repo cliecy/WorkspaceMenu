@@ -342,6 +342,19 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// A key has sent the row on its way, and the fingers catch it there. Nothing comes of them: it goes where the key sent it.
+    @Test(arguments: [40, 100, 160]) func theFingersCatchARowThatGlides(_ time: Int) async throws {
+        let (bench, _) = try await bench(.one)
+        bench.command("focus right"); await bench.pass(600)
+        bench.command("focus right"); await bench.pass(time)
+        #expect(pan(.began))
+        await bench.pass(40)
+        #expect(pan(.cancelled))
+        try await expectRest(bench)
+        #expect(focused == "c")
+        try await bench.finish()
+    }
+
     // MARK: On pictures
 
     private func onPictures(_ screens: Screens = .one) async throws -> (PassBench, FakeHost) {

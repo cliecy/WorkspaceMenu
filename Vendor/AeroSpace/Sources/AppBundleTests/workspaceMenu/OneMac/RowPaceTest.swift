@@ -62,7 +62,7 @@ struct RowPaceTest {
         for at in stride(from: 40, to: time, by: 20) { run.mac.clock.at(run.mac.clock.now + at.ms) { MainActor.assumeIsolated { held.append(asked()) } } }
         _ = run.plays(.hand(-900, for: time), perSecond: 60)
         #expect(!held.isEmpty && held.allSatisfy { $0 == before }, "\(before): \(held)")
-        #expect(strips["1"]!.strip.offset > offset && asked() != before)
+        #expect(strips["1"]!.strip.offset > offset && asked() != before, "\(offset) \(strips["1"]!.strip.offset) \(before) \(asked()) \(run.end().log.suffix(9000))")
         let outcome = run.end()
         #expect(run.mac.covers.isEmpty && zip(asked(), before).allSatisfy { $0 - $1 <= 3 }, "\(before), \(asked())")
         #expect(outcome.faults.isEmpty, "\(outcome.faults)\n\(outcome.log.suffix(3000))")
