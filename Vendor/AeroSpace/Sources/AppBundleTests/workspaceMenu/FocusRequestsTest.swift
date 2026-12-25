@@ -126,7 +126,7 @@ struct FocusRequestsTest {
         _ = comes(2, 150)
         _ = report(two, 151, here: true)
         requests.pressed(isCommand: true)
-        if isTyped { requests.typedWithCommand() }
+        if isTyped { requests.typedWithCommand(now: at(390)) }
         let actions = comes(1, 400) + report(one, 420)
         #expect(follows(actions) == (isTyped ? nil : 1))
         #expect(sends(actions).contains(2) == isTyped)
@@ -135,7 +135,7 @@ struct FocusRequestsTest {
         _ = comes(2, 500)
         _ = report(two, 501, here: true)
         requests.pressed(isCommand: true)
-        requests.typedWithCommand()
+        requests.typedWithCommand(now: at(550))
         #expect(follows(comes(9, 600) + report(nine, 620)) == 9)
     }
 

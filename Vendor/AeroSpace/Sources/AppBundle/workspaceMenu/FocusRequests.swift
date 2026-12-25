@@ -147,6 +147,8 @@ struct FocusRequests {
     private var choice: Choice?
     /// The user has clicked since the last command, also in the window that has the focus: on a link, for example.
     private var hasClicked = false
+    /// When a shortcut of the app in front was last typed. ⌘` picks another window of it.
+    private var typedAt: ContinuousClock.Instant?
     /// Since when an app may still be the one chosen with Command: the app that came first was also on its way by itself.
     private var commandSince: ContinuousClock.Instant?
     private var end: End?
@@ -634,6 +636,12 @@ struct FocusRequests {
         newest.map { $0.isLeft || $0.state == .confirmed && ($0.app != nil || $0.target?.window == window) } ?? true
     }
 
+    /// This window has the keyboard, and nothing speaks for another one. So a command needn't wait for its app to say it again.
+    func isSure(of window: OpaqueWindowId, now: ContinuousClock.Instant) -> Bool {
+        isInFront(window) && !isUnasked && newest?.state == .confirmed && isSettled(on: window)
+            && !(typedAt.map { now < $0 + Self.lateness } ?? false)
+    }
+
     /// The focus of the model is asked for, or needn't be.
     func isAskedFor(_ focus: OpaqueWindowId) -> Bool {
         if isUnasked { return false }
@@ -690,8 +698,9 @@ struct FocusRequests {
 
     /// Another key went down with Command: a shortcut of the app in front. macOS keeps Tab for itself, so this is none. The app
     /// can still open something with it.
-    mutating func typedWithCommand() {
+    mutating func typedWithCommand(now: ContinuousClock.Instant) {
         commandSince = nil
+        typedAt = now
         if case .key = choice { choice = .key(isCommand: false) }
     }
 

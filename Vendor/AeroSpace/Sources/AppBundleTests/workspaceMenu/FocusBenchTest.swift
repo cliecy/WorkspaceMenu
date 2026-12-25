@@ -555,6 +555,46 @@ struct FocusBenchTest {
 
     // MARK: - Slow and doubtful apps
 
+    /// The app in front hangs, and the user wants to get away from it (threads-2).
+    @Test(arguments: ["focus left", "move-node-to-workspace 5"]) func anAppThatHangsKeepsNoCommandWaiting(_ command: String) async throws {
+        let bench = try await bench(["1"])
+        bench.window("beside", on: "1")
+        try await bench.show("1")
+        #expect(bench.windows[1].focusWindow())
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(1500)
+        bench.app("beside").answers = .held
+        bench.command(command)
+        await bench.pass(250)
+        #expect(bench.mac.front?.label == "w1" && globalFocus.windowOrNil === bench.windows[0], "\(bench.log.text)")
+        #expect((bench.windows[1].nodeWorkspace?.name == "5") == command.hasPrefix("move"), "\(bench.log.text)")
+        bench.app("beside").answers = .after(1)
+        try await bench.settle()
+        expectEnd("1", bench, command)
+        try await bench.finish()
+    }
+
+    /// ⌘` went to the other window of the app, and nobody has heard of it yet: the app is asked, however long it takes.
+    @Test func aCommandForTheWindowThatWasJustChosenWaitsForItsApp() async throws {
+        let bench = try await bench(["1"])
+        let second = bench.window("second", on: "1", app: "w1")
+        try await bench.show("1")
+        #expect(bench.windows[0].focusWindow())
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(1500)
+        bench.app("w1").answers = .after(180)
+        FocusOwner.shared.pressed(isCommand: true)
+        FocusOwner.shared.typedWithCommand()
+        bench.mac.bringToFrontForTests(second)
+        FocusOwner.shared.usedShortcut()
+        bench.command("move-node-to-workspace 5")
+        try await bench.settle()
+        #expect(second.nodeWorkspace?.name == "5" && bench.windows[0].nodeWorkspace?.name == "1", "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     @Test func aHeldAppComesToTheFrontWithoutItsWindow() async throws {
         let bench = try await bench(["2", "1"], .sideBySide)
         try await bench.show("1")

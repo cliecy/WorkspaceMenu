@@ -10,6 +10,8 @@ final class FocusOwner {
 
     /// How long a command that picks a workspace waits to hear what is in front. It doesn't need to know.
     static let frontLimit: Duration = .milliseconds(20)
+    /// The same for any other command, if the window in front is known. An app that hangs must not keep the user in it.
+    static let sureLimit: Duration = .milliseconds(100)
     /// How long a command waits for the body of the one before it, which can wait for an app itself.
     static let bodyLimit: Duration = .milliseconds(500)
     /// How long an app has to say whether its window is still there. One that hangs keeps its windows.
@@ -269,7 +271,7 @@ final class FocusOwner {
     }
 
     func pressed(isCommand: Bool) { requests.pressed(isCommand: isCommand) }
-    func typedWithCommand() { requests.typedWithCommand() }
+    func typedWithCommand() { requests.typedWithCommand(now: now) }
 
     /// Nothing was followed while the engine was paused. The user is where macOS says.
     func resumed() { requests.resumed() }
@@ -282,6 +284,7 @@ final class FocusOwner {
     private func target(_ window: Window?) -> FocusRequests.Target { window.map { .init(window: $0.windowId, pid: $0.app.pid) } ?? .desktop }
     /// Nil is an empty workspace.
     fileprivate func isAskedFor(_ focus: Window?) -> Bool { requests.isAskedFor(target(focus).window) }
+    fileprivate func isSure(of focus: Window?) -> Bool { requests.isSure(of: target(focus).window, now: now) }
     fileprivate func isInFront(_ focus: Window?) -> Bool { requests.isInFront(target(focus).window) }
 
     private func holdDesktop() {
@@ -396,11 +399,12 @@ final class FocusTurn {
         read = owner.nextRead()
         number = Self.cause ?? read
         time = EngineTime.current.now()
-        deadline = picksWorkspace == nil ? nil : time + FocusOwner.frontLimit
+        focus = currentFocus
+        let isSure = owner.isSure(of: focus.live.windowOrNil)
+        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + FocusOwner.sureLimit : nil
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
-        focus = currentFocus
         owner.lastTurn = self
     }
 
@@ -440,9 +444,10 @@ final class FocusTurn {
         return decides
     }
 
-    /// Tells the owner what is in front. A command that picks a workspace doesn't wait for an app that doesn't answer.
+    /// Tells the owner what is in front. A command that picks a workspace doesn't wait for an app that doesn't answer, and nor
+    /// does one that knows its window.
     func readFront() async throws {
-        if picksWorkspace != nil {
+        if let deadline {
             let answered = Signal()
             Task.startUnstructured { @MainActor in
                 defer { answered.fire() }
@@ -454,7 +459,7 @@ final class FocusTurn {
             await heard(try await focusedWindow())
         }
         while let last = previous {
-            await last.begun.wait(until: picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : deadline)
+            await last.begun.wait(until: picksWorkspace == .named ? deadline : picksWorkspace == .fromHere ? time + FocusOwner.bodyLimit : nil)
             // The others go on from where the one before has left the focus and the windows
             if picksWorkspace != .named { await last.done.wait(until: EngineTime.current.now() + FocusOwner.bodyLimit) }
             if last.isOver { previous = last.previous; continue } // It never ran: then the one before it counts
