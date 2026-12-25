@@ -206,7 +206,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     }
 
     /// Pictures between two workspaces. Nil: the user has switched them off.
-    private let motion: MotionOnMac?
+    let motion: MotionOnMac?
 
     // MARK: The front
 

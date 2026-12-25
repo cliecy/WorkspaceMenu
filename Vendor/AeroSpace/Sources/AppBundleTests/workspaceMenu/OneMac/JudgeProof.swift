@@ -35,7 +35,7 @@ private struct Fault {
     static func of(_ question: Question) -> Fault {
         switch question {
             // The new windows say yes and come so late that nobody can wait for them
-            case .bare: Fault(also: [.keysLate]) { app { $0.moves = { app, id, point, go in if app.isInView(point) { app.mac.later(700.ms) { _ = go(point) }; return .answer(()) } else { return go(point) } } } }
+            case .bare: Fault(also: [.keysLate]) { app { $0.moves = { app, id, point, go in if app.isInView(point) { app.later(700.ms) { _ = go(point) }; return .answer(()) } else { return go(point) } } } }
             // The flag isn't switched off, and nobody notices
             case .slides: Fault(also: [.oldOverNew, .oldStays], world: .perfect(flag: true)) { app { $0.flag = { _, value, go in value ? go() : .answer(()) } } }
             // In view it takes one size, and then the right one
@@ -44,7 +44,7 @@ private struct Fault {
                     let reply = go(point)
                     guard app.isInView(point), let size = app.mac.windows[id]?.own.size else { return reply }
                     _ = app.fake.setSize(id, CGSize(width: size.width - 100, height: size.height), limit: .seconds(1))
-                    app.mac.later(20.ms) { _ = app.fake.setSize(id, size, limit: .seconds(1)) }
+                    app.later(20.ms) { _ = app.fake.setSize(id, size, limit: .seconds(1)) }
                     return reply
                 } }
             }
@@ -68,13 +68,11 @@ private struct Fault {
                 for _ in 0 ..< 4 { _ = go(point) }
                 return go(point)
             } } }
-            case .cover: Fault(world: .perfect(covers: .works), steps: [.key("workspace 2"), .wait(6000), .key("workspace 1"), .wait(1000)]) { ran { engine, command in
-                if command == "workspace 2" { engine.mac.cover([1]) { _ in } }
-            } }
+            case .cover: Fault(world: .perfect(covers: .works), steps: [.key("workspace 2"), .wait(6000)]) { ran { engine, _ in engine.motion?.isStuck = true } }
             // Two windows of a workspace in view, and the keys stay where they were
             case .keysWrong: Fault(also: [.model], steps: [.key("focus right"), .wait(3000)]) { fronts { _ in nil } }
             case .keysHidden: Fault(also: [.keysWrong, .model]) { fronts { _ in nil } }
-            case .shown: Fault { ran { _, command in if command == "workspace 2" { _ = Workspace.get(byName: "3").focusWorkspace() } } }
+            case .shown: Fault(also: [.flashes]) { ran { _, command in if command == "workspace 2" { _ = Workspace.get(byName: "3").focusWorkspace() } } }
             // Window 3 is on workspace 3
             case .homes: Fault { ran { engine, _ in
                 engine.window(3)?.bind(to: Workspace.get(byName: "4").rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
@@ -83,11 +81,11 @@ private struct Fault {
                 engine.window(3)?.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             } }
             // Window 6 says yes and stays in its corner
-            case .corner: Fault(also: [.writes]) { app { $0.moves = { app, id, point, go in id == 6 && app.isInView(point) ? .answer(()) : go(point) } } }
+            case .corner: Fault(also: [.writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in id == 6 && app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 5 says yes and stays in view
             case .inView: Fault(also: [.oldOverNew, .oldStays]) { app { $0.moves = { app, id, point, go in id == 5 && !app.isInView(point) ? .answer(()) : go(point) } } }
             // Window 6 comes to a place beside its own, whatever it is asked for
-            case .place: Fault(also: [.bare, .writes]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
+            case .place: Fault(also: [.bare, .writes, .oldOverNew]) { app { $0.moves = { app, id, point, go in go(id == 6 && app.isInView(point) ? Point(x: point.x + 40, y: point.y) : point) } } }
             // "Yes, it is on again"
             case .flag: Fault(world: .perfect(flag: true)) { app {
                 $0.flag = { app, value, go in value ? .answer(()) : go() }
@@ -95,7 +93,7 @@ private struct Fault {
             } }
             case .waiting: Fault { ran { engine, _ in engine.mac.later(100_000.ms) {} } }
             // Without a command the focus of the engine is another one, long after everything else
-            case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(6)?.focusWindow() } } } }
+            case .model: Fault { ran { engine, _ in engine.mac.later(2500.ms) { engine.mac.main.post("fault") { _ = engine.window(2)?.focusWindow() } } } }
             case .blocked: Fault { ran { engine, _ in engine.mac.later(1500.ms) { engine.mac.main.post("fault") { engine.mac.main.spend(150.ms) } } } }
         }
     }
@@ -112,7 +110,7 @@ private struct Fault {
     private static func parks(after delay: Micro) -> Sabotage {
         app { $0.moves = { app, id, point, go in
             if app.isInView(point) { return go(point) }
-            app.mac.later(delay) { _ = go(point) }
+            app.later(delay) { _ = go(point) }
             return .answer(())
         } }
     }
@@ -139,6 +137,12 @@ private struct FaultyApp: WriterApp, @unchecked Sendable {
     var isFlagOn: ((FaultyApp) -> Bool)?
 
     private var isOn: Bool { mac.watcher != nil }
+
+    /// Only the thread for an app can ask it for something.
+    func later(_ delay: Micro, _ body: @escaping () -> Void) {
+        nonisolated(unsafe) let body = body
+        mac.later(delay) { fake.thread.run { unsafe body() } }
+    }
 
     func isInView(_ point: Point) -> Bool { !mac.isOutOfSight(CGRect(x: point.x, y: point.y, width: 200, height: 200)) }
 

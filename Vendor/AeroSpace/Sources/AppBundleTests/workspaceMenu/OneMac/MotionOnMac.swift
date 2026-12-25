@@ -37,9 +37,12 @@ final class MotionOnMac: MotionHosting {
 
     func cancel(_: String, on display: CGDirectDisplayID?, fading _: Bool) { for display in display.map({ [$0] }) ?? mac.covers.keys.sorted() { lift(display) } }
 
+    /// A fault: no cover ever ends by itself.
+    var isStuck = false
+
     /// It goes when its pictures stand still. A new `begin` takes this back.
     func land(_ display: CGDirectDisplayID) {
-        guard let cover = mac.covers[display] else { return }
+        guard let cover = mac.covers[display], !isStuck else { return }
         mac.later(max(0, cover.stillAt - mac.clock.now)) { [self] in
             if mac.covers[display]?.number == cover.number { mac.main.post("landed") { self.lift(display) } }
         }
@@ -48,9 +51,6 @@ final class MotionOnMac: MotionHosting {
     private func lift(_ display: CGDirectDisplayID) {
         if mac.uncover(display) { mac.main.post("lifted") { self.onLifted?(display) } }
     }
-
-    /// The watchdog: no cover stays longer than this.
-    static let longest = 4000.ms
 
     func displaysChanged() { cancel("displays changed", on: nil, fading: false) }
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { for display in displays { lift(display) } }

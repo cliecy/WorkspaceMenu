@@ -142,11 +142,13 @@ final class MacRun {
         engine.start()
         settle()
         // Everybody knows the size of every window by now
+        var covered: [String: SwitchJudge.Grid] = [:]
         for number in [2, 3, 4, 1] {
             press("workspace \(number)")
             settle()
+            covered.merge(SwitchJudge.covered(on: mac)) { $1 }
         }
-        judge = SwitchJudge(mac, engine)
+        judge = SwitchJudge(mac, engine, covered)
     }
 
     private func press(_ raw: String) {

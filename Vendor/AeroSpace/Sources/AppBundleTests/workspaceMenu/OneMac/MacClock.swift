@@ -152,6 +152,7 @@ final class FakeThread: @unchecked Sendable {
 
     /// On this thread: somebody else goes on until `run` is called again.
     func wait() {
+        precondition(pthread_main_np() == 0, "Only the thread for an app can ask it for something")
         back.signal()
         turn.wait()
     }

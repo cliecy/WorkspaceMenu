@@ -58,8 +58,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private(set) var findings: [Finding] = []
     private(set) var times = SwitchTimes()
 
-    @MainActor init(_ mac: FakeMac, _ program: any SwitchUnderTest) {
-        (self.mac, self.program) = (mac, program)
+    @MainActor init(_ mac: FakeMac, _ program: any SwitchUnderTest, _ covered: [String: Grid]) {
+        (self.mac, self.program, self.covered) = (mac, program, covered)
         screen = Self.look(at: mac)
         learn()
         previous = prevFocusedWorkspace?.name
@@ -130,6 +130,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         shown = Dictionary(globalUnsortedMonitorInfos.map { (UInt32($0.monitorAppKitNsScreenScreensId), $0.visibleWorkspace.name) }) { $1 }
         current = globalFocus.workspace.name
         keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop
+        // If macOS has another one, that is found once, and the person goes on from there
+        if let key = mac.keyWindow?.id, homes[key] != nil { keys = .window(key) }
         isRearranged = false
         isJustResumed = false
     }
@@ -358,7 +360,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var piece: Piece?
     private var hardUntilRest = false
     /// Covered points of each workspace when it was last seen at rest.
-    private var covered: [String: Grid] = [:]
+    private var covered: [String: Grid]
+
+    /// Now, when everything is at rest: what the windows of the workspaces in view cover.
+    @MainActor static func covered(on mac: FakeMac) -> [String: Grid] {
+        let screen = look(at: mac)
+        return Dictionary(globalUnsortedMonitorInfos.compactMap { info in screen.displays[UInt32(info.monitorAppKitNsScreenScreensId)].map { (info.visibleWorkspace.name, $0.grid) } }) { $1 }
+    }
     private var screenBefore: Screen?
 
     private func begins(isPlain: Bool) {
@@ -672,7 +680,19 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Where a free window was when everything was at rest and it was in view.
     private var places: [UInt32: CGRect] = [:]
 
+    /// What was found at the last rest. As long as it stays like that, it is one fault.
+    private var known: Set<String> = []
+
     @MainActor private func judgeRest() {
+        let count = findings.count
+        findAtRest()
+        let new = findings[count...], texts = Set(new.map { "\($0.question) \($0.what)" })
+        findings.removeSubrange(count...)
+        findings += new.filter { !known.contains("\($0.question) \($0.what)") }
+        known = texts
+    }
+
+    @MainActor private func findAtRest() {
         for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name) }
         if program.hasQuit || isPaused {
             for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop && homes[window.id] != nil && isAway(window) {
