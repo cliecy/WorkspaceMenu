@@ -247,6 +247,7 @@ enum NewWindowOrigin {
         // Corner unhiding clamps with lastFloatingSize, so record the size the user currently sees.
         window.lastFloatingSize = CGSize(width: rect.width, height: rect.height)
     }
+    leavesStrip(window, in: workspace)
     window.bindAsFloatingWindow(to: workspace)
     if byMode { modeFloatedWindows.insert(window.windowId) }
 }

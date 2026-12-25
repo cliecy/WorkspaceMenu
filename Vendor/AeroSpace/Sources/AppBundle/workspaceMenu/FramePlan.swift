@@ -643,6 +643,9 @@ struct FramePlan {
 
     /// The first corner where no display shows more of the window than one point on one axis. The display that reaches
     /// furthest right has one, unless its Dock is there. If there is none at all, today's place.
+    ///
+    /// macOS and some apps keep a sliver of a window in sight, and nobody knows of it before. So of the two corners of a
+    /// display the one counts where such a window, that much further in, isn't on another display either.
     private func parkingPlace(_ window: Window, _ slot: Rect?, _ corners: [ParkingCorner]) -> (display: CGDirectDisplayID, topLeft: Point) {
         let own = corners[0].display, size = parkingSize(window, slot, on: own)
         // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
@@ -654,10 +657,16 @@ struct FramePlan {
                 case .bottomRightCorner: area.bottomRightCorner - Point(x: offset, y: offset)
             }
         }
-        let place = corners.first { corner in
+        func isOutOfSight(_ corner: ParkingCorner) -> Bool {
             let frame = Rect(topLeft(corner), size)
             return displays.allSatisfy { Self.shownLength(frame, on: $0.rect) <= 1 + Self.tolerance }
-        } ?? corners[0]
+        }
+        func staysOnItsDisplay(_ corner: ParkingCorner) -> Bool {
+            let further = topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? Self.sliver : -Self.sliver, y: -Self.sliver)
+            return displays.allSatisfy { $0.id == corner.display.id || Self.shownLength(Rect(further, size), on: $0.rect) <= 1 + Self.tolerance }
+        }
+        let first = corners.first(where: isOutOfSight) ?? corners[0]
+        let place = corners.first { $0.display.id == first.display.id && isOutOfSight($0) && staysOnItsDisplay($0) } ?? first
         return (place.display.id, topLeft(place))
     }
 

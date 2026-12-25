@@ -119,9 +119,12 @@ final class SwitchDriver {
     /// The size that a hidden tile was last asked for.
     private var sizedFor: [UInt32: CGSize] = [:]
 
+    /// Nil if it has the size of its slot, or as near to it as its app is known to go: that one refuses again each time.
     private func missingSize(_ id: UInt32) -> CGSize? {
         guard let slot = slots[id] else { return nil }
-        if let seen = state.windows[id]?.seen?.size, abs(seen.width - slot.width) <= 1, abs(seen.height - slot.height) <= 1 { return nil }
+        let smallest = windows[id].flatMap { smallestSizes[$0.windowId.rawId] } ?? .zero
+        let (width, height) = (max(slot.width, smallest.width), max(slot.height, smallest.height))
+        if let seen = state.windows[id]?.seen?.size, abs(seen.width - width) <= 1, abs(seen.height - height) <= 1 { return nil }
         return slot
     }
 
@@ -246,6 +249,7 @@ final class SwitchDriver {
 
     /// Every window comes out to where its workspace would show it, and then the engine lets go.
     private func pause() {
+        interruptPan()
         if !globalUnsortedMonitorInfos.isEmpty, !state.isLocked {
             FramePlan.prepareDisplays()
             takeDisplays()
@@ -298,7 +302,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
-            panned: pannedDisplay(),
+            panned: bareDisplay(),
             isCommand: isCommand,
         )
     }
@@ -314,6 +318,15 @@ final class SwitchDriver {
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
+
+    /// The pictures of a row that scrolls are up there and hide its windows. False once the windows are in place below them.
+    func isRowCovered(_ display: UInt32) -> Bool {
+        guard let cover = state.stages.first(where: { $0.display.id == display })?.cover else { return false }
+        return cover.isScroll && cover.phase != .landing
+    }
+    /// The same until the last picture is gone.
+    func hasRowPictures(_ display: UInt32) -> Bool { state.stages.first { $0.display.id == display }?.cover?.isScroll ?? false }
+    func pictureShift(on display: UInt32) async -> CGFloat? { await motion?.shift(on: display) }
 
     /// Nothing else is going on there that a row in the hand would disturb.
     func mayPan(_ display: UInt32) -> Bool {
@@ -731,7 +744,10 @@ final class SwitchDriver {
         tell(.displays(new.map(\.known)))
     }
 
-    func locked() { tell(.lock) }
+    func locked() {
+        interruptPan()
+        tell(.lock)
+    }
     func woke() { tell(.wake) }
     /// Apps that refused us may answer again.
     func tryAgain() {
@@ -747,6 +763,7 @@ final class SwitchDriver {
     }
 
     func askForQuit(_ frames: [UInt32: CGRect]) {
+        interruptPan()
         takeDisplays() // One may have gone a moment ago
         tell(.quit)
         nextLook?.cancel()

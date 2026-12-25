@@ -168,7 +168,7 @@ struct ShortcutSheet: Equatable {
 
                 // Letters that open the workspace of the same name.
                 let letters = candidates { entry, name in
-                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), let scalar = name.uppercased().unicodeScalars.first,
+                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), !entry.isLabelledOtherwise, let scalar = name.uppercased().unicodeScalars.first,
                           ("A"..."Z").contains(scalar) else { return nil }
                     return Int(scalar.value)
                 }

@@ -13,7 +13,7 @@ enum MouseSideButtonsMode: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .workspaces: return tr("Switch workspaces", "切换工作区")
+        case .workspaces: return tr("Workspaces", "切换工作区")
         case .forwardOnly: return tr("Forward only", "仅前进键")
         case .custom: return tr("Custom", "自定义")
         case .off: return tr("Off", "关闭")
@@ -199,6 +199,8 @@ enum MouseButtonAction: Hashable, Sendable {
     case shortcut(String)
     /// Whatever these keys do in the config.
     case config(ConfigChord)
+    /// A command of the engine without a key (`DirectCommand`).
+    case command(String)
     /// A real key press for the app in front.
     case press(Shortcut)
 
@@ -219,6 +221,8 @@ enum MouseButtonAction: Hashable, Sendable {
                 self = .shortcut(key)
             } else if let chord = rest("config:").flatMap(ConfigChord.init(rawValue:)) {
                 self = .config(chord)
+            } else if let id = rest("command:"), DirectCommand.ids.contains(id) {
+                self = .command(id)
             } else if let shortcut = rest("press:").flatMap(Self.keys) {
                 self = .press(shortcut)
             } else {
@@ -238,6 +242,7 @@ enum MouseButtonAction: Hashable, Sendable {
         case .scrollRow: return "scroll-row"
         case .shortcut(let key): return "key:\(key)"
         case .config(let chord): return "config:\(chord.rawValue)"
+        case .command(let id): return "command:\(id)"
         case .press(let shortcut):
             // By number: not every key has a name in AeroSpace's notation.
             let modifiers = Shortcut.aerospaceModifiers.filter { shortcut.flags.contains($0.value) }.keys.sorted()
@@ -265,7 +270,7 @@ enum MouseButtonAction: Hashable, Sendable {
         case .holdShortcuts: return tr("Show shortcuts while held", "按住显示快捷键")
         case .followRow: return tr("Scroll with the fingers, or switch workspace", "跟随手指滚动，或切换工作区")
         case .scrollRow: return tr("Scroll with the fingers", "跟随手指滚动")
-        case .passThrough, .shortcut, .config, .press: return tr("Normal click", "保持原功能")
+        case .passThrough, .shortcut, .config, .command, .press: return tr("Normal click", "保持原功能")
         }
     }
 
@@ -276,7 +281,9 @@ enum MouseButtonAction: Hashable, Sendable {
     /// Whether this action exists with this engine. A layout action kept from built-in tiling does nothing with a separate
     /// AeroSpace, so its click goes to the app instead of being swallowed. Keys of the config are looked up when they are used.
     func isAvailable(integrated: Bool) -> Bool {
+        if case .command(let id) = self { return integrated || DirectCommand[id]?.scrolls == false }
         guard case .shortcut(let key) = self else { return true }
+        if ModeAction.layout(key) != nil { return integrated }
         return ShortcutTitles.workspace(key, "workspace.go.") != nil || ShortcutTitles.workspace(key, "workspace.move.") != nil
             || ShortcutCatalogue.actions(integrated: integrated, workspaces: []).contains(key)
     }
@@ -287,16 +294,43 @@ enum MouseButtonAction: Hashable, Sendable {
         case .config: return "config-shortcut"
         case .press: return "key-press"
         case .shortcut(let key) where key.hasPrefix("workspace."): return "workspace-shortcut"
+        case .shortcut(let key) where ModeAction.layout(key) != nil: return "layout"
         default: return rawValue
         }
     }
 }
 
+/// A stored dictionary of strings. One broken value costs that value, not all the others.
+struct StoredStrings: Decodable {
+    let values: [String: String]
+
+    private struct Value: Decodable {
+        let text: String?
+        init(from decoder: Decoder) throws { text = try? decoder.singleValueContainer().decode(String.self) }
+    }
+
+    init(from decoder: Decoder) throws {
+        values = try decoder.singleValueContainer().decode([String: Value].self).compactMapValues(\.text)
+    }
+}
+
+/// What the user can set up under Custom, for the mouse and for the trackpad.
+protocol CustomBindings: Equatable {
+    /// It is none of the presets.
+    var isCustom: Bool { get }
+    /// Takes over what has no row here: everything but the usual rows.
+    mutating func addHidden(from other: Self)
+}
+
 /// What all buttons do.
-struct MouseButtonBindings: Equatable, Codable, Sendable {
+struct MouseButtonBindings: Equatable, Codable, Sendable, CustomBindings {
     /// The three usual buttons by themselves are only here while they do something. Another trigger is here as long as it has a
     /// row, and four directions as long as they are switched on.
     private var actions: [MouseSlot: MouseButtonAction] = [:]
+    /// What this version doesn't know, such as an action of a newer one. It does nothing and is stored again as it was.
+    private var unknown: [String: String] = [:]
+
+    static func == (a: Self, b: Self) -> Bool { a.actions == b.actions }
 
     static let workspaces = MouseButtonBindings(back: .previousWorkspace, forward: .nextWorkspace)
     static let forwardOnly = MouseButtonBindings(forward: .nextWorkspace)
@@ -311,7 +345,10 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
 
     subscript(slot: MouseSlot) -> MouseButtonAction {
         get { actions[slot] ?? .passThrough }
-        set { actions[slot] = newValue == .passThrough && slot.direction == nil && slot.trigger.isUsual ? nil : newValue }
+        set {
+            unknown[slot.rawValue] = nil
+            actions[slot] = newValue == .passThrough && slot.direction == nil && slot.trigger.isUsual ? nil : newValue
+        }
     }
 
     /// The click of a button by itself.
@@ -331,13 +368,17 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     func has(_ trigger: MouseTrigger) -> Bool { trigger.isUsual || actions.keys.contains { $0.trigger == trigger } }
 
     mutating func add(_ trigger: MouseTrigger) { if !has(trigger) { actions[MouseSlot(trigger)] = .passThrough } }
-    mutating func remove(_ trigger: MouseTrigger) { actions = actions.filter { $0.key.trigger != trigger } }
+    mutating func remove(_ trigger: MouseTrigger) {
+        actions = actions.filter { $0.key.trigger != trigger }
+        unknown = unknown.filter { MouseSlot(rawValue: $0.key)?.trigger != trigger }
+    }
 
     func hasDirections(_ trigger: MouseTrigger) -> Bool { MouseDirection.allCases.contains { actions[MouseSlot(trigger, $0)] != nil } }
 
     /// Nil switches the directions off.
     mutating func setDirections(_ trigger: MouseTrigger, _ directions: [MouseDirection: MouseButtonAction]?) {
         for direction in MouseDirection.allCases {
+            unknown[MouseSlot(trigger, direction).rawValue] = nil
             actions[MouseSlot(trigger, direction)] = directions.map { $0[direction] ?? .passThrough }
         }
         if !trigger.isUsual, actions[MouseSlot(trigger)] == nil { actions[MouseSlot(trigger)] = .passThrough }
@@ -347,6 +388,13 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     func trigger(_ button: MouseButton, _ modifiers: MouseModifiers) -> MouseTrigger {
         let exact = MouseTrigger(button: button, modifiers: modifiers)
         return has(exact) ? exact : MouseTrigger(button: button)
+    }
+
+    var isCustom: Bool { mode == .custom }
+
+    mutating func addHidden(from other: Self) {
+        actions.merge(other.actions.filter { !($0.key.trigger.isUsual && $0.key.direction == nil) }) { mine, _ in mine }
+        unknown.merge(other.unknown.filter { MouseSlot(rawValue: $0.key).map { !($0.trigger.isUsual && $0.direction == nil) } ?? true }) { mine, _ in mine }
     }
 
     var allPassThrough: Bool { actions.values.allSatisfy { $0 == .passThrough } }
@@ -379,17 +427,22 @@ struct MouseButtonBindings: Equatable, Codable, Sendable {
     // know as a normal click, and doesn't look at the other keys.
 
     init(from decoder: Decoder) throws {
-        for (key, value) in try decoder.singleValueContainer().decode([String: String].self) {
-            guard let slot = MouseSlot(rawValue: key) else { continue }
+        for (key, value) in try decoder.singleValueContainer().decode(StoredStrings.self).values {
+            guard let slot = MouseSlot(rawValue: key) else {
+                unknown[key] = value
+                continue
+            }
             // Unknown values (a removed action, a typo, a newer version) keep the normal click.
             let action = MouseButtonAction(rawValue: value).flatMap { $0.isAvailable(integrated: true) ? $0 : nil }
             self[slot] = action ?? .passThrough
+            if action == nil { unknown[key] = value }
         }
     }
 
     func encode(to encoder: Encoder) throws {
         var stored = Dictionary(uniqueKeysWithValues: actions.map { ($0.key.rawValue, $0.value.rawValue) })
         for button in MouseButton.usual { stored[button.rawValue] = self[button].rawValue }
+        stored.merge(unknown) { $1 }
         var container = encoder.singleValueContainer()
         try container.encode(stored)
     }
