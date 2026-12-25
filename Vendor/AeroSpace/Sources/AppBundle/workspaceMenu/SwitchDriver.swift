@@ -646,7 +646,8 @@ final class SwitchDriver {
                     lookSoon()
                 }
             }
-            if sight.hasSuspects { lookAtRest() }
+            // Mission Control passes. A window may have moved meanwhile, and without a request nobody else would look again
+            if sight.hasSuspects || reading == .unusable(.missionControl) { lookAtRest() }
         }
         guard let seen = reading.seenOrNil else { return tell(.looked(nil)) }
         if !isForTheseDisplays(seen) {

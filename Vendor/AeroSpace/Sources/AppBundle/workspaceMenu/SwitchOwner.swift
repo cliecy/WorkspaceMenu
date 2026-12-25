@@ -267,6 +267,8 @@ enum SwitchOwner {
         /// The last one that it had for more than a moment.
         var homeBefore: Home?
         var isFromHome = false
+        /// Its app has said that it is back, and nobody could see it, for example behind a fullscreen Space.
+        var isBackUnseen = false
         /// Moved, and not by us. The next wish says what it means.
         var isAdrift = false
         /// Asked for a size, and not seen since. Until then the seen size may be an old one.
@@ -801,6 +803,7 @@ private struct Step {
 
     private mutating func see(_ window: inout Owner.Window, _ before: CGRect?) {
         let inView = window.seen.flatMap { isHidden($0) ? nil : $0 }
+        if window.seen != nil { window.isBackUnseen = false }
         if window.seen != nil, inView == nil { (window.isFromHome, window.isAdrift) = (true, false) }
         if !window.isWanted, let inView, let place = home(inView, nil) { window.display = place.display.id } // The one it covers
 
@@ -833,6 +836,8 @@ private struct Step {
                     }
                 } else if ask.goal == .hidden, let inView, isSliver(inView) {
                     window.rests(.hidden, at: inView)
+                } else if case .at = ask.goal, window.seen == nil {
+                    window.isBackUnseen = true
                 }
             }
         }
@@ -882,7 +887,7 @@ private struct Step {
             // Not on screen isn't hidden: behind a native fullscreen Space nothing is, and it comes back with the desktop
             case .hidden:
                 if let away = window.restedAway, away.isSure, let seen = window.seen, seen.isSame(away.at) { return true }
-                return window.seen.map(isHidden) ?? window.isFromHome
+                return window.seen.map(isHidden) ?? (window.isFromHome && !window.isBackUnseen)
         }
     }
 
@@ -1019,7 +1024,7 @@ private struct Step {
                 // Also if it was given a place and hasn't been asked to go there yet
                 let isHome = window.home.flatMap { home in window.seen.map { $0.isAt(home.frame) && $0.hasSize(of: home.frame) } } ?? true
                 isOnItsWay = window.isFromHome || window.ask != nil || !isHome
-                window.isFromHome = true
+                (window.isFromHome, window.isBackUnseen) = (true, false)
                 if window.home == nil { window.firstPark = state.lastNumber }
                 actions.append(.park(id, on: window.display, number: state.lastNumber))
         }

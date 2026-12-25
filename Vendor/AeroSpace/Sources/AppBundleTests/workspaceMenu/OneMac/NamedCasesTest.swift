@@ -340,11 +340,31 @@ import Testing
     @Test func o8NativeFullscreenBeforeAWindowHasArrived() {
         var world = world([usual, usual, shows(250.ms)], [w(0, 1), w(2, 2, free), w(1, 2)])
         world.habits.slidesSpacesFor = 450.ms
-        on(world, known: "30: a window that was asked into view still counts as parked, and isn't asked away") { run in
+        on(world) { run in
             run.does("workspace 2; wait 1500; workspace 1; wait 1500; workspace 2; wait 60; native; wait 1500; workspace 1; wait 300")
             #expect(run.mac.isOutOfSight(run.window(2).own))
             run.does("wait 2000")
             run.expect(1, 1)
+        }
+    }
+
+    /// An app says yes, and its window stays in the corner, with a piece in view. Behind a fullscreen Space nobody can see that. The corner
+    /// is not where the person had it.
+    @Test func o8AWindowThatStaysInItsCornerBehindNativeFullscreen() {
+        var sticky = usual
+        sticky.sliver = CGSize(width: 18, height: 76)
+        var world = world([usual, usual, sticky], [w(0, 1), w(2, 2, free), w(1, 2)]), hasLied = false
+        world.habits.slidesSpacesFor = 450.ms
+        let sabotage = Sabotage(app: { app in
+            FaultyApp(fake: app, moves: { app, id, point, go in
+                if hasLied || id != 2 || !app.isInView(point) { return go(point) }
+                hasLied = true
+                return .answer(())
+            })
+        })
+        on(world, sabotage) { run in
+            run.does("workspace 2; wait 60; native; wait 1500; leave; wait 3000")
+            #expect(hasLied && run.window(2).own == free)
         }
     }
 
@@ -414,7 +434,7 @@ import Testing
 
     /// A list that is no use says nothing, and then somebody has to look once more. Seeds 1416 and 4642.
     @Test(arguments: ["mission 200; moves 0", "drag -1 60 0; mission 600"]) func o2AWindowThatMovedAroundMissionControl(_ steps: String) {
-        on(world([usual, usual], [w(0, 1), w(1, 2)]), known: "34: nobody looks again after a list that was no use") { run in
+        on(world([usual, usual], [w(0, 1), w(1, 2)])) { run in
             let slot = run.window(1).shown
             run.does("\(steps); wait 3000")
             #expect(run.window(1).shown == slot)
