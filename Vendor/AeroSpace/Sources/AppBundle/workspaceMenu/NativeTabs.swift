@@ -98,8 +98,8 @@ final class NativeTabs {
     /// Windows that were shown and no longer are, since when, and where they were or were going.
     private var left: [OpaqueWindowId: Left] = [:]
     private var known: Set<OpaqueWindowId> = []
-    /// The displays as a pass saw them last, and since when they are like that. macOS moves the windows when they change.
-    private var displays: (areas: Set<CGRect>, since: TimeInterval) = ([], 0)
+    /// The displays as a pass saw them last, and when it saw that they had changed. macOS moves the windows then.
+    private var displays: (areas: Set<CGRect>, changedAt: TimeInterval)?
     /// Where a window was when a pass first saw it. One that its app opened as a tab came in the place of the tab before it.
     private var firstFrames: [OpaqueWindowId: CGRect] = [:]
     private var shownBefore: Set<OpaqueWindowId> = []
@@ -131,6 +131,7 @@ final class NativeTabs {
         shownBefore = []
         snapshots = [:]
         closed = [:]
+        displays = nil
         observing = false
     }
 
@@ -278,7 +279,7 @@ final class NativeTabs {
         }
 
         let areas = Set(globalUnsortedMonitorInfos.map(\.rect.cgRect))
-        if areas != displays.areas { displays = (areas, now) }
+        if areas != displays?.areas { displays = (areas, displays == nil ? -.infinity : now) }
         let back = shown.intersection(left.keys) // They were away themselves, so they took nobody's place
         for id in back { left[id] = nil }
         if observing {
@@ -440,8 +441,8 @@ final class NativeTabs {
         if let only = matches.singleOrNil() { return only }
         // macOS has moved the windows since, and nobody saw the old tab where the new one is. If only one can have left for it, it was that one
         if matches.isEmpty, isUnseen(window.windowId) || held[window.windowId] != nil,
-           let now = server?.now(), now - displays.since <= Self.restoreWindow,
-           let only = candidates.filter({ windows[$0] != nil && abs(left[$0]!.since - displays.since) <= Self.movedWait }).singleOrNil() { return only }
+           let now = server?.now(), let changedAt = displays?.changedAt, now - changedAt <= Self.restoreWindow,
+           let only = candidates.filter({ windows[$0] != nil && abs(left[$0]!.since - changedAt) <= Self.movedWait }).singleOrNil() { return only }
         guard let group = groups[window.windowId] else {
             // A new tab. If one that has closed had a next one, that has shown by now. So it is the one that has left the screen and is still there
             return matches.filter { windows[$0] != nil }.singleOrNil()

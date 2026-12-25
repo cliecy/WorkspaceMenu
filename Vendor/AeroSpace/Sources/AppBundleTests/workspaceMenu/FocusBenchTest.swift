@@ -494,10 +494,12 @@ struct FocusBenchTest {
         for (gap, isAlone) in [(120, true), (200, true), (120, false), (200, false), (700, false)] {
             let bench = try await bench(["7", "1"])
             if !isAlone { bench.window("beside", on: "1") }
-            FocusOwner.shared.pressed(isCommand: true)
+            bench.pressCommand(held: gap + 30)
             bench.close(bench.windows[1])
             await bench.pass(gap)
-            bench.mac.bringToFrontForTests(bench.windows[0]) // Command was never let go, so nobody hears of it
+            bench.pressTab() // Nobody hears of it
+            await bench.pass(30)
+            bench.mac.bringToFrontForTests(bench.windows[0]) // Command is let go
             try await bench.settle()
             expectEnd("7", bench, "Tab after \(gap) ms")
             try await bench.finish()
