@@ -12,7 +12,7 @@ protocol FakeMacProgram: AnyObject {
     /// Command went down or up at this time, without a shortcut of ours.
     func commandChanged(isDown: Bool, at time: Micro)
     /// The left button. `window`: what lies on top at the pointer.
-    func buttonDown(on window: UInt32?)
+    func buttonDown(on window: UInt32?, isMenu: Bool)
     func buttonUp()
     /// What `NSWorkspace` says, about this app if it is about one.
     func workspace(_ notice: Notification.Name, _ app: Int32?)
@@ -105,6 +105,11 @@ final class FakeMac: @unchecked Sendable {
         var unhidesApps = false
         /// Until an app says that a window is in the Dock. It is off the screen as soon as it begins to go there. On a real Mac 330 ms.
         var tellsMinimisedAfter: Micro = 0
+        /// A window has gone, and its app puts the next one in front once more this much later, also over another app: when the first one
+        /// has arrived in the Dock, for example.
+        var takesKeysAgainAfter: Micro?
+        /// And nobody is told that.
+        var takesKeysUnheard = false
         /// How long Command stays down with a key like Cmd-W. Nil is somebody who does all that with the pointer.
         var holdsCommandFor: Micro?
         /// Another program closes, hides and quits, and nobody presses or clicks anything.

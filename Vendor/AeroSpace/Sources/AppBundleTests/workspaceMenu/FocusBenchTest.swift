@@ -504,16 +504,22 @@ struct FocusBenchTest {
         }
     }
 
-    /// keys-6: the window goes when its app is no longer in front.
-    @Test(arguments: ["closes", "hides"]) func leavingAWindowThatEndsByItselfIsFollowed(_ how: String) async throws {
+    /// keys-6: the window goes when its app is no longer in front. If the app hides, that looks the same as a quick ⌘H, and then
+    /// nobody has chosen the next one. Only a launcher hides like that.
+    @Test(arguments: ["closes", "hides", "launcher hides"]) func leavingAWindowThatEndsByItselfIsFollowed(_ how: String) async throws {
         let bench = try await bench(["7", "1"])
         config.automaticallyUnhideMacosHiddenApps = false
         bench.window("beside", on: "1")
         bench.app("w7").answers = .after(20)
+        bench.app("w1").isAccessory = how == "launcher hides"
         bench.chooseApp(of: bench.windows[0])
         if how == "closes" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
         try await bench.settle()
-        expectEnd("7", bench, how)
+        if how == "hides" {
+            #expect(globalFocus.workspace.name == "1" && globalFocus.windowOrNil === bench.windows[2] && bench.mac.front === bench.windows[2], "\(bench.log.text)")
+        } else {
+            expectEnd("7", bench, how)
+        }
         try await bench.finish()
     }
 

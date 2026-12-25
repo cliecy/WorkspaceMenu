@@ -12,12 +12,15 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
     @MainActor var isHidden: Bool { get }
     @MainActor var hasQuit: Bool { get }
     @MainActor func unhide()
+    /// It has no icon in the Dock, as a launcher
+    @MainActor var isAccessory: Bool { get }
 }
 
 extension AbstractApp {
     @MainActor var isHidden: Bool { false }
     @MainActor var hasQuit: Bool { false }
     @MainActor func unhide() {}
+    @MainActor var isAccessory: Bool { false }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         if lhs.pid == rhs.pid {

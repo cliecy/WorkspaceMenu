@@ -259,7 +259,7 @@ final class MacRun {
     /// The left button goes down on this window, and its app comes to the front with it.
     private func press(on window: FakeWindow) {
         mac.moveHand(to: mac.openPoint(of: window), isDown: true)
-        mac.tell("button") { $0.buttonDown(on: window.id) }
+        mac.tell("button") { $0.buttonDown(on: window.id, isMenu: false) }
         mac.comesToFront(window.app, window)
     }
 
@@ -304,7 +304,7 @@ final class MacRun {
         guard app === mac.front, !mac.habits.isDoneByProgram else { return }
         if let time = mac.habits.holdsCommandFor { return mac.pressCommand(holdingFor: time) }
         mac.moveHand(to: window.flatMap(mac.openPoint), isDown: true)
-        mac.tell("person") { [id = window?.id] in $0.buttonDown(on: id) }
+        mac.tell("person") { [id = window?.id] in $0.buttonDown(on: id, isMenu: id == nil) }
         mac.pass(60.ms)
         letGo()
     }
@@ -353,7 +353,7 @@ final class MacRun {
                 judge.picks(window.id)
                 if isDock || isMenu {
                     mac.moveHand(isDown: true)
-                    mac.tell("person") { $0.buttonDown(on: nil) }
+                    mac.tell("person") { $0.buttonDown(on: nil, isMenu: isMenu) }
                 } else {
                     // macOS brings the app when Command is let go
                     mac.pressCommand(holdingFor: 0)
@@ -398,7 +398,7 @@ final class MacRun {
                 judge.opens(window.id, isRace: judge.isBringing)
                 // With a click in the Dock
                 mac.moveHand(isDown: true)
-                mac.tell("person") { $0.buttonDown(on: nil) }
+                mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }
                 mac.pass(mac.pick(5.ms ... 30.ms))
                 letGo()
                 mac.bringBack(window)
