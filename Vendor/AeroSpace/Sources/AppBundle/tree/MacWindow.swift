@@ -98,7 +98,10 @@ final class MacWindow: Window {
     }
 
     /// WorkspaceMenu
-    @MainActor override func isListedAlone() async -> Bool { (try? await macApp.getAxWindowsCount(.nonCancellable)) == 1 }
+    @MainActor override func isListedAlone() async -> Bool {
+        if (try? await macApp.getAxWindowsCount(.nonCancellable)) != 1 { return false }
+        return (try? await macApp.getTabsCount(windowId, .nonCancellable)) ?? 0 <= 1
+    }
     @MainActor override func quitApp() -> Bool { macApp.nsApp.terminate() } // WorkspaceMenu
 
     @MainActor override func nativeFocus(raise: Bool) {

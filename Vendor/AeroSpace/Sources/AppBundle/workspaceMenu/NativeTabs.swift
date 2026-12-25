@@ -172,18 +172,25 @@ final class NativeTabs {
         }
     }
 
-    /// Its app has no other window or tab, as far as anybody can tell. If macOS doesn't say, there may be one.
+    /// Its app has no other window that the person could go back to, as far as anybody can tell: also not on another Space. If macOS doesn't
+    /// say, there may be one. Many apps keep windows that they have closed or never shown. Those are on no Space, and don't count. Tabs are on
+    /// none either, but the window itself has the list of its tabs (`isListedAlone`).
     func isOnlyWindow(_ window: Window) -> Bool {
         let pid = window.app.pid
         if Window.all.contains(where: { $0 !== window && $0.app.pid == pid && $0.lifeStatus != .dead && !($0.parent is MacosPopupWindowsContainer) }) { return false }
         guard let server else { return true }
         guard let shown = server.shown(), !shown.isEmpty else { return false }
-        return !server.windows(pid).contains { id, other in id != window.windowId && !other.isOnScreen && isNoWindowYet(id) && !isHelper(other.frame) }
+        return !server.windows(pid).contains { id, other in id != window.windowId && shown.contains(id.rawId) && isNoWindowYet(id) && !isHelper(other.frame) }
     }
 
     /// Its app no longer has it. Many apps keep it all the same, and then the window server has it out of sight until they quit.
     func hasClosed(_ id: OpaqueWindowId) { ended.insert(id) }
     private var ended: Set<OpaqueWindowId> = []
+
+    /// The windows of this app on the screen, also those that the engine doesn't know.
+    func onScreen(_ pid: Int32) -> Set<OpaqueWindowId> {
+        server?.windows(pid).filter { $1.isOnScreen && !isHelper($1.frame) }.keys.toSet() ?? []
+    }
 
     /// Nobody knows it, or not as a window of its own.
     private func isNoWindowYet(_ id: OpaqueWindowId) -> Bool {

@@ -99,12 +99,15 @@ struct LapsedRegistrations {
     enum Item: Equatable {
         /// New windows, and the one with the focus.
         case app
+        /// Another tab in front. An app can refuse that, and is managed all the same.
+        case tabs
         case window(UInt32)
     }
 
     private var items: [Item] = []
     var isEmpty: Bool { items.isEmpty }
 
+    mutating func addTabs() { if !items.contains(.tabs) { items.append(.tabs) } }
     mutating func add(windows: some Sequence<UInt32>) { items = [.app] + windows.sorted().map(Item.window) }
 
     /// Registers for the next one, and says whether to go on with another. `register` answers with a time-out if the app says

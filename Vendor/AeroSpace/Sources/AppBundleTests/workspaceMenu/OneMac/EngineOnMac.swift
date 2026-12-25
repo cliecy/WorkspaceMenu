@@ -729,7 +729,7 @@ final class EngineWindow: Window, @unchecked Sendable {
         return (try? await engineApp.hasEnded(number, .cancellable)) ?? false
     }
 
-    @MainActor override func isListedAlone() async -> Bool { await engineApp.windowsCount() == 1 }
+    @MainActor override func isListedAlone() async -> Bool { await engineApp.windowsCount() == 1 && engineApp.engine.mac.tabsCount(number) <= 1 }
     @MainActor override func quitApp() -> Bool {
         engineApp.engine.closes?(number)
         engineApp.engine.mac.quits(engineApp.fake)
