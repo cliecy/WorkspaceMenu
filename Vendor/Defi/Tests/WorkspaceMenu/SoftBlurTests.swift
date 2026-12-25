@@ -47,6 +47,25 @@ private final class Hand: Sendable {
         #expect(surface.isHidden)
     }
 
+    /// Its clock runs from the press on, so it is as thick as ever when the window comes in.
+    @Test func itsWindowCanComeInLater() {
+        _ = driver.press(waits: true)
+        hand.move(10); driver.step()
+        #expect(surface.isHidden && surface.level > 0.4)
+        driver.show()
+        #expect(!surface.isHidden)
+    }
+
+    /// The real clock. The focus never goes out, for example because the app hangs. Then the window comes in by itself.
+    @Test func aWindowThatWaitsLeavesNothingBehind() async throws {
+        let driver = SoftDriver(surface)
+        _ = driver.press(waits: true)
+        #expect(surface.isHidden)
+        // Another test may hold the main thread meanwhile, and then the window never comes in. It must not come after the blur is over either
+        for _ in 0 ..< 20000 where driver.isUp { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(!driver.isUp && surface.isHidden)
+    }
+
     /// Nobody ever asks for the end, as when the main thread hangs.
     @Test func itGoesByItself() {
         _ = driver.press()

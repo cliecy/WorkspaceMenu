@@ -185,6 +185,28 @@ struct PassBenchTest {
         try await bench.finish()
     }
 
+    /// Bringing in the window of the blur holds the main thread, and the answer that the new window has moved waits behind that.
+    /// So it comes after the request for the keys. With two windows, the app raises one first.
+    @Test(arguments: [1, 2]) func theBlurComesInAfterTheKeysHaveBeenAskedFor(windows: Int) async throws {
+        let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)]), blur = FakeBlur()
+        SwitchMotion.style = .soft
+        let bench = try await PassBench(motion: { $0.makeMotion(host: host, blur: blur) })
+        bench.window("old", on: "1")
+        for number in 1 ... windows { bench.window("new\(number)", on: "2", app: "new") }
+        try await bench.show("1")
+        await bench.pass(3000)
+        var askedFirst: [Bool] = []
+        blur.onShow = { askedFirst.append(bench.log.has(.askFocus("new\(windows)"))) }
+        bench.app("new").answers = .after(4)
+        bench.log.clear()
+        bench.command("workspace 2")
+        try await bench.until("the blur begins") { blur.log.last == "press 1" }
+        #expect(!blur.isShown)
+        try await bench.settle()
+        #expect(blur.isShown && askedFirst == [true] && blur.log.last == "lift 1", "\(blur.log)")
+        try await bench.finish()
+    }
+
     @Test func quittingTakesThePicturesAwayFirst() async throws {
         let host = FakeHost([1: CGRect(x: 0, y: 25, width: 1920, height: 1055)])
         SwitchMotion.style = .slide

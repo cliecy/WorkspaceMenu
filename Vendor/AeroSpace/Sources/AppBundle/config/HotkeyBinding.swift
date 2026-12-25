@@ -52,6 +52,7 @@ extension HotKey {
     let targetBindings = targetMode.flatMap { config.modes[$0] }?.bindings ?? [:]
     for binding in targetBindings.values where !hotkeys.keys.contains(binding.descriptionWithKeyCode) {
         hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
+            SwitchLog.shared?.reached(.heard)
             Task.startUnstructured {
                 if let activeMode {
                     try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: activeMode,
