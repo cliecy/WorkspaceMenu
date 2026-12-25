@@ -561,6 +561,9 @@ final class SwitchDriver {
 
     // MARK: - What others ask
 
+    /// Any window, also one that has no place yet.
+    func glance(at window: Window) -> WindowGlance? { sight.glance(at: window.number) }
+
     /// A new window, before anybody has seen it on screen.
     func appears(_ id: UInt32, at rect: Rect?) { if state.windows[id] == nil { told[id] = rect ?? told[id] } }
 

@@ -681,6 +681,17 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Until it shows it is among the popups, but nobody knows yet what it is. A rule then sends it to another workspace.
+    @Test(arguments: [0, 25, 100, 5000]) func aNewWindowIsNoPopupThatCloses(showsAfter time: Int) async throws {
+        let bench = try await bench(["7", "1"])
+        config.onWindowDetected = [WindowDetectedCallback(rawRun: parseCommand("move-node-to-workspace 5").cmdOrDie)]
+        await bench.pass(1500)
+        let new = bench.open("new", app: "w7", showsAfter: time)
+        try await bench.settle()
+        #expect(new.nodeWorkspace?.name == "5" && globalFocus.windowOrNil === new && bench.mac.front === new, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// keys-1: chosen in our panel, outside of any command.
     @Test func aWindowChosenInOurPanelKeepsTheKeys() async throws {
         for delay in [0, 100, 400] {

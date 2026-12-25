@@ -101,6 +101,7 @@ final class FocusOwner {
 
     /// The data should flow (from nativeFocused to focused).
     func reported(_ window: Window?, read: Int) async {
+        if window?.isNewSince != nil { return } // Nobody knows yet whether it is a popup. The answer comes with its place
         if let last = requests.leaves(report(window), read: read, now: now), await hasEnded(last.window) {
             // One that hides as soon as another one is chosen has not made macOS choose that one
             let isAppGone = hasQuit(last.pid) || app(last.pid)?.isHidden == true && requests.newest?.app != window?.app.pid

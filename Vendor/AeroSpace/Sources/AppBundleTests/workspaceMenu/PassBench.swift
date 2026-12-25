@@ -510,15 +510,27 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// It says yes and stays where it is.
     @MainActor var refusesPositions = false
     @MainActor fileprivate(set) var isClosed = false
+    /// Its app has only taken it off the screen. The window server still knows it, and it can come back: `PassBench.reopen`.
+    @MainActor fileprivate(set) var isOrderedOut = false
+    /// Our invisible window had the keyboard when it opened.
+    @MainActor fileprivate var cameOverDesktop = false
     /// The screen is locked, and its app doesn't say that it has it: `PassBench.lock`.
     @MainActor fileprivate(set) var isLocked = false
     /// Its app took the frame that quitting sent.
     @MainActor fileprivate(set) var isRestored = false
     /// Another tab of its group shows.
     @MainActor fileprivate(set) var isBackgroundTab = false
-    @MainActor fileprivate var isDialog = false
+    /// What its app calls it.
+    @MainActor var kind = AxUiElementWindowType.window
+    /// The window server's. 0 is an ordinary window.
+    @MainActor var layer = 0
+    /// Until then its app has it, but it isn't on screen.
+    @MainActor fileprivate(set) var showsAt = 0
+    override var isNewSince: ContinuousClock.Instant? {
+        didSet { MainActor.assumeIsolated { if oldValue != nil, isNewSince == nil, nodeWorkspace != nil { bench.log.add(.joined(label)) } } }
+    }
     /// The engine puts it on no workspace, like a video in a window of its own or a launcher.
-    @MainActor fileprivate(set) var isPopup = false
+    @MainActor var isPopup: Bool { kind == .popup || layer > 3 && layer != 8 && layer != 101 }
     /// Its app leaves it out of this many answers although it is there.
     @MainActor var isLeftOut = 0
     /// Its app lists it but says nothing about it, or the mouse button is down.
@@ -532,7 +544,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     /// The last position and size the engine asked for, since `PassBench.forgetAsked()`.
     @MainActor fileprivate(set) var asked: (topLeft: Point?, size: CGSize?) = (nil, nil)
 
-    /// It isn't in the engine's tree before `PassBench.register`.
+    /// It isn't in the engine's tree before `PassBench.detect`.
     @MainActor fileprivate init(_ id: UInt64, _ label: String, _ app: BenchApp, frame: Rect) {
         self.label = label
         title = label
@@ -547,7 +559,7 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
         self.init(old.windowId.rawId, old.label, old.benchApp, frame: old.place.end)
         (place, title, smallest) = (old.place, old.title, old.smallest)
         (refusesSizes, refusesPositions) = (old.refusesSizes, old.refusesPositions)
-        (isBackgroundTab, isDialog, nativeState) = (old.isBackgroundTab, old.isDialog, old.nativeState)
+        (isBackgroundTab, kind, layer, nativeState) = (old.isBackgroundTab, old.kind, old.layer, old.nativeState)
     }
 
     nonisolated var description: String { label }
@@ -584,6 +596,13 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState { nativeState }
+
+    /// As `MacApp.getAxUiElementWindowType`.
+    @MainActor override func getWindowType(_ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
+        try await benchApp.askForASecond(orElse: .timeout) { [self] in
+            isClosed || isLocked ? nil : .succ(place.end.size.isTooSmallToUse ? .popup : kind)
+        }
+    }
 
     /// As `MacWindow.closeAxWindow`.
     override func closeAxWindow() {
@@ -846,6 +865,13 @@ final class BenchMac {
         frontPid = nil
         if let next = order.first(where: { !$0.isBackgroundTab && !$0.benchApp.isHidden && !$0.benchApp.hasQuit }) { bringToFront(next) }
     }
+
+    /// What had the keyboard before gets it back: another window of its app if there is one, our invisible one, or the next app.
+    fileprivate func removeOverlay(_ window: BenchWindow) {
+        let hadKeyboard = front === window
+        remove(window, quits: hadKeyboard && !window.cameOverDesktop)
+        if hadKeyboard, front == nil { activate(pid: myPid) }
+    }
 }
 
 /// `appForTests`: answers for the app in front.
@@ -865,7 +891,7 @@ private final class BenchFront: AbstractApp {
 
     @MainActor private func report(_ window: BenchWindow?) async throws -> Window? {
         guard let window, !window.isClosed, !window.isLocked else { return nil }
-        if !window.isBound { try await bench.detect(window) } // As `MacApp.getFocusedWindow`
+        if !window.isBound || window.isNewSince != nil { try await bench.detect(window) } // As `MacApp.getFocusedWindow`
         return window
     }
 }
@@ -898,7 +924,7 @@ final class BenchWindowServer {
 
     /// Without a line in the log, for checks in tests.
     func row(_ window: BenchWindow) -> Row {
-        Row(id: window.windowId.rawId, pid: window.app.pid, layer: 0, frame: window.place.frame(at: bench.clock.now - lag).cgRect)
+        Row(id: window.windowId.rawId, pid: window.app.pid, layer: window.layer, frame: window.place.frame(at: bench.clock.now - lag).cgRect)
     }
 
     /// What `WindowSight` asks.
@@ -913,10 +939,12 @@ final class BenchWindowServer {
                 ]
             }
         }
-        func isOnScreen(_ window: BenchWindow) -> Bool { !window.isBackgroundTab && !window.benchApp.isHidden && window.nativeState != .nativeMinimized }
+        func isOnScreen(_ window: BenchWindow) -> Bool {
+            !window.isBackgroundTab && !window.benchApp.isHidden && window.nativeState != .nativeMinimized && !window.isClosed && bench.clock.now >= window.showsAt
+        }
         return WindowListSource(
             onScreen: { [bench] in rows(bench.mac.order.filter(isOnScreen)) },
-            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && !$0.isClosed }) },
+            only: { [bench] ids in rows(bench.windows.filter { ids.contains($0.number) && (!$0.isClosed || $0.isOrderedOut) }) },
             displays: { [bench] in bench.displays.map(\.rect.cgRect) },
             now: { EngineTime.current.now() },
         )
@@ -1101,12 +1129,7 @@ final class PassBench {
         ask: { [unowned self] pid in try await apps.first { $0.pid == pid }?.readWindows() ?? .quit },
         register: { [unowned self] id, _ in
             guard let window = windows.first(where: { $0.windowId == id }) else { return nil }
-            // As `MacWindow.getOrRegister`: its frame, the workspace, and what kind of window it is
-            _ = try await window.benchApp.askForASecond(orElse: false) { true }
-            let workspace = globalFocus.workspace.name
-            guard try await window.benchApp.askForASecond(orElse: false, { !window.isClosed }) else { return nil }
-            try await detect(window, on: isStartup ? nil : Workspace.get(byName: workspace))
-            log.add(.joined(window.label))
+            try await detect(window)
             return window
         },
         isAway: { [unowned self] in isAway },
@@ -1127,8 +1150,14 @@ final class PassBench {
     /// A window that is already there, in an app of the same name unless told otherwise.
     @discardableResult
     func window(_ label: String, on workspace: String, app name: String? = nil, floating: Bool = false, at frame: Rect? = nil) -> BenchWindow {
-        let window = make(label, app(name ?? label), frame)
-        register(window, on: Workspace.get(byName: workspace), floating: floating)
+        let window = make(label, app(name ?? label), frame), workspace = Workspace.get(byName: workspace)
+        window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        if floating {
+            window.bindAsFloatingWindow(to: workspace)
+            recordNewWindowOrigin(window.windowId, nil)
+        } else {
+            window.relayoutWindow(as: .window, on: workspace)
+        }
         return window
     }
 
@@ -1146,28 +1175,17 @@ final class PassBench {
         return window
     }
 
-    /// As `MacWindow.getOrRegister`: a dialog and a window on a workspace that keeps no layout float, others are tiled
-    /// behind the most recent window.
-    fileprivate func register(_ window: BenchWindow, on workspace: Workspace? = nil, floating: Bool = false) {
-        guard !window.isBound, !window.isClosed else { return }
-        let workspace = workspace ?? (isStartup ? window.frame.center.monitorApproximation.visibleWorkspace : globalFocus.workspace)
-        if window.isPopup {
-            window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        } else if floating || window.isDialog || workspace.floatsByMode {
-            window.bindAsFloatingWindow(to: workspace)
-            recordNewWindowOrigin(window.windowId, floating ? nil : window.isDialog ? .dialog : .modeFloat)
-        } else if let (parent, index) = workspace.mostRecentWindowRecursive?.nearestAliveTilingParent() {
-            window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index + 1)
-        } else {
-            window.bind(to: workspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-        }
-    }
-
     /// As `MacWindow.getOrRegister`.
-    fileprivate func detect(_ window: BenchWindow, on workspace: Workspace? = nil) async throws {
-        register(window, on: workspace)
-        windowsForTests = Dictionary(uniqueKeysWithValues: windows.filter { $0.isBound && !$0.isClosed }.map { ($0.windowId, $0) })
-        _ = try await restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window)
+    fileprivate func detect(_ window: BenchWindow) async throws {
+        if !window.isBound {
+            let frame = try await window.benchApp.askForASecond(orElse: nil) { window.isClosed ? nil : window.place.end }
+            if !window.isBound {
+                window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+                windowsForTests = Dictionary(uniqueKeysWithValues: windows.filter { $0.isBound && !$0.isClosed }.map { ($0.windowId, $0) })
+                return try await RefreshOwner.shared.appeared(window, at: frame)
+            }
+        }
+        if window.isNewSince != nil { try await RefreshOwner.shared.settle(window) }
     }
 
     // MARK: What the engine does
@@ -1394,19 +1412,53 @@ final class PassBench {
         mac.bringToFront(window)
     }
 
-    /// A window opens, usually in front. The engine hears of it with the next refresh.
+    /// A window opens, usually in front. The engine hears of it with the next refresh. `showsAfter`: only then is it on screen.
     @discardableResult
-    func open(_ label: String, app name: String? = nil, title: String? = nil, dialog: Bool = false, popup: Bool = false, inFront: Bool = true, at frame: Rect? = nil) -> BenchWindow {
+    func open(_ label: String, app name: String? = nil, title: String? = nil, dialog: Bool = false, popup: Bool = false, layer: Int = 0, showsAfter: Int = 0,
+              inFront: Bool = true, at frame: Rect? = nil) -> BenchWindow {
         let window = make(label, app(name ?? label), frame)
         window.title = title ?? label
-        window.isDialog = dialog
-        window.isPopup = popup
+        window.kind = dialog ? .dialog : popup ? .popup : .window
+        window.layer = layer
         window.benchApp.hasQuit = false
-        log.add(.opened(label))
         wish = nil
+        show(window, after: showsAfter, inFront: inFront)
+        return window
+    }
+
+    private func show(_ window: BenchWindow, after time: Int = 0, inFront: Bool = true) {
+        window.showsAt = clock.now + time
+        log.add(.opened(window.label))
         report(window.benchApp, kAXWindowCreatedNotification)
         if inFront { mac.bringToFront(window) }
+    }
+
+    /// A launcher or another overlay: above everything, over the whole display, and it takes the keyboard. Its app calls it an
+    /// ordinary window. The user stays where they are.
+    func openOverlay(_ label: String, app name: String? = nil) -> BenchWindow {
+        let wish = wish, isOverDesktop = mac.isDesktop
+        defer { self.wish = wish }
+        let window = open(label, app: name, layer: 1000, at: displays[0].rect)
+        window.cameOverDesktop = isOverDesktop
         return window
+    }
+
+    /// It is gone from the screen, and macOS gives the keyboard back. Its app keeps the window: `reopen`.
+    func closeOverlay(_ window: BenchWindow) {
+        log.add(.closed(window.label))
+        (window.isClosed, window.isOrderedOut) = (true, true)
+        mac.removeOverlay(window)
+        report(window.benchApp, kAXUIElementDestroyedNotification)
+    }
+
+    /// The same window with the same number. If the engine has forgotten it, it is a new one for it.
+    func reopen(_ window: BenchWindow) -> BenchWindow {
+        let again = window.isBound ? window : BenchWindow(foundAgain: window)
+        (again.isClosed, again.isOrderedOut, again.cameOverDesktop) = (false, false, mac.isDesktop)
+        windows = windows.map { $0.windowId == again.windowId ? again : $0 }
+        mac.add(again)
+        show(again)
+        return again
     }
 
     /// Its app says that something changed, without a window that opens or closes.
@@ -1559,9 +1611,10 @@ final class PassBench {
     }
 
     /// Lets this much time pass.
-    func pass(_ milliseconds: Int) async {
+    /// `look` at everything after each thing that happens.
+    func pass(_ milliseconds: Int, _ look: @MainActor () -> Void = {}) async {
         let end = clock.now + milliseconds
-        repeat { await quiet() } while clock.fireNext(until: end)
+        repeat { await quiet(); look() } while clock.fireNext(until: end)
         clock.skip(to: end)
     }
 
