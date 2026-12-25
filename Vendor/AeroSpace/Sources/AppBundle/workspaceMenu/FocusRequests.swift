@@ -351,7 +351,14 @@ struct FocusRequests {
         }
         put(window, read, now)
         if isPickedByMacOS(window, now) || isAfterPopup && !isChosen(window, isDebt: true) {
-            guard isElsewhere else { return follow(window, read, isChosen: false) }
+            if !isElsewhere {
+                // The model has gone on to a window of another app, and that was asked for. What the app of the closed one shows
+                // meanwhile is no news
+                if let end, let newest, let target = newest.target, target.pid != end.pid, target.pid != window.pid, newest.state != .missed {
+                    return newest.state == .confirmed ? echo(now) : missed(now)
+                }
+                return follow(window, read, isChosen: false)
+            }
             end = nil
             choice = nil
             decidedAt = nextNumber() // What is left on the workspace has to be asked for
