@@ -169,6 +169,10 @@ final class WindowSight {
         return windows.count == rows.count ? windows : []
     }
 
+    var hasSuspects: Bool { !suspects.isEmpty }
+    /// It looks smaller, and nobody knows yet whether it is.
+    func isSuspect(_ id: UInt32) -> Bool { suspects[id] != nil }
+
     /// The app's own word on a window from `sizesToAsk`. Nil if it doesn't answer: then the size that is seen counts.
     func appSays(_ id: UInt32, _ size: CGSize?) {
         guard let suspect = suspects[id] else { return }
