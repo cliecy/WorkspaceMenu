@@ -146,8 +146,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var acts: [Act] = []
     private var lastCommand: Micro
     private var lastPick: Micro = 0, lastSurprise: Micro = 0
-    /// The last command sends for a window. Others leave the keys where they are.
-    private var isLastAboutFocus = false
+    /// The last command goes to a workspace, and so always sends for something. Others may leave the keys where they are.
+    private var hasLastGone = false
     private var openedAt: [UInt32: Micro] = [:]
 
     /// Takes everything as it is.
@@ -206,8 +206,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         lastCommand = mac.clock.now
         piece?.commands += 1
         // Some layouts and a maximized window follow the focus
-        isLastAboutFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
-        if !isLastAboutFocus || Workspace.all.contains(where: { $0.isVisible && $0.scrolls || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
+        let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
+        hasLastGone = raw.hasPrefix("workspace") || raw.hasPrefix("focus-monitor")
+        if !isFocus || Workspace.all.contains(where: { $0.isVisible && $0.scrolls || $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
     }
 
     /// If the judge can't say which window has the focus, it is the one that the engine takes it to be.
@@ -354,7 +355,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if now - max(key.since, wantedSince) <= 300.ms + need { return false }
         if now - lastCommand > 1400.ms + need { return true }
         guard let window = app.mainWindow?.id, openedAt[window].map({ $0 < lastCommand - 300.ms }) ?? true else { return false }
-        return now - lastCommand < 900.ms && isLastAboutFocus && lastPick < lastCommand
+        return now - lastCommand < 900.ms && hasLastGone && lastPick < lastCommand
     }
 
     /// The person clicks a window that should be gone by now. Right after a command it was only on its way out, and they
