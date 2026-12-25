@@ -58,7 +58,7 @@ func runLightSession<T>(
     defer { signposter.endInterval(#function, state) }
     if !event.isFocusFollowsMouse { RefreshOwner.shared.commandBegan() } // Give priority to runSession
     defer { if !event.isFocusFollowsMouse { RefreshOwner.shared.commandEnded(event) } }
-    if !event.isFocusFollowsMouse { cancelFocusFollowsMouse() } // WorkspaceMenu: it is older
+    cancelFocusFollowsMouse(event) // WorkspaceMenu: it is older
     return try await $refreshSessionEvent.withValue(event) {
         let turn = FocusTurn(picksWorkspace: picksWorkspace, picksFocus: picksFocus || event.isFocusFollowsMouse)
         defer { turn.end() }
