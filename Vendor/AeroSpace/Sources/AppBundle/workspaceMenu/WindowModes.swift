@@ -254,6 +254,7 @@ enum NewWindowOrigin {
 /// Keeps each workspace consistent with its mode. Runs at the start of every enabled layout pass,
 /// before any frame is applied, so windows moved between workspaces by any path follow the target mode.
 @MainActor func enforceWorkspaceWindowModes() async throws {
+    LeftPlaces.leaveHiddenApps()
     try await NativeTabs.shared.beforeLayout()
     try await SavedPlaces.shared.beforeLayout()
     let alive = Set(Window.all.map(\.windowId))

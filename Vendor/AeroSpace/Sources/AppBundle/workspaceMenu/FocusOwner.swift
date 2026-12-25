@@ -214,8 +214,7 @@ final class FocusOwner {
     @discardableResult
     func leaveHiddenApp() -> Bool {
         let focus = currentFocus.live
-        guard let window = focus.windowOrNil, window.app.isHidden,
-              !config.automaticallyUnhideMacosHiddenApps || CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: true) else { return false }
+        guard let window = focus.windowOrNil, window.isOfHiddenApp else { return false }
         if requests.isComing(target(window)) { return false }
         _ = setFocus(to: focus.workspace.toLiveFocus())
         closed(window, on: focus.workspace)
