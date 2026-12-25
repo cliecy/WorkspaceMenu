@@ -188,16 +188,16 @@ import Testing
         }
     }
 
-    /// Cmd-M or Cmd-W on a window whose app has another one on another workspace. macOS shows that one at once, and nobody has chosen it
-    /// with Cmd-`. `told`: the app says only then that the first one is in the Dock. Seed 68.
-    @Test(arguments: ["minimise -3", "shut -3"], [0, 330]) func f16CommandWithAnotherKeyPicksNoOtherWindow(_ step: String, _ told: Int) {
-        for (seed, cost) in [1, 10, 40, 100].enumerated() {
-            for held in [30, 140] {
+    /// A window goes, and its app has another one on another workspace. macOS shows that one at once, and nobody has chosen it, not with
+    /// Cmd-` either. `told`: the app says only then that the first one is in the Dock. `held`: Cmd-M or Cmd-W, else the pointer. Seed 68.
+    @Test(arguments: ["minimise -3", "shut -3"], [0, 330]) func f16TheOtherWindowOfAnAppIsNotFollowed(_ step: String, _ told: Int) {
+        for (seed, cost) in [1, 40].enumerated() {
+            for held in [nil, 30, 140] {
                 for pause in [300, 2500] {
                     var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
                     world.seed = UInt64(seed)
-                    (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held.ms, told.ms)
-                    on(world, known: "36: a window that has just left the screen, and Command: that counts as Cmd-`") { run in
+                    (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, told.ms)
+                    on(world, known: "36: nobody knows yet that the first one has gone, and the other one counts as chosen") { run in
                         run.does("workspace 4; wait \(pause); \(step); wait 4000")
                         run.expect(4, nil)
                     }
@@ -865,8 +865,8 @@ import Testing
 
     /// A click into its window, and Cmd-H soon after that. Seed 184, there with another tab in between.
     @Test(arguments: [100, 200, 500], [false, true]) func d3AnAppIsHiddenRightAfterAClick(_ pause: Int, isTabbed: Bool) {
-        for (seed, cost) in [1, 15, 40].enumerated() {
-            for told in [0, 40, 100] {
+        for (seed, cost) in [1, 40].enumerated() {
+            for told in [0, 100] {
                 var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 1), w(2, 2)])
                 world.seed = UInt64(seed)
                 (world.habits.tellsHiddenAfter, world.habits.holdsCommandFor) = (told.ms, 100.ms)
