@@ -553,6 +553,28 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
+    /// Cmd-Tab shows another workspace, and one of its windows is under the pointer now (focus-5).
+    @Test func aWindowThatCommandTabPutsUnderThePointerDoesNotTakeTheFocus() async throws {
+        let bench = try await bench(["2", "1"])
+        let two = bench.windows[0], beside = bench.window("beside", on: "2")
+        #expect(two.focusWindow())
+        try await bench.show("2")
+        try await bench.show("1")
+        bench.refresh()
+        try await bench.settle()
+        await bench.pass(1500)
+        let pointer = middle(beside)
+        unsafe mouseForTests = (false, pointer)
+        defer { unsafe mouseForTests = nil }
+        bench.chooseApp(of: two)
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === two)
+        mouseMoved(to: Point(x: pointer.x + 1, y: pointer.y)) { _ in true }
+        try await bench.settle()
+        #expect(globalFocus.windowOrNil === two && bench.mac.front === two, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
     /// Our own app has the keyboard on an empty workspace, and nobody hears of the pointer (focus-7).
     @Test(arguments: [true, false]) func thePointerIsFollowedFromAnEmptyWorkspace(isInSettings: Bool) async throws {
         let bench = try await PassBench(.sideBySide)

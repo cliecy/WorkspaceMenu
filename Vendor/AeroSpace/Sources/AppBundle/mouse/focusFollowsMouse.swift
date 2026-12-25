@@ -89,6 +89,11 @@ struct Hover {
         case .socketServer: break
         default: return
     }
+    pointerIsOverSomethingNew(at: pointer)
+}
+
+/// WorkspaceMenu: the pointer has not moved, but the windows have.
+@MainActor func pointerIsOverSomethingNew(at pointer: Point = mouseLocation) {
     focusFollowsTask?.cancel()
     hover.commandRan(at: pointer)
 }

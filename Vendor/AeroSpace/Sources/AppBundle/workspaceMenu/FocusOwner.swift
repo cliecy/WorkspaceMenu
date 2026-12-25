@@ -347,6 +347,7 @@ final class FocusOwner {
                     let before = currentFocus
                     followedFrom = before
                     _ = Window.get(byId: id)?.focusWindow()
+                    if currentFocus.workspaceName != before.workspaceName { pointerIsOverSomethingNew() }
                     if requests.isUsersChoice { userLeft(before) }
             }
         }
