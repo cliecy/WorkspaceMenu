@@ -38,16 +38,20 @@ struct RefusedAppsTest {
 
     @Test func windowWithoutAnAnswerIsInNoKnownState() {
         typealias State = MacosWindowNativeState
-        #expect(State(isFullscreen: nil, isMinimized: nil) == nil)
-        #expect(State(isFullscreen: true, isMinimized: nil) == .nativeFullscreen)
-        #expect(State(isFullscreen: nil, isMinimized: true) == .nativeMinimized)
-        #expect(State(isFullscreen: false, isMinimized: nil) == nil)
-        #expect(State(isFullscreen: nil, isMinimized: false) == nil)
-        #expect(State(isFullscreen: false, isMinimized: false) == .normal)
-        // An app that doesn't know the attribute has answered
-        #expect(AxResult<Bool>(.attributeUnsupported).answer == false)
-        #expect(AxResult<Bool>(.apiDisabled).answer == nil)
-        #expect(AxResult<Bool>(.cannotComplete).answer == nil)
+        for nothing in [AxResult<Bool>(.apiDisabled), .init(.cannotComplete)] {
+            #expect(State(isFullscreen: nothing, isMinimized: nothing) == nil)
+            #expect(State(isFullscreen: .succ(true), isMinimized: nothing) == .nativeFullscreen)
+            #expect(State(isFullscreen: nothing, isMinimized: .succ(true)) == .nativeMinimized)
+            #expect(State(isFullscreen: .succ(false), isMinimized: nothing) == nil)
+            #expect(State(isFullscreen: nothing, isMinimized: .succ(false)) == nil)
+        }
+        #expect(State(isFullscreen: .succ(false), isMinimized: .succ(false)) == .normal)
+        // Not every window has both, but on a locked screen none has any
+        let unsupported = AxResult<Bool>(.attributeUnsupported)
+        #expect(State(isFullscreen: unsupported, isMinimized: .succ(false)) == .normal)
+        #expect(State(isFullscreen: .succ(false), isMinimized: unsupported) == .normal)
+        #expect(State(isFullscreen: unsupported, isMinimized: .succ(true)) == .nativeMinimized)
+        #expect(State(isFullscreen: unsupported, isMinimized: unsupported) == nil)
     }
 
     // MARK: - Whether nobody lets us move a window

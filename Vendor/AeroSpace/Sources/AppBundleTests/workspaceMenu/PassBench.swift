@@ -635,9 +635,10 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
     override func getTitle(_ cm: CancellationMode) async throws -> String { await title }
     /// Its app says nothing about that.
     @MainActor var hidesNativeState = false
+    /// As `MacApp.getMacosWindowNativeState`: an app that doesn't name the window doesn't say this either.
     @MainActor override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         benchApp.timesAsked += 1
-        return benchApp.reply(orElse: nil) { hidesNativeState ? nil : nativeState }
+        return benchApp.reply(orElse: nil) { hidesNativeState || isClosed || isLocked || isLeftOut > 0 ? nil : nativeState }
     }
 
     /// As `MacApp.getAxUiElementWindowType`.

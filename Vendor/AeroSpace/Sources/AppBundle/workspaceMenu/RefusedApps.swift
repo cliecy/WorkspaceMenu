@@ -120,25 +120,15 @@ struct LapsedRegistrations {
     }
 }
 
-extension AxResult<Bool> {
-    /// Nil if the app didn't answer. An app without the attribute says no.
-    var answer: Bool? {
-        switch self {
-            case .succ(let value): value
-            case .fail: false
-            case .timeout: nil
-        }
-    }
-}
-
 extension MacosWindowNativeState {
-    /// Nil if the app has not said enough. Then nothing is known, and the window has to stay where it is: one in native
-    /// fullscreen or in the Dock would be laid out among the others whenever its app is slow or refused.
-    init?(isFullscreen: Bool?, isMinimized: Bool?) {
+    /// Nil if the app has not said enough: it is slow, we were refused, or the screen is locked. Then nothing is known, and the
+    /// window has to stay where it is. One in native fullscreen or in the Dock would be laid out among the others.
+    init?(isFullscreen: AxResult<Bool>, isMinimized: AxResult<Bool>) {
         switch (isFullscreen, isMinimized) {
-            case (true, _): self = .nativeFullscreen
-            case (_, true): self = .nativeMinimized
-            case (false, false): self = .normal
+            case (.succ(true), _): self = .nativeFullscreen
+            case (_, .succ(true)): self = .nativeMinimized
+            // A window without one of the two attributes is never in that state
+            case (.succ, .succ), (.succ, .fail), (.fail, .succ): self = .normal
             default: return nil
         }
     }

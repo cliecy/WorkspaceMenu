@@ -45,7 +45,7 @@ open class Window: TreeNode, Hashable {
 
     func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { false }
     func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { false }
-    /// WorkspaceMenu: nil if the app doesn't answer
+    /// WorkspaceMenu: nil if nobody says.
     func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         if try await isMacosFullscreen(cm) { return .nativeFullscreen }
         if try await isMacosMinimized(cm) { return .nativeMinimized }

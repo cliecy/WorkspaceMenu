@@ -750,6 +750,22 @@ struct PermissionLossTest {
         try await bench.finish()
     }
 
+    /// Whether an app is hidden, macOS says itself.
+    @Test func anAppThatSaysNothingCanBeHiddenAllTheSame() async throws {
+        let bench = try await makeBench([("a", "1"), ("b", "1")])
+        config.automaticallyUnhideMacosHiddenApps = false
+        bench["b"].hidesNativeState = true
+        bench.hide(bench["b"].benchApp)
+        await bench.pass(300)
+        #expect(bench["b"].parent is MacosHiddenAppsWindowsContainer && bench["a"].frame.width == 1920)
+        bench.hide(bench["b"].benchApp, false)
+        bench.changeTitle(of: bench["b"])
+        await bench.pass(300)
+        #expect(bench["b"].parent is TilingContainer && bench["a"].frame.width == 960)
+        bench["b"].hidesNativeState = false
+        try await bench.finish()
+    }
+
     /// One app hangs while all others refuse. The tree must not go on without the screen.
     @Test func anAppThatHangsDoesNotKeepCommandsGoing() async throws {
         let bench = try await makeBench([("a", "1"), ("b", "2"), ("hangs", "2")])
