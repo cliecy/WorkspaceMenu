@@ -24,7 +24,9 @@ struct FocusRequestsTest {
     }
     private func reportNothing(_ time: Int) -> [FocusRequests.Action] { requests.reported(.nothing, read: requests.nextNumber(), now: at(time)) }
     private func reportPopup(pid: Int32, _ time: Int) -> [FocusRequests.Action] { requests.reported(.popup(pid: pid), read: requests.nextNumber(), now: at(time)) }
-    private func comes(_ pid: Int32, _ time: Int) -> [FocusRequests.Action] { requests.cameToFront(pid: pid, now: at(time)) }
+    private func comes(_ pid: Int32, _ time: Int, isByShortcut: Bool = false) -> [FocusRequests.Action] {
+        requests.cameToFront(pid: pid, isByShortcut: isByShortcut, now: at(time))
+    }
 
     /// The app stays in front unless told otherwise.
     private func ends(_ window: FocusRequests.Target, _ time: Int, isAppGone: Bool = false, inFront: Int32? = nil) -> Bool {
@@ -133,7 +135,6 @@ struct FocusRequestsTest {
         #expect(follows(report(main, 8001)) == 5)
     }
 
-    /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
     /// ⌘V in the window of the newest request, while an app that was asked for before it still comes (focus-3).
     @Test(arguments: [true, false]) func aShortcutOfTheAppInFrontIsNoCommandTab(isTyped: Bool) {
         _ = go(one, 0)
@@ -141,8 +142,7 @@ struct FocusRequestsTest {
         _ = comes(2, 150)
         _ = report(two, 151, here: true)
         requests.pressed(isCommand: true)
-        if isTyped { requests.typedWithCommand(now: at(390)) }
-        let actions = comes(1, 400) + report(one, 420)
+        let actions = comes(1, 400, isByShortcut: isTyped) + report(one, 420)
         #expect(follows(actions) == (isTyped ? nil : 1))
         #expect(sends(actions).contains(2) == isTyped)
         // What the shortcut opens is followed
@@ -150,10 +150,10 @@ struct FocusRequestsTest {
         _ = comes(2, 500)
         _ = report(two, 501, here: true)
         requests.pressed(isCommand: true)
-        requests.typedWithCommand(now: at(550))
-        #expect(follows(comes(9, 600) + report(nine, 620)) == 9)
+        #expect(follows(comes(9, 600, isByShortcut: true) + report(nine, 620)) == 9)
     }
 
+    /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
     @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
         arrive(one, 0)
         let three = Self.target(3), four = Self.target(4)
@@ -1005,13 +1005,21 @@ struct FocusRequestsTest {
         #expect(requests.isAskedFor(desktop.window) && !requests.isAskedFor(two.window))
     }
 
+    /// Another window has come back before it, and the model went there. Random restarts 20016, 20017 and 20023.
+    @Test func aWindowThatComesBackWithTheKeysIsFollowed() {
+        arrive(nine, 0)
+        #expect(ends(nine, 5000))
+        requests.leaveToMacOS()
+        #expect(follows(report(nine, 5500, here: true)) == 9)
+        #expect(report(nine, 5600, here: true) == []) // Only once
+    }
+
     /// Its app hands over to the next one with its last window. The engine may hear of that one first.
     @Test(arguments: [true, false]) func whatComesWithAClosedWindowIsNotFollowed(isFirst: Bool) {
         arrive(nine, 0)
         requests.pressed(isCommand: true)
-        requests.typedWithCommand(now: at(5000))
         if !isFirst { #expect(ends(nine, 5010)); requests.leaveToMacOS() }
-        _ = comes(2, 5020)
+        _ = comes(2, 5020, isByShortcut: true)
         let read = requests.nextNumber()
         if isFirst { _ = ends(nine, 5021, inFront: 2) }
         #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5022))) == nil)
@@ -1130,14 +1138,13 @@ private final class Rules {
     }
     func leaveToMacOS(isOnEmptyWorkspace: Bool = false) { rules.leaveToMacOS(isOnEmptyWorkspace: isOnEmptyWorkspace) }
     func insisted(pid: Int32) { rules.insisted(pid: pid) }
-    func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
-        rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now)
+    func cameToFront(pid: Int32, isLeftHidden: Bool = false, isByShortcut: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
+        rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isByShortcut: isByShortcut, now: now)
     }
     func isMisplaced(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> Bool { rules.isMisplaced(window, now: now) }
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
     func usedShortcut() { rules.usedShortcut() }
-    func typedWithCommand(now: ContinuousClock.Instant) { rules.typedWithCommand(now: now) }
     func overlayClosed(pid: Int32) { rules.overlayClosed(pid: pid) }
     func resumed() { rules.resumed() }
     func replaced(_ old: OpaqueWindowId, by new: FocusRequests.Target, isElsewhere: Bool = false) -> Bool { rules.replaced(old, by: new, isElsewhere: isElsewhere) }
