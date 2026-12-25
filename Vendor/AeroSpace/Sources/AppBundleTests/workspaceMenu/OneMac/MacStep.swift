@@ -191,13 +191,14 @@ final class MacRun {
         engine.start()
         settle()
         // Everybody knows the size of every window by now
-        var covered: [String: SwitchJudge.Grid] = [:]
+        var covered: [String: SwitchJudge.Grid] = [:], lastCommand: Micro = 0
         for number in [2, 3, 4, 1] {
+            lastCommand = mac.clock.now
             press("workspace \(number)")
             settle()
             covered.merge(SwitchJudge.covered(on: mac)) { $1 }
         }
-        judge = SwitchJudge(mac, engine, covered)
+        judge = SwitchJudge(mac, engine, covered, lastCommand: lastCommand)
     }
 
     private func press(_ raw: String) {
@@ -331,6 +332,8 @@ final class MacRun {
                 let app = hidden[number % hidden.count]
                 judge.disturbs()
                 judge.picks(app.mainWindow?.id)
+                mac.tell("person") { $0.pressedCommandKey() }
+                mac.pass(mac.pick(5.ms ... 30.ms))
                 mac.unhide(app)
             case .tab(let number):
                 guard let window = window(number, living.filter { isInView($0) && isShown($0) }) else { break }

@@ -58,8 +58,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private(set) var findings: [Finding] = []
     private(set) var times = SwitchTimes()
 
-    @MainActor init(_ mac: FakeMac, _ program: any SwitchUnderTest, _ covered: [String: Grid]) {
-        (self.mac, self.program, self.covered) = (mac, program, covered)
+    /// `lastCommand` is when the last key of ours was pressed.
+    @MainActor init(_ mac: FakeMac, _ program: any SwitchUnderTest, _ covered: [String: Grid], lastCommand: Micro) {
+        (self.mac, self.program, self.covered, self.lastCommand) = (mac, program, covered, lastCommand)
         screen = Self.look(at: mac)
         learn()
         previous = prevFocusedWorkspace?.name
@@ -125,7 +126,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// What the person did, in order. What they did last counts, also if the body of an earlier command runs later.
     private var acts: [Act] = []
-    private var lastCommand: Micro = .min / 2
+    private var lastCommand: Micro
 
     /// Takes everything as it is.
     @MainActor private func learn() {
@@ -216,14 +217,18 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func ran(_ raw: String, _ act: Act) {
         guard let result = act.result else { return }
         if act.isBlind, !raw.hasPrefix("workspace ") {
-            // It is about the window in front, and nobody can say which one the program took for that
+            // It is about the window in front, and nobody can say which one the program took for that. The person sees what it did
             (isRearranged, isAnyonesGuess) = (true, true)
+            piece?.isPlain = false
+            goes(to: result.workspace)
+            previous = nil
             return wants(.open, since: act.at)
         }
         let words = raw.split(separator: " ").map(String.init), window: UInt32? = if case .window(let id) = keys { id } else { nil }
         var keys = keys
         switch words[0] {
             case "workspace":
+                if words[1] == current, keys != .open { break } // Already there, in the window they chose last
                 goes(to: words[1])
                 keys = .some
             case "workspace-back-and-forth":
@@ -231,6 +236,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 keys = .some
             case "move-node-to-workspace":
                 guard let window, let target = words.last else { break }
+                if homes[window].flatMap({ display[$0] }) != Workspace.all.first(where: { $0.name == target }).map(Self.display) { places[window] = nil }
                 homes[window] = target
                 piece?.moved.insert(window)
                 if words.contains("--focus-follows-window") { goes(to: target) } else if target != current { keys = .some }
@@ -245,6 +251,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 homes[window] = nil
                 piece?.isPlain = false
                 keys = .some
+            case "resize", "fullscreen", "layout", "move": if let window { places[window] = nil }
             default: break
         }
         if keys == .some { keys = result.workspace == current ? self.keys(of: result.window) : .open }
@@ -264,9 +271,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// An app comes to the front without the person.
     @MainActor func comesByItself(_ window: UInt32?) {
-        // For a second after a command only one that is in view already is followed
-        let isShown = window.flatMap { homes[$0] }.map { shown.values.contains($0) } ?? false
-        if isShown || mac.clock.now - lastCommand >= 1000.ms { picks(window) } else { begins(isPlain: true) }
+        // For a second after a command it is only followed on the same workspace
+        if window.flatMap({ homes[$0] }) == current || mac.clock.now - lastCommand >= 1000.ms { picks(window) } else { begins(isPlain: true) }
     }
 
     /// The person clicks a window that should be gone by now. Right after a command it was only on its way out, and they
