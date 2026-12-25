@@ -82,6 +82,16 @@ def passing(odd, times, frame):
     return len(odd) == 1 and next(t for t in times if t > odd[0][0]) - odd[0][0] <= 2.5 * frame
 
 
+def slides(events):
+    """Whether the slide style is on: its window is in the list from the start, also at rest."""
+    return any(e["e"] == "cover" and e["on"] and e.get("name") == AT_REST for e in events)
+
+
+def blurred(events, start, end):
+    """Whether the soft blur came up between the two moments."""
+    return any(e["e"] == "cover" and e["on"] and e.get("name") == BLUR and start < e["t"] <= end for e in events)
+
+
 def standing(cover):
     """Whether this is no cover of a switch but a window that was left there."""
     return (cover[1] - cover[0]) * 1000 > MOST_COVER
@@ -552,7 +562,8 @@ def times(name, values, median, most, need, limit=None, group=""):
     return [name, f"{text(m0, m1)}, {text(p0, p1)} ms", limit, verdict, group]
 
 
-def switch_rows(found, title, need, hz=60):
+def switch_rows(found, title, need, hz=60, slide=False):
+    """`slide`: the build ran with the slide style."""
     frame = 1000 / hz
     seen = [w for w in found if w["measured"]]
     if not found:
@@ -587,11 +598,15 @@ def switch_rows(found, title, need, hz=60):
         most = max((w["bare_span"] or (0, 0) for w in perhaps), key=lambda x: x[1])
         rows.insert(1, [f"1 Bare desktop possible by the window list, {title}", f"{len(perhaps)} of {len(seen)}, longest {text(*most)} ms", "only a hint", "info", title])
     listed = [w["cover"] for w in found if w["cover"] and not w["cover"]["by_colour"]]
+    # Meant so: a cover that comes too late counts as hung, and for 30 s the soft blur stands in for the slide
+    instead = slide and any(x["blur"] for x in listed)
+    if instead:
+        rows.append([f"12 Soft blur instead of the slide, {title}", f"{sum(x['blur'] for x in listed)} of {of}", "meant so for 30 s after a late cover", "info", title])
     if listed:
         drawn = [x["drawn"] for x in listed if x["drawn"] is not None]
         longest = max(x["longest"] for x in listed)
         if not (found[0].get("group") == "owner" and all(x["blur"] for x in listed)):  # A blur over windows that are not in the pictures
-            rows += [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a),
+            rows += [*([] if instead else [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a)]),
                      count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a)]
         rows += [[f"12 Longest cover, {title}", f"{longest} ms", f"{MOST_COVER} ms", "FAIL" if longest > MOST_COVER else "pass", title]]
     # Pictures say that something lay on top, but not to the millisecond since when, so this is no judgement
@@ -619,7 +634,7 @@ def rows(raw):
         for group, title, need in (("own", "own windows", 60), ("owner", "the owner's windows", 40)):
             for d, display in enumerate(displays):
                 some = [w for w in real if w["group"] == group and w["display"] == d]
-                out += switch_rows(some, title + more + (f", display {d + 1}" if several else "") + (", by command" if any(w.get("keyless") for w in some) else ""), need // len(displays), display["hz"])
+                out += switch_rows(some, title + more + (f", display {d + 1}" if several else "") + (", by command" if any(w.get("keyless") for w in some) else ""), need // len(displays), display["hz"], slides(raw.get("events", [])))
         a = {"group": "both displays" + more if several else "own windows" + more}
         out.append(times(f"5 Keyboard at the new window, own windows{more}", [w["keys_late"] for w in real if w["group"] == "own" and not w.get("keyless")], 60, 100, 30 if any(w.get("keyless") for w in real) else 60, **a))
         if any(w.get("keyless") for w in real):

@@ -44,6 +44,14 @@ class Hosted(unittest.TestCase):
         self.assertIn("nothing in the switch log", text)
         self.assertNotIn("Fine", text)
 
+    def test_a_cover_that_was_given_up(self):
+        ask = "12:00:01.000 +0 wish 7 1=5[] focus 1\n    → cover(1, number: 4)\n"
+        late = lambda more: hosted.late_covers(hosted.entries(ask + more))
+        up, cancel = "cover(1, number: 4, isUp: true)\n", "    → cancelCover(1)\n"
+        self.assertEqual(late(f"12:00:01.113 +113 timer\n{cancel}12:00:01.360 +360 {up}{cancel}"), [12 * 3600 + 1.113])
+        self.assertEqual(late(f"12:00:01.010 +10 {up}12:00:02.000 +1000 timer\n{cancel}"), [])
+        self.assertEqual(late(f"12:00:01.050 +0 wish 8 1=8[] focus 2\n{cancel}"), [])  # The next command, not a late cover
+
 
 if __name__ == "__main__":
     unittest.main()

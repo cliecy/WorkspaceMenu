@@ -256,6 +256,7 @@ class Scene:
             for _ in range(max(1, arrivals * 4 // 5)):
                 self.switch(["4", "3", "2", "1", "9"], "key", "burst", 0.04)
         elif self.k.get("scene") == "outside":
+            time.sleep(1.5)  # Within a second of a command an app that comes by itself is meant not to be followed
             for _ in range(arrivals * 3 // 2):
                 self.switch(["2"], "outside", "arrive")
                 self.switch(["1"], "outside", "leave")

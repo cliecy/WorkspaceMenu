@@ -187,6 +187,13 @@ class Judging(unittest.TestCase):
         out = {x[0]: x for x in judge.switch_rows([{**r, "names": {}}], "g", 1)}
         self.assertEqual((out["1 Bare desktop, g"][3], out["1 Bare desktop possible by the window list, g"][3]), ("not measured", "info"))
 
+    def test_a_blur_in_place_of_a_slide_is_counted_apart(self):
+        r = self.blurred(GOOD, WALL)
+        late = {**r, "names": {}, "cover": {**r["cover"], "in_time": False}}
+        rows = lambda slide: {x[0]: x for x in judge.switch_rows([late], "g", 1, slide=slide) if x[0].startswith(("12 Soft", "12 Cover missing"))}
+        self.assertEqual({k: v[3] for k, v in rows(False).items()}, {"12 Cover missing or late, g": "FAIL"})
+        self.assertEqual({k: v[1::2][:2] for k, v in rows(True).items()}, {"12 Soft blur instead of the slide, g": ["1 of 1", "info"]})
+
     def test_with_a_slide_the_places_are_timed_beneath_it(self):
         slide = [{"t": 10 + t, "e": "seen", "d": 0, "c": [c]} for t, c in ((0.01, [120, 120, 120]), (0.3, [0, 0, 200]))]
         r = judged(recording(GOOD) + slide, SEEN)
@@ -341,6 +348,9 @@ class FakeTool(gate.Tool):
         if m.style in ("soft", "stuck") and self.seen != m.shown:
             for d in [d for d in range(len(m.shown)) if self.seen[d] != m.shown[d]]:
                 self.blur(d)
+        if m.hung and self.seen != m.shown:  # A slide's cover came too late a moment ago, so the blur stands in for it
+            m.hung -= 1
+            self.blur(0)
         self.seen = list(m.shown)
         m.order = [w for w in m.order if w in m.windows] + [w for w in m.windows if w not in m.order]
         if top:
@@ -359,7 +369,7 @@ class FakeTool(gate.Tool):
         self.blurs += 1
         cover = {"e": "cover", "d": d, "w": 8000 + self.blurs}
         self.take({"t": self.t(), **cover, "on": True, "name": "WorkspaceMenu Blur", "layer": 2})
-        if self.mac.style == "soft":
+        if self.mac.style != "stuck":
             timer = threading.Timer(0.03, lambda: self.take({"t": self.t(), **cover, "on": False}))
             timer.daemon = True
             timer.start()
@@ -563,7 +573,7 @@ class Mac:
     """`stubborn`: an app that comes forward right after a key does not change the workspace, as it should be."""
 
     def __init__(self, displays=ONE, touched_at=0, stubborn=True, deaf=False, overlay="good", style="slide"):
-        self.kept, self.clings = set(), False  # Windows that are closed but still known to macOS; `clings`: Cmd-W does nothing
+        self.hung, self.kept, self.clings = 0, set(), False  # Windows that are closed but still known to macOS; `clings`: Cmd-W does nothing
         self.throws, self.strays, self.helds = False, None, []  # `throws`: a window that goes takes the person to the app's other one; `strays`: what the first Cmd-H shows on display 1
         self.unhides, self.paint, self.order = False, None, []  # `paint`: pictures come, "right", "floats on top" or "floats missing"
         self.style, self.crosses, self.placed = style, False, {}
@@ -907,7 +917,7 @@ class Flow(unittest.TestCase):
         self.assertEqual([c.args for c in kill.call_args_list].count((g.wm, gate.signal.SIGKILL)), 4)
         self.assertIn("8 Killed and started again: every window in its place 0 of 4", said)
 
-    def behind(self, displays, paint, style="slide"):
+    def behind(self, displays, paint, style="slide", hung=0):
         mac = Mac(displays, style=style)
         mac.paint = paint
         g, stopped = FakeGate(mac, []), None
@@ -915,6 +925,7 @@ class Flow(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             try:
                 g.begin()
+                mac.hung = hung
                 for d in range(len(displays)):
                     g.behind(d)
             finally:
@@ -928,6 +939,16 @@ class Flow(unittest.TestCase):
         rows, g = self.behind(PAIR, "right")
         self.assertEqual(len(rows), 8)
         self.assertEqual({tuple(r) for r in rows.values()}, {("0 of 5", "pass")}, g.notes)
+
+    def test_a_blur_in_place_of_the_slide_is_no_try(self):
+        with unittest.mock.patch.object(gate.Gate, "sleep_out") as slept:
+            rows, g = self.behind(ONE, "right", hung=2)
+        self.assertTrue(slept.called)
+        self.assertEqual({tuple(r) for r in rows.values()}, {("0 of 5", "pass")}, g.notes)
+        with unittest.mock.patch.object(gate.Gate, "sleep_out"):
+            rows, g = self.behind(ONE, "right", hung=10**6)
+        self.assertNotIn("pass", {r[1] for r in rows.values()})
+        self.assertIn("the soft blur came instead of the slide", "; ".join(g.notes))
 
     def test_a_free_window_drawn_over_the_tile(self):
         """What x14 does: the pictures have every free window on top, whatever the real order is."""

@@ -48,6 +48,21 @@ def piece(log, start, end, most=60):
     return lines[:most] + ([f"… {len(lines) - most} more lines"] if len(lines) > most else [])
 
 
+def late_covers(log):
+    """[seconds of the day] when a cover was given up because it had not come. For 30 s after that there is no slide."""
+    out, asked = [], None
+    for t, lines in log:
+        if ", isUp: true)" in lines[0]:
+            asked = None
+        for line in lines[1:]:
+            if re.match(r" +→ cover\(", line):
+                asked = t
+            elif re.match(r" +→ cancelCover\(", line):
+                out += [t] if asked is not None and t - asked > 0.11 else []
+                asked = None
+    return out
+
+
 def moments(name, judged, faulty):
     """[(start, end, what)] behind one row: the switches or tries that were wrong, for times the slowest ones."""
     if found := [(t - 2.5, t, what) for row, t, what in faulty if row == name]:
@@ -170,6 +185,11 @@ def main():
             wrong += [f"### {label}", "", f"Stopped early: {stopped}", ""]
         if (g.out / "table.md").exists():
             text += [(g.out / "table.md").read_text(), ""]
+        if label.endswith("-slide"):
+            late = late_covers(log)
+            after = [w for w in judged if any(t - 0.5 < day(w["go"], offset) < t + 30 for t in late)]
+            text += [f"{label}: {len(late)} covers came later than 112 ms and were given up, {', '.join(map(spoken, late)) or 'none'}. "
+                     f"{len(after)} of {len(judged)} switches of the parts switch and burst were within 30 s of one, where no slide is meant to come.", ""]
         wrong += faults(label, rows, judged, g.faulty, log, offset)
     m.stop()
     (out / "gate.md").write_text("\n".join(["# The gate on a hosted Mac", "", WHY, "", *text, "## What was wrong, and when", "", *wrong]) + "\n")

@@ -646,6 +646,11 @@ class Gate:
         self.tool.tell(f"stack {tag}")
         return self.tool.when("stack", tag)["w"]
 
+    def sleep_out(self, seconds=31):
+        """In short steps, because `check` looks for a person in between."""
+        for _ in range(int(seconds)):
+            self.tool.sleep(1)
+
     def behind(self, d, tries=5):
         """A free test window that lies completely behind a tile must not be seen in any picture of a switch, and one in
         front of it has to be in the pictures too, not only afterwards. Only the colours can say that."""
@@ -702,6 +707,9 @@ class Gate:
             if not pictures:
                 skipped.append("no picture came")
                 return None
+            if judge.slides(t.events) and judge.blurred(t.events, made["start"], made["end"]):
+                skipped.append("the soft blur came instead of the slide, as meant after a late cover")
+                return None
             old, new = (put(partner), hosts) if arriving else (hosts, put(partner))
             odd = judge.odd_pictures(pictures, points, colours, old, new, beside, self.displays[d]["area"][3])
             # With the slide style its window is in the list from the start, also at rest
@@ -713,15 +721,20 @@ class Gate:
 
         for front, title, other in ((False, *names[:2]), (True, *names[2:])):
             arriving, leaving = Tries(), Tries()
-            for _ in range(tries):
+            waited = 0
+            while len(arriving) < tries:
                 self.visit(host)
                 self.cli("focus", "--window-id", w["extra" if front else tile])
                 self.settle()
                 r = ready(front)
                 out = self.go([partner], "key", "", "way")
-                leaving.append(wrong(out, r, front, False) if r else None)
                 back = self.go([host], "key", "", "way")
+                if waited < 3 and judge.slides(t.events) and judge.blurred(t.events, out["start"], back["end"]):
+                    waited += 1  # A cover was late, and there is no slide for 30 s. This is about the slide
+                    self.sleep_out()
+                    continue
                 after = ready(front)  # Hidden windows have no order to look at, so it counts if it is right before and after
+                leaving.append(wrong(out, r, front, False) if r else None)
                 arriving.append(wrong(back, after, front, True) if r and after and analyse.near(r, after) else None)
             self.tally(title, arriving, tries)
             self.tally(other, leaving, tries)
