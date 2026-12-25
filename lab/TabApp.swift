@@ -38,6 +38,11 @@ final class SlowApplication: NSApplication {
     override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) { Request.arrived(); super.accessibilitySetValue(value, forAttribute: attribute) }
 }
 final class SlowWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "w" else { return super.performKeyEquivalent(with: event) }
+        performClose(nil)
+        return true
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? { Request.arrived(); return super.accessibilityAttributeValue(attribute) }
     override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) { Request.arrived(); super.accessibilitySetValue(value, forAttribute: attribute) }
 }
@@ -105,6 +110,8 @@ final class Solid: NSView {
         windows[which] = nil
         say("closed", ["n": which])
     }
+    func applicationDidBecomeActive(_ n: Notification) { say("active") }
+    func applicationDidResignActive(_ n: Notification) { say("inactive") }
     func windowDidBecomeKey(_ n: Notification) { say("becameKey", ["n": number(n.object as? NSWindow)]) }
 }
 

@@ -8,7 +8,7 @@ here = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(here / "local"), str(here)]
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["mouse", "close", "edge", "directions"]
+PARTS = ["mouse", "close", "tab", "edge", "directions"]
 WORK = pathlib.Path("/tmp/lab/features")
 ACTS = WORK / "acts"
 KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
@@ -284,6 +284,41 @@ class Lab:
                 slow = f", {delay} ms per answer" if delay else ""
                 self.row(f"close: {wait} ms after the tab changed{slow}", first)
                 self.row(f"close: the next tab 0.3 s later, {wait} ms{slow}", second)
+
+    # ---- Command, W and Tab in one go
+
+    def tab(self):
+        """The last window of a workspace closes, and Tab with Command still down chooses the app before it, on another workspace."""
+        last, before = self.app("a", 1), self.app("b", 2)
+        for between, held in ((100, 100), (60, 60), (250, 100)):
+            tries = []
+            for _ in range(self.tries * 2):
+                self.cli("focus", "--window-id", before.ids[1])
+                time.sleep(0.5)
+                ids = last.look()["windows"]
+                if not ids:
+                    since = len(last.events)
+                    last.tell("open")
+                    ids = last.wait(lambda e: e["e"] == "opened", since)["windows"]
+                window = list(ids.values())[-1]
+                self.until(lambda: self.m.knows(window), 5)
+                self.m.place(window, 1)
+                self.cli("focus", "--window-id", window)
+                time.sleep(1)
+                since = len(before.events)
+                self.hands.do(f"command 13,48 {between} {held}")
+                time.sleep(1.5)
+                now, at, turns = before.look(), self.m.current(), [e["e"] for e in before.events[since:] if e["e"] in ("active", "inactive")]
+                if last.look()["windows"]:
+                    fault = "the window did not close"
+                elif not turns:
+                    fault = f"the app was never chosen; workspace {at}"
+                elif not now["active"]:
+                    fault = f"the app came to the front and lost it again; workspace {at}"
+                else:
+                    fault = None if at == "2" else f"the app is in front, but workspace {at} is shown"
+                tries.append((fault, None))
+            self.row(f"Cmd-W and Tab, {between} ms between, Command up {held} ms later", tries)
 
     # ---- displays
 

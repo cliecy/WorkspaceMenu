@@ -1,7 +1,8 @@
 // The hands for lab/features.py on a hosted Mac: posts mouse buttons, movement and keys as a device does, and says what apps get.
 // A tap at the very end of the session's line hears only what no other program has held back.
 // Input, each answered with {"e":"done","tag":…}: down <button> [modifiers] | up <button> [modifiers] | go <x> <y>
-//   | move <dx> <dy> <steps> <ms per step> [button] | key <code> [modifiers] | note <distributed notification> | state | quit
+//   | move <dx> <dy> <steps> <ms per step> [button] | key <code> [modifiers]
+//   | command <code,code…> <ms between> <ms held after> (Command stays down over all of them) | note <distributed notification> | state | quit
 import AppKit
 
 guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" else { print("Only for a hosted Mac"); exit(1) }
@@ -83,6 +84,21 @@ Thread {
             }
             more["most"] = (most * 10).rounded() / 10
         case "key": key(CGKeyCode(UInt16(p[2])!), word(3))
+        case "command":
+            let post = { (code: Int, down: Bool, on: Bool) in
+                let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)!
+                e.flags = on ? .maskCommand : []
+                e.post(tap: .cghidEventTap)
+            }
+            post(55, true, true)
+            usleep(50_000)
+            for (i, code) in p[2].split(separator: ",").compactMap({ Int($0) }).enumerated() {
+                if i > 0 { usleep(UInt32(p[3])! * 1000) }
+                post(code, true, true)
+                post(code, false, true)
+            }
+            usleep(UInt32(p[4])! * 1000)
+            post(55, false, false)
         case "note": DistributedNotificationCenter.default().postNotificationName(.init(p[2]), object: nil, userInfo: nil, deliverImmediately: true)
         case "state":
             for (name, state) in [("hid", CGEventSourceStateID.hidSystemState), ("session", .combinedSessionState)] {
