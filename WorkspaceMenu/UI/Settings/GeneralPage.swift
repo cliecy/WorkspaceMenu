@@ -280,6 +280,7 @@ struct GeneralPage: View, SettingsPageInfo {
     // MARK: Open at login
 
     private func setLogin(_ on: Bool) {
+        if RealMac.isLeftAlone { return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             refresh()
