@@ -779,6 +779,8 @@ final class BenchMac {
     private(set) var isDesktop = false
     /// How long our own app takes to come to the front.
     var desktopComesAfter = 0
+    /// macOS loses this many requests for our own app.
+    var ignoresDesktop = 0
     /// macOS lets no app bring itself or another to the front, because the user has done nothing in it: after a command from the
     /// command line, for example.
     var refusesActivation = false
@@ -834,6 +836,7 @@ final class BenchMac {
         if refusesActivation { return }
         if pid == myPid {
             bench.log.add(.askFocus("desktop"))
+            if ignoresDesktop > 0 { ignoresDesktop -= 1; return }
             bench.clock.after(desktopComesAfter) { [self] in
                 let isNew = !isDesktop
                 front = nil

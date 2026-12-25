@@ -282,11 +282,30 @@ struct FocusRequestsTest {
         #expect(follows(report(one, 411)) == 1)
     }
 
-    @Test func theEmptyDesktopIsAskedForOnce() {
+    /// Until it comes, the keys go to a hidden window. So it is asked for sooner than a window, but not for ever.
+    @Test func theEmptyDesktopIsAskedForAgain() throws {
         arrive(one, 0)
-        let sent = check(go(.desktop, 2000))!
-        #expect(requests.due(sent.number, now: sent.at) == [] && requests.newest?.state == .missed)
+        var sent = try #require(check(go(.desktop, 2000)))
+        for time in [2100, 2250] {
+            #expect(sent.at == at(time))
+            let actions = requests.due(sent.number, now: sent.at) ?? []
+            #expect(sends(actions) == [desktop.window])
+            sent = try #require(check(actions))
+        }
+        #expect(sent.at == at(2500) && requests.due(sent.number, now: sent.at) == [] && requests.newest?.state == .missed)
         #expect(report(one, 2600) == [] && requests.newest?.target == .desktop)
+    }
+
+    @Test func theEmptyDesktopIsNotAskedForAgainOnceItIsThereOrTheUserHasGoneOn() {
+        arrive(one, 0)
+        var sent = check(go(.desktop, 2000))!
+        _ = comes(desktop.pid, 2050); _ = report(desktop, 2051, here: true)
+        #expect(requests.due(sent.number, now: sent.at) == [])
+        arrive(one, 4000)
+        sent = check(go(.desktop, 6000))!
+        requests.pressed(isCommand: true)
+        _ = comes(2, 6050)
+        #expect(requests.due(sent.number, now: sent.at).map(sends) == [])
     }
 
     /// Our settings closed, and AppKit gave the keyboard to our next window.
