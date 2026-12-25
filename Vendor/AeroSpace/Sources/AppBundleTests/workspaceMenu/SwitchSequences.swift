@@ -74,6 +74,8 @@ struct SwitchSequence {
             app.comesToFrontAfter = random.pick([0, 1, 10, 40])
             app.parkedHeight = random.pick([1, 31, 51])
             if index == 4 { app.smallestWidth = 820 }
+            if index % 2 == 1 { (app.cutsFor, app.showsAfter) = (15 * index, 15 * index) }
+            app.claimsItsSize = index < 3
         }
         for index in 0 ..< 9 { world.window(on: "\(index % 4 + 1)", app: world.apps[index % 6], free: index == 5 || index == 7) }
         if random.number(0 ... 2) == 0 { world.strips = ["1", "4"] }

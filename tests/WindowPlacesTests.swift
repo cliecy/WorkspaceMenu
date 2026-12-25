@@ -49,6 +49,7 @@ func testWindowPlaces() async {
     testFile()
     await testRecorder()
     await testLaunchAndQuit()
+    testLogout()
     await testLockedScreen()
     await testLateWindows()
     testQuitSignals()
@@ -239,14 +240,13 @@ private func testRecorder() async {
     let folder = testFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let recorder = WindowRecorder(file: ArrangementFile(url: folder.appendingPathComponent("places.json")), boot: PlacesRun.boot, delay: 3)
-    var timers: [@MainActor () -> Void] = [], looks = 0, clock: TimeInterval = 0
+    var timers: [@MainActor () -> Void] = [], looks = 0
     var now: SavedArrangement? = savedArrangement([1: "1"])
     recorder.schedule = { delay, work in
         checkPlaces(delay == 3, "Waits before looking")
         timers.append(work)
     }
     recorder.capture = { looks += 1; return now }
-    recorder.time = { clock }
     func fire() { let due = timers; timers = []; due.forEach { $0() }; recorder.finish() }
     var saved: [UInt64: String] { (recorder.file.read()?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.workspace } }
 
@@ -273,31 +273,13 @@ private func testRecorder() async {
     recorder.save(final: true)
     checkPlaces(recorder.writes == 2, "Nothing is written while the engine sees nothing")
 
-    // A logout: the apps quit one by one, and their windows go before WorkspaceMenu does
-    now = savedArrangement([1: "1", 2: "3", 3: "3"])
-    recorder.note()
-    fire()
-    let before = recorder.file.read()
-    for left in [[1: "1", 3: "3"], [1: "1"], [:]] as [[UInt64: String]] {
-        clock += 20
+    // What has closed is gone, with its place
+    for left in [[1: "1", 2: "3", 3: "3"], [1: "1", 3: "5"], [3: "5", 4: "2"]] as [[UInt64: String]] {
         now = savedArrangement(left)
         recorder.note()
         fire()
+        checkPlaces(recorder.file.read()?.windows == now?.windows && recorder.file.read()?.workspaces == now?.workspaces, "As it is now: \(saved)")
     }
-    recorder.save(final: true)
-    checkPlaces(recorder.file.read()?.windows == before?.windows, "Everything is there for when they come back: \(saved)")
-    checkPlaces(recorder.file.read()?.workspaces.first { $0.name == "3" }?.tree?.slots == [2, 3], "In the same order")
-    // Without a logout they are forgotten after a while, the first one first
-    clock += WindowRecorder.goneTime - 30
-    now = savedArrangement([4: "2"])
-    recorder.note()
-    fire()
-    checkPlaces(saved == [1: "1", 3: "3", 4: "2"], "Gone for too long: \(saved)")
-    // One that is back counts where it is
-    now = savedArrangement([3: "5", 4: "2"])
-    recorder.note()
-    fire()
-    checkPlaces(saved == [1: "1", 3: "5", 4: "2"], "Back, and somewhere else: \(saved)")
 
     // A failed write is made up for at the next look
     try! FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
@@ -331,16 +313,17 @@ private final class FakePlacesEngine: WindowPlacesEngine {
     /// As the engine: with the windows that are missing where they will come back to.
     func arrangement() -> SavedArrangement {
         let places = current.reduce(into: [UInt64: String]()) { if let workspace = $1.workspace { $0[$1.id] = workspace } }
-        let now = savedArrangement(places)
-        return saved.map { now.keeping(missingWindows() ?? [], from: $0) } ?? now
+        let now = savedArrangement(places), missing = missing
+        return saved.map { now.keeping(missing, from: $0) } ?? now
     }
 
-    func missingWindows() -> [SavedWindow]? {
-        guard let saved else { return nil }
-        let missing = saved.windows.filter { window in !current.contains { $0.id == window.id } }
-        if missing.isEmpty { self.saved = nil } // From now on they are the engine's own
-        return missing.isEmpty ? nil : missing
+    private var missing: [SavedWindow] {
+        let missing = (saved?.windows ?? []).filter { window in !current.contains { $0.id == window.id } }
+        if missing.isEmpty { saved = nil } // From now on they are the engine's own
+        return missing
     }
+
+    var isWaiting: Bool { !missing.isEmpty }
 
     func stopWaiting() { saved = nil }
 
@@ -374,12 +357,13 @@ private final class PlacesRun {
     var lateWaited: TimeInterval = 0
     var onLate: (TimeInterval) -> Void = { _ in }
 
-    init(_ saved: SavedArrangement? = nil, folder: URL? = nil, boot: TimeInterval = PlacesRun.boot) {
+    /// `boot`: files without a session, from earlier versions, are of the same one if the Mac hasn't been started again.
+    init(_ saved: SavedArrangement? = nil, folder: URL? = nil, boot: TimeInterval = PlacesRun.boot, session: String = "a login") {
         self.folder = folder ?? testFolder()
         let file = ArrangementFile(url: self.folder.appendingPathComponent("places.json"))
         if let saved { try! file.write(saved) }
         owners = (saved?.windows ?? []).reduce(into: [:]) { $0[$1.id] = $1.pid }
-        places = WindowPlacesController(recorder: WindowRecorder(file: file, boot: boot, delay: 3))
+        places = WindowPlacesController(recorder: WindowRecorder(file: file, boot: boot, session: session, delay: 3))
         places.recorder.schedule = { [weak self] _, work in self?.timers.append(work) }
         places.engine = engine
         places.screens = { [landscape] }
@@ -446,6 +430,7 @@ private let homes: [UInt64: String] = [1: "1", 2: "3", 3: "4", 4: "7", 5: "9", 6
 @MainActor
 private func testLaunchAndQuit() async {
     checkPlaces(WindowRecorder.bootTime > 1_000_000_000, "Boot time is read")
+    checkPlaces(WindowRecorder.loginSession.count > 37 && !WindowRecorder.loginSession.hasSuffix("/0"), "And which login it is: \(WindowRecorder.loginSession)")
     // The same start of the Mac: numbers of windows still mean the same
     let run = PlacesRun(savedArrangement(homes))
     run.places.titles = { [1: "A title", 2: "", 9: "Another"] }
@@ -458,7 +443,7 @@ private func testLaunchAndQuit() async {
     run.places.engineReady()
     checkPlaces(run.timers.count == 1 && run.places.waiting == nil, "Everything is back: nothing to wait for")
     run.fire()
-    checkPlaces(run.saved == homes && run.file?.boot == PlacesRun.boot, "Recorded")
+    checkPlaces(run.saved == homes && run.file?.boot == PlacesRun.boot && run.file?.session == "a login", "Recorded")
     checkPlaces(run.file?.windows.map(\.title) == [SavedArrangement.hash(title: "A title", salt: 7), nil, nil, nil, nil, nil], "With the titles as hashes")
     checkPlaces(!String(decoding: run.file!.encoded(), as: UTF8.self).contains("A title"), "Never the titles")
 
@@ -478,12 +463,16 @@ private func testLaunchAndQuit() async {
     let rebooted = PlacesRun(savedArrangement(homes), boot: PlacesRun.boot + 86_400)
     rebooted.places.begin()
     checkPlaces(rebooted.engine.restored?.sameSession == false, "Another start of the Mac")
-    checkPlaces(rebooted.places.waitingTime == 180, "That takes longer")
     // The user logged out and in: the Mac didn't start again, the numbers did
-    let login = PlacesRun(savedArrangement(homes))
-    login.owners = [1: 900, 2: 901, 77: 100]
+    var noted = savedArrangement(homes)
+    noted.session = "a login"
+    let login = PlacesRun(noted, session: "another login")
     login.places.begin()
-    checkPlaces(login.engine.restored?.sameSession == false, "No number belongs to its process any more")
+    checkPlaces(login.engine.restored?.sameSession == false && login.places.recorder.known(in: noted, login.owners).isEmpty, "Another login")
+    // The clock was set, and with it the time of the start
+    let clock = PlacesRun(noted, boot: PlacesRun.boot + 3600)
+    clock.places.begin()
+    checkPlaces(clock.engine.restored?.sameSession == true && clock.places.recorder.known(in: noted, clock.owners).count == 6, "The same login")
     // Written a moment apart, the time of the start differs a little
     let rounding = PlacesRun(savedArrangement(homes), boot: PlacesRun.boot + 0.75)
     rounding.places.begin()
@@ -499,7 +488,49 @@ private func testLaunchAndQuit() async {
     // Quitting without an engine is harmless
     WindowPlacesController(recorder: WindowRecorder(file: ArrangementFile(url: fresh.folder.appendingPathComponent("none.json")))).quit()
     checkPlaces(!FileManager.default.fileExists(atPath: fresh.folder.appendingPathComponent("none.json").path), "And writes nothing")
-    for run in [run, rebooted, login, rounding, fresh] { run.remove() }
+    for run in [run, rebooted, login, clock, rounding, fresh] { run.remove() }
+}
+
+/// The apps quit one after another, some before WorkspaceMenu, and all of them have to be there when they come back.
+@MainActor
+private func testLogout() {
+    for goes in ["through", "back", "nobody says where"] {
+        let run = PlacesRun(savedArrangement(homes))
+        var clock: TimeInterval = 1000
+        run.places.time = { clock }
+        run.places.begin()
+        run.show(homes)
+        run.places.engineReady()
+        run.fire()
+        let then = homes.merging([2: "5"]) { $1 }
+        run.places.titles = { [2: "A new title"] }
+        run.show(then)
+        run.places.note()
+        run.places.logout(true)
+        checkPlaces(run.saved == then && run.file?.windows[1].title != nil, "What is there when it begins")
+        for left in [[1: "1", 2: "5"], [1: "1"], [:]] as [[UInt64: String]] {
+            clock += 40
+            run.show(left)
+            run.pass()
+            checkPlaces(run.saved == then, "Everything that has gone since will come back: \(run.saved)")
+        }
+        switch goes {
+        case "through":
+            run.places.quit()
+            checkPlaces(run.saved == then, "WorkspaceMenu quits as the last one")
+        case "back":
+            run.show([1: "1"])
+            run.places.logout(false)
+            run.fire()
+            checkPlaces(run.saved == [1: "1"], "It was cancelled, and the others are closed")
+        default:
+            clock += WindowPlacesController.logoutTime
+            run.show([1: "1"])
+            run.pass()
+            checkPlaces(run.saved == [1: "1"], "It can't take that long")
+        }
+        run.remove()
+    }
 }
 
 /// The screen was locked: the engine sees no windows until the unlock, and an arrangement taken then is worthless.
@@ -647,11 +678,12 @@ private func testLockedScreen() async {
     for run in [launch, early, missing, closed, lagging, running, paused, none] { run.remove() }
 }
 
-/// Apps that show their windows late: the engine brings them back by itself, as long as it is told to wait.
+/// After another start of the Mac the apps open one by one: the engine brings their windows back by itself, as long as it is told to wait.
 @MainActor
 private func testLateWindows() async {
+    let later = PlacesRun.boot + 86_400
     // In several steps, and the file is right all the time
-    let steps = PlacesRun(savedArrangement(homes))
+    let steps = PlacesRun(savedArrangement(homes), boot: later)
     steps.places.begin()
     steps.show([1: "1", 2: "3"])
     steps.places.engineReady()
@@ -663,37 +695,31 @@ private func testLateWindows() async {
         if waited == 8 { steps.show(homes) }
     }
     await steps.finished()
-    checkPlaces(steps.lateWaited == 8 && steps.engine.missingWindows() == nil, "Nothing to wait for any more: \(steps.lateWaited)")
-    checkPlaces(steps.engine.sessions == 4, "The engine is made to look only now and then: \(steps.engine.sessions)")
+    checkPlaces(steps.lateWaited == 8 && !steps.engine.isWaiting, "Nothing to wait for any more: \(steps.lateWaited)")
 
     // One never turns up: the wait has an end
-    let never = PlacesRun(savedArrangement(homes))
+    let never = PlacesRun(savedArrangement(homes), boot: later)
     never.places.begin()
     never.show(homes.filter { $0.key != 5 })
     never.places.engineReady()
-    never.places.recorder.time = { never.lateWaited }
     never.onLate = { waited in
         never.pass()
-        checkPlaces(waited > 60 || never.saved == homes, "Kept until the end: \(waited)")
+        checkPlaces(never.saved == homes, "Kept until the end: \(waited)")
     }
     await never.finished()
-    checkPlaces(never.lateWaited == 60 && never.engine.missingWindows() == nil, "The wait has a limit: \(never.lateWaited)")
-    never.lateWaited += WindowRecorder.goneTime * 2
-    never.pass()
-    never.lateWaited += WindowRecorder.goneTime
-    never.pass()
-    checkPlaces(never.saved[5] == nil && never.saved.count == 5, "Then it is forgotten: \(never.saved)")
-    // One that was closed meanwhile: there is nothing to look for
-    let closed = PlacesRun(savedArrangement(homes))
-    closed.places.begin()
-    closed.show(homes.filter { $0.key != 5 })
-    closed.owners[5] = nil
-    closed.places.engineReady()
-    await closed.finished()
-    checkPlaces(closed.engine.sessions == 0, "No session for windows that don't exist: \(closed.engine.sessions)")
+    checkPlaces(never.lateWaited == 180 && !never.engine.isWaiting, "The wait has a limit: \(never.lateWaited)")
+    never.fire()
+    checkPlaces(never.saved == homes.filter { $0.key != 5 }, "Then it is forgotten: \(never.saved)")
+    // In the same session the engine waits only for windows that still exist, as long as they do
+    let same = PlacesRun(savedArrangement(homes))
+    same.places.begin()
+    same.show(homes.filter { $0.key != 5 })
+    same.places.engineReady()
+    same.fire()
+    checkPlaces(same.places.waiting == nil && same.engine.isWaiting && same.saved == homes, "No limit")
 
     // Quit during the wait, twice in a row: nothing is lost
-    let quit = PlacesRun(savedArrangement(homes))
+    let quit = PlacesRun(savedArrangement(homes), boot: later)
     quit.places.begin()
     quit.show([1: "2", 2: "3"])
     quit.places.engineReady()
@@ -701,7 +727,7 @@ private func testLateWindows() async {
     await quit.finished()
     let after = homes.merging([1: "2"]) { $1 }
     checkPlaces(quit.saved == after, "Quitting keeps what is missing, and what the user changed: \(quit.saved)")
-    let second = PlacesRun(folder: quit.folder)
+    let second = PlacesRun(folder: quit.folder, boot: later)
     second.owners = quit.owners
     second.places.begin()
     second.places.engineReady()
@@ -710,7 +736,7 @@ private func testLateWindows() async {
     checkPlaces(second.saved == after, "A second quick restart that finds no window at all: \(second.saved)")
 
     // Locked during the wait: it goes on after the unlock, and the time in between doesn't count
-    let locked = PlacesRun(savedArrangement(homes))
+    let locked = PlacesRun(savedArrangement(homes), boot: later)
     locked.places.begin()
     locked.show([1: "1", 2: "3"])
     locked.places.engineReady()
@@ -722,10 +748,10 @@ private func testLateWindows() async {
     locked.onLate = { if $0 == 40 { locked.show(homes) } }
     await locked.unlock()
     await locked.finished()
-    checkPlaces(locked.lateWaited == 40 && locked.engine.missingWindows() == nil, "The wait goes on: \(locked.lateWaited)")
+    checkPlaces(locked.lateWaited == 40 && !locked.engine.isWaiting, "The wait goes on: \(locked.lateWaited)")
 
     // Paused for ten minutes: the wait stands still
-    let paused = PlacesRun(savedArrangement(homes))
+    let paused = PlacesRun(savedArrangement(homes), boot: later)
     paused.places.begin()
     paused.show([1: "1"])
     paused.places.engineReady()
@@ -736,7 +762,7 @@ private func testLateWindows() async {
     }
     await paused.finished()
     checkPlaces(paused.lateWaited == 650, "Paused time doesn't count: \(paused.lateWaited)")
-    for run in [steps, never, closed, quit, second, locked, paused] { run.remove() }
+    for run in [steps, never, same, quit, second, locked, paused] { run.remove() }
 }
 
 private final class SignalLog: @unchecked Sendable {

@@ -54,6 +54,8 @@ struct RestartTest {
             for (label, place) in now.places where place == name {
                 frames[label] = now.frames[label]
                 guard let size = now.frames[label]?.size, let parked = before.frames[label]?.size else { continue }
+                // A floating window that is larger than its display gets smaller whenever it comes out, with or without a restart
+                if let display = bench[label].nodeMonitorInfo?.rect.cgRect.size, parked.width > display.width || parked.height > display.height { continue }
                 // Apps round sizes, so less than a point is left alone, also by the engine
                 #expect(abs(size.width - parked.width) < 1 && abs(size.height - parked.height) < 1, "\(label) is resized in view", sourceLocation: sourceLocation)
             }
@@ -364,6 +366,26 @@ struct RestartTest {
     nonisolated private static let onlyRight = [BenchDisplay(2, "Right", 1600, 900)]
     private static let projector = BenchDisplay(3, "Projector", x: 1920, y: 0, 1600, 900)
 
+    /// No window had the focus there. When our app quits, macOS puts the next app in front, here on the other display.
+    @Test(arguments: [true, false]) func theFocusStaysOnAnEmptyWorkspace(crash: Bool) async throws {
+        let bench = try await PassBench(.sideBySide)
+        bench.window("orca", on: "6"); bench.window("other", on: "6")
+        try await bench.show("6")
+        bench.command("move-workspace-to-monitor --workspace 6 next"); try await bench.settle()
+        bench.command("focus-monitor left"); try await bench.settle()
+        try await bench.show("5")
+        #expect(shown == ["5", "6"] && globalFocus.workspace.name == "5" && bench.mac.isDesktop)
+        for _ in 0 ..< 2 {
+            try await bench.restart(crash: crash)
+            await bench.pass(1000); try await bench.onePass()
+            #expect(shown == ["5", "6"] && globalFocus.workspace.name == "5" && globalFocus.windowOrNil == nil && bench.mac.isDesktop)
+        }
+        bench.click(bench["orca"]); try await bench.onePass()
+        try await bench.restart(crash: crash)
+        #expect(globalFocus.windowOrNil === bench["orca"])
+        try await bench.finish()
+    }
+
     @Test func aDisplayThatIsGoneAndComesBack() async throws {
         let bench = try await onTwoDisplays()
         let before = Picture(bench)
@@ -597,6 +619,126 @@ struct RestartTest {
         try await bench.finish()
     }
 
+    // MARK: What closes is gone
+
+    /// As it happened: a window is closed, and with it its app. WorkspaceMenu starts again, and the user opens the app on
+    /// another workspace, or already has while WorkspaceMenu was not running.
+    @Test(arguments: [true, false], [true, false]) func aClosedWindowIsGone(crash: Bool, quits: Bool) async throws {
+        let bench = try await PassBench()
+        bench.window("a", on: "1"); bench.window("b", on: "5")
+        try await bench.show("5")
+        for run in 1 ... 3 {
+            try await bench.restart(crash: crash)
+            #expect(!bench.save().windows.contains { $0.bundleId == "bench.plain" })
+            try await bench.show("5")
+            bench.open("plain\(run)", app: "plain"); try await bench.onePass()
+            #expect(bench["plain\(run)"].nodeWorkspace?.name == "5")
+            bench.close(bench["plain\(run)"])
+            if quits { bench.quit(bench.app("plain")) }
+            try await bench.onePass()
+            #expect(bench.save().windows.count == 2 && Set(bench.save().windows.map(\.workspace)) == ["1", "5"], "Not in the file")
+            #expect(bench.save().workspaces.allSatisfy { $0.recent.count == 1 && $0.tree?.slots.count == 1 })
+        }
+        try await bench.restart(crash: crash)
+        try await bench.show("8")
+        bench.open("again", app: "plain"); try await bench.onePass()
+        #expect(bench["again"].nodeWorkspace?.name == "8" && globalFocus.workspace.name == "8")
+        try await bench.finish()
+    }
+
+    /// It was closed after the last look, or by a crash: the file still has it.
+    @Test func aWindowThatClosedWhileNobodyLookedIsGone() async throws {
+        let bench = try await PassBench()
+        bench.window("a", on: "1"); bench.window("b", on: "5"); bench.window("other", on: "5", app: "b")
+        try await bench.show("5"); try await bench.show("1")
+        let saved = bench.save()
+        bench.quit()
+        bench.close(bench["b"]); bench.close(bench["other"], quits: true)
+        try await bench.start(from: saved)
+        #expect(bench.save().windows.count == 1)
+        try await bench.show("8")
+        // In the first second, by an app that still runs and by one that starts now
+        bench.open("b2", app: "b"); try await bench.onePass()
+        #expect(bench["b2"].nodeWorkspace?.name == "8")
+        try await bench.finish()
+    }
+
+    /// Many apps only hide the window that the user closes, and show the same one again.
+    @Test(arguments: [true, false]) func aWindowThatOpensAgainOpensWhereTheUserIs(restarts: Bool) async throws {
+        let bench = try await PassBench()
+        for (label, name) in [("a", "1"), ("chat", "5"), ("c", "5")] { bench.window(label, on: name) }
+        try await bench.show("5")
+        let chat = bench["chat"]
+        bench.close(chat, keeps: true); try await bench.onePass()
+        await bench.pass(1000); try await bench.onePass() // Gone only after a second look
+        if restarts { try await bench.restart() }
+        try await bench.show("8")
+        _ = bench.reopen(chat); try await bench.onePass()
+        #expect(bench["chat"].nodeWorkspace?.name == "8" && bench["c"].nodeWorkspace?.name == "5" && globalFocus.workspace.name == "8")
+        try await bench.finish()
+    }
+
+    /// Closed windows from earlier versions are still in the file: some with the process they had, some with none.
+    @Test func oldEntriesAreThrownAway() async throws {
+        let bench = try await PassBench()
+        bench.window("a", on: "1"); bench.window("b", on: "2")
+        try await bench.onePass()
+        var saved = bench.save()
+        for (index, pid) in [0, 77, 1000].enumerated() {
+            let id = UInt64(500 + index)
+            saved.windows.append(SavedWindow(id: pid == 0 ? 1 << 40 + id : id, pid: Int32(pid), bundleId: "bench.plain", workspace: "5"))
+            saved.workspaces.append(SavedWorkspace(name: "\(5 + index)", tree: .slot(Int(id)), recent: [id]))
+        }
+        bench.quit()
+        try await bench.start(from: saved)
+        #expect(bench.save().windows.count == 2 && bench.save().workspaces.map(\.name).sorted() == ["1", "2"])
+        try await bench.show("8")
+        bench.open("plain"); try await bench.onePass()
+        #expect(bench["plain"].nodeWorkspace?.name == "8")
+        try await bench.finish()
+    }
+
+    /// The one that comes back with another number: its app was started again meanwhile, and its window is already there.
+    @Test func anAppStartedAgainWhileNobodyLookedKeepsItsPlace() async throws {
+        let bench = try await PassBench()
+        for (label, name) in [("a", "1"), ("b", "5"), ("c", "5"), ("d", "1")] { bench.window(label, on: name) }
+        try await bench.show("5"); try await bench.show("1")
+        try await bench.restart(meanwhile: { bench in
+            bench.end(bench["b"].benchApp); bench.end(bench["d"].benchApp)
+            bench.open("b2", app: "b", title: "b")
+        })
+        #expect(bench["b2"].nodeWorkspace?.name == "5" && bench.save().workspaces.first { $0.name == "5" }?.tree?.slots == [bench["b2"], bench["c"]].map { Int($0.windowId.rawId) })
+        // Another window of it is new, and so is the first one of the app that had no window yet
+        try await bench.show("8")
+        bench.open("b3", app: "b"); bench.open("d2", app: "d"); try await bench.onePass()
+        #expect(bench["b3"].nodeWorkspace?.name == "8" && bench["d2"].nodeWorkspace?.name == "8" && bench.save().windows.count == 5)
+        try await bench.finish()
+    }
+
+    /// All windows that exist come back in the first pass, but an app can hang then, and macOS lists no windows of
+    /// other Spaces. They are the same windows, so they go home whenever they turn up.
+    @Test func aWindowThatCannotBeReadAtFirstComesBackLater() async throws {
+        let bench = try await PassBench()
+        bench.refreshesFollow = true
+        for (label, name) in [("a", "1"), ("hangs", "5"), ("elsewhere", "6"), ("c", "5")] { bench.window(label, on: name) }
+        for name in ["5", "6", "1"] { try await bench.show(name) }
+        let before = Picture(bench)
+        try await bench.restart(meanwhile: { bench in
+            bench["hangs"].benchApp.failures = .max
+            bench["elsewhere"].benchApp.failures = .max
+        })
+        bench["elsewhere"].benchApp.failures = 0
+        bench["elsewhere"].isLeftOut = .max
+        for _ in 0 ..< 4 { await bench.pass(60_000); try await bench.onePass() }
+        #expect(bench["hangs"].nodeWorkspace == nil && bench["elsewhere"].nodeWorkspace == nil && bench.save().windows.count == 4)
+        try await bench.show("8")
+        bench["hangs"].benchApp.failures = 0
+        bench["elsewhere"].isLeftOut = 0
+        try await bench.onePass()
+        #expect(Picture(bench).places == before.places && globalFocus.workspace.name == "8")
+        try await bench.finish()
+    }
+
     // MARK: After a reboot
 
     /// Three apps, five windows on two workspaces; two of them look the same.
@@ -694,12 +836,79 @@ struct RestartTest {
         bench.open("code1", app: "code", title: "A"); try await bench.onePass()
         // Moved away after it came home: it stays there, also when the next one arrives
         bench.command("move-node-to-workspace 5"); try await bench.settle()
-        try await bench.show("4")
         bench.open("code2", app: "code", title: "B"); bench.open("term1", app: "term", title: "zsh")
         try await bench.onePass()
-        #expect(bench["code1"].nodeWorkspace?.name == "5" && globalFocus.workspace.name == "4")
+        #expect(bench["code1"].nodeWorkspace?.name == "5" && globalFocus.workspace.name == "2")
         #expect(bench["code2"].nodeWorkspace?.name == "2" && bench["term1"].nodeWorkspace?.name == "2")
         #expect(bench.save().windows.first { $0.id == bench["code1"].windowId.rawId }?.workspace == "5")
+        try await bench.finish()
+    }
+
+    /// Nothing has opened yet when the user goes to another workspace.
+    @Test func theFirstWindowAfterARebootIsTheUsers() async throws {
+        let settings = keep(.free)
+        let bench = try await manyWindows(settings)
+        try await bench.reboot(settings)
+        try await bench.show("8")
+        for (label, app, title) in [("mail", "mail", "Inbox"), ("code1", "code", "A")] {
+            bench.open(label, app: app, title: title); try await bench.onePass()
+            #expect(bench[label].nodeWorkspace?.name == "8" && globalFocus.workspace.name == "8")
+        }
+        #expect(bench.save().windows.count == 2)
+        try await bench.finish()
+    }
+
+    enum Way: CaseIterable { case shortcut, click, dock, panel }
+
+    /// Once the user has gone to another workspace, what opens there is theirs. Only an app that was already starting then
+    /// surely wasn't started there.
+    @Test(arguments: Way.allCases) func whatOpensWhereTheUserHasGoneStaysThere(_ way: Way) async throws {
+        let settings = keep(.free)
+        let bench = try await PassBench(.sideBySide)
+        settings()
+        for (label, app, name) in [("mail", "mail", "1"), ("code1", "code", "2"), ("code2", "code", "2"), ("term", "term", "3"), ("chat", "chat", "3"), ("web", "web", "7")] {
+            bench.window(label, on: name, app: app)
+        }
+        bench.command("workspace 7"); try await bench.settle()
+        bench.command("move-workspace-to-monitor --workspace 7 next"); try await bench.settle()
+        for name in ["3", "2", "7", "1"] { try await bench.show(name) }
+        #expect(shown == ["1", "7"])
+        try await bench.reboot(settings)
+        for (label, app) in [("web", "web"), ("mail", "mail"), ("code1", "code")] { bench.open(label, app: app); try await bench.onePass() }
+        #expect(["mail", "web", "code1"].map { bench[$0].nodeWorkspace?.name } == ["1", "7", "2"] && globalFocus.workspace.name == "1")
+        _ = bench.app("term") // It runs and has no window yet
+        await bench.pass(5000)
+
+        switch way {
+            case .shortcut: bench.command("workspace 8"); try await bench.settle()
+            case .click: bench.click(bench["web"])
+            case .dock: bench.chooseApp(of: bench["web"])
+            case .panel: FocusOwner.shared.choose(bench["web"])
+        }
+        try await bench.onePass()
+        let front = way == .shortcut ? "8" : "7"
+        #expect(globalFocus.workspace.name == front)
+        for (label, app) in [("term", "term"), ("chat", "chat"), ("code2", "code")] {
+            bench.open(label, app: app); try await bench.onePass()
+            #expect(globalFocus.workspace.name == front)
+        }
+        #expect(["term", "chat", "code2"].map { bench[$0].nodeWorkspace?.name } == ["3", front, front])
+        #expect(bench.save().windows.count == 6)
+        try await bench.finish()
+    }
+
+    /// An app that comes to the front by itself doesn't say anything about the user.
+    @Test func anAppThatComesForwardDoesNotCount() async throws {
+        let settings = keep(.free)
+        let bench = try await manyWindows(settings)
+        try await bench.reboot(settings)
+        for label in ["mail", "code1"] { bench.open(label, app: label == "mail" ? "mail" : "code", title: label == "mail" ? "Inbox" : "A"); try await bench.onePass() }
+        await bench.pass(5000)
+        bench.comesByItself(bench["mail"]); try await bench.onePass()
+        #expect(globalFocus.workspace.name == "1")
+        bench.open("term2", app: "term", title: "zsh"); try await bench.onePass()
+        bench.open("code2", app: "code", title: "B"); try await bench.onePass()
+        #expect(["term2", "code2"].map { bench[$0].nodeWorkspace?.name } == ["2", "2"])
         try await bench.finish()
     }
 
@@ -790,24 +999,21 @@ struct RestartTest {
         try await bench.finish()
     }
 
-    @Test func aCrashInTheMiddleOfComingBack() async throws {
+    /// What is back stays back. What isn't back yet is new after that: it opens where the user is.
+    @Test(arguments: [true, false]) func aRestartInTheMiddleOfComingBack(crash: Bool) async throws {
         let settings = keep(.shaped(.main))
         let bench = try await manyWindows(settings)
-        let before = Picture(bench)
-        let known = Dictionary(uniqueKeysWithValues: bench.windows.map { ($0.label, (app: $0.benchApp.name!, title: $0.title, frame: $0.frame)) })
+        let before = Picture(bench), frame = bench["term2"].frame // It looks like the other one, apart from where it is
         try await bench.reboot(settings)
-        for (index, label) in ["term2", "code2", "mail", "term1", "code1"].enumerated() {
-            let window = known[label]!
-            bench.open(label, app: window.app, title: window.title, at: window.frame)
-            try await bench.onePass()
-            try await bench.restart(crash: index % 2 == 0, settings)
-        }
-        #expect(Picture(bench).places == before.places)
-        // The file has sizes to a hundredth of a point, and this went through it five times
-        for (label, frame) in Picture(bench).frames {
-            let old = before.frames[label]!
-            #expect(max(abs(frame.minX - old.minX), abs(frame.width - old.width), abs(frame.height - old.height)) < 0.1, "\(label): \(frame)")
-        }
+        bench.open("term2", app: "term", title: "zsh", at: frame); try await bench.onePass()
+        bench.open("code2", app: "code", title: "B"); try await bench.onePass()
+        let places = Picture(bench).places
+        #expect(places == before.places.filter { places.keys.contains($0.key) } && places.count == 2)
+        for _ in 0 ..< 3 { try await bench.restart(crash: crash, settings) }
+        #expect(Picture(bench).places == places && bench.save().windows.count == 2)
+        try await bench.show("8")
+        bench.open("mail", title: "Inbox"); try await bench.onePass()
+        #expect(bench["mail"].nodeWorkspace?.name == "8" && Picture(bench).places.count == 3)
         try await bench.finish()
     }
 
@@ -929,10 +1135,9 @@ struct RestartTest {
                 }
                 try await bench.settle()
             }
-            // On an empty workspace the app in front has no window on the Mac; here it keeps the last one
-            if globalFocus.windowOrNil == nil, let other = Workspace.all.first(where: { $0.mostRecentWindowRecursive != nil }) { try await bench.show(other.name) }
-            // A window that opened over another one of its app is held back for a moment: it may be a tab
-            await bench.pass(300)
+            // A window that opened over another one of its app is held back for a moment: it may be a tab. And one that opened
+            // right after a command has the keyboard for half a second before the model goes along
+            await bench.pass(600)
             try await bench.onePass()
             let before = Picture(bench, hidden: false), saved = bench.save()
             // Two things a restart puts right. Upstream takes the same length off each window when a workspace gets

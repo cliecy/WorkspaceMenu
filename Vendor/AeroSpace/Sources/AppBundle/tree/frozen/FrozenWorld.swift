@@ -2,7 +2,7 @@ import Common
 
 struct FrozenWorld {
     let workspaces: [FrozenWorkspace]
-    let windowIds: Set<OpaqueWindowId>
+    var windowIds: Set<OpaqueWindowId>
 }
 
 func collectAllWindowIdsRecursive(_ node: TreeNode) -> [OpaqueWindowId] {
