@@ -1469,6 +1469,7 @@ final class AppModel: ObservableObject {
         case .openGuide: return .openURL(ArrangementWarning.guide)
         case .openGeneral: return .showWindow(.general)
         case .openShortcuts: return .showWindow(.shortcuts)
+        case .bringWindowsBack: return nil // The page does it: it ends the app
         }
     }
 }

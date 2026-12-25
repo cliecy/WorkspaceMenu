@@ -83,11 +83,21 @@ final class EngineSession {
         return FileManager.default.isExecutableFile(atPath: Self.helper.path) ? Self.helper : nil
     }
 
+    /// Held by the one process that moves windows, until it closes it or ends. -1 when another one has it.
+    static func takeLock() -> Int32 {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("local.cliecy.WorkspaceMenu.lock")
+        let lock = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        if lock >= 0, flock(lock, LOCK_EX | LOCK_NB) != 0 {
+            close(lock)
+            return -1
+        }
+        return lock
+    }
+
     func begin(modes: WindowModeController, places: WindowPlacesController) -> Bool {
         #if INTEGRATED
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("local.cliecy.WorkspaceMenu.lock")
-        lock = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { return false }
+        lock = Self.takeLock()
+        guard lock >= 0 else { return false }
 
         let defaults = UserDefaults.standard
         let configs = ConfigLocation.existing(environment: ProcessInfo.processInfo.environment,
@@ -137,11 +147,12 @@ final class EngineSession {
             let embedded = EmbeddedWindowEngine()
             modes.engine = embedded
             modes.installModes()
-            // Read what the last run left before this run starts recording over it.
+            // Everything goes back to where it was before the engine lays anything out.
             places.engine = embedded
             places.locked = { ScreenLock.isLocked }
             lockWatcher = ScreenLockWatcher { [weak places] locked in places?.screenLockChanged(locked) }
-            places.loadPrevious()
+            places.begin()
+            workspaceMenuArrangementNoted = { [weak places] in places?.note() }
             workspaceMenuHandlingClick = { [weak self] in self?.handlingMenuClick() == true }
             workspaceMenuActionHandler = { [weak modes] command, action, workspace in
                 guard let modes else { return (false, "WorkspaceMenu is quitting") }
@@ -174,12 +185,7 @@ final class EngineSession {
                 HotkeyCenter.shared.seedDefaultsIfNeeded()
                 HotkeyCenter.shared.deduplicateDefaultsAgainstConfig()
                 HotkeyCenter.shared.start()
-                Task { @MainActor in
-                    let result = await places?.engineReady()
-                    if let result, result.rescued + result.returned > 0 {
-                        NSLog("WorkspaceMenu: brought back \(result.rescued) stuck windows, returned \(result.returned) to their workspaces")
-                    }
-                }
+                places?.engineReady()
             }
             started = true
             initAppBundle(promptForAccessibility: defaults.bool(forKey: EngineMode.onboardedKey))
@@ -189,13 +195,13 @@ final class EngineSession {
     }
 
     /// Starts a new copy of the app once this one has exited, then quits. The new copy takes the engine
-    /// lock after this process releases it.
-    static func relaunch() {
+    /// lock after this process releases it. With `argument` it does only that (WorkspaceMenuEntry).
+    static func relaunch(_ argument: String? = nil) {
         let path = Bundle.main.bundleURL.path
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; /usr/bin/open -n \"$2\"",
-                             "relaunch", String(ProcessInfo.processInfo.processIdentifier), path]
+        process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; shift; /usr/bin/open -n \"$@\"",
+                             "relaunch", String(ProcessInfo.processInfo.processIdentifier), path] + (argument.map { ["--args", $0] } ?? [])
         do {
             try process.run()
         } catch {
@@ -219,8 +225,9 @@ final class EngineSession {
             workspaceMenuWorkspaceWindowsChanged = nil
             workspaceMenuOnReady = nil
             workspaceMenuBindingsWillChange = nil
+            workspaceMenuArrangementNoted = nil
             HotkeyCenter.shared.stop()
-            // Brings every parked window back where it was, on its workspace's display, within a time limit.
+            // Saves the arrangement and brings every parked window back where it belongs, within a time limit.
             // This replaces the engine's own quit handler (`workspaceMenuWillQuit`), which centred them all.
             places.quit()
         }
@@ -251,6 +258,11 @@ enum WorkspaceMenuEntry {
                 FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
                 exit(2)
             }
+        }
+        if arguments.dropFirst().first == StuckWindows.argument {
+            let result = StuckWindows.bringBack()
+            FileHandle.standardError.write(Data((result.message + "\n").utf8))
+            exit(result.code)
         }
         WorkspaceMenuApp.main()
     }

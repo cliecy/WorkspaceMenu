@@ -1,7 +1,7 @@
 import Common
 
 struct FrozenWorld {
-    let monitors: [FrozenMonitor]
+    let workspaces: [FrozenWorkspace]
     let windowIds: Set<OpaqueWindowId>
 }
 

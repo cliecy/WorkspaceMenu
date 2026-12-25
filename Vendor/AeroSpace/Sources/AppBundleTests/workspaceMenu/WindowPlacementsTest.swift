@@ -100,7 +100,7 @@ struct WindowPlacementsTest {
         #expect(placement?.monitorFrame == nil && placement?.monitorVisibleFrame == nil)
     }
 
-    @Test func floatingFramesIncludeDialogsAndPinnedWindows() async {
+    @Test func framesCanBeSetForDialogsAndPinnedWindows() async {
         let three = Workspace.get(byName: "3")
         #expect(three.focusWorkspace())
         let plain = PlacementTestWindow(id: 41, parent: three.floatingWindowsContainer, rect: Rect(topLeftX: 10, topLeftY: 40, width: 400, height: 300))
@@ -116,14 +116,10 @@ struct WindowPlacementsTest {
         // Arrange by layout leaves dialogs and pinned windows out of what it may move...
         let arrangeable = Set((await workspaceMenuWorkspaceInfo("3"))?.windows.map(\.id) ?? [])
         #expect(arrangeable == [41])
-        // ...but a stuck one must still be found and brought back at launch
-        let all = await workspaceMenuFloatingWindowFrames("3")
-        #expect(Set(all.map(\.id)) == [41, 42, 43])
-        #expect(all.first { $0.id == 42 }?.frame == CGRect(x: -399, y: 1054, width: 400, height: 300))
+        // ...but they take a frame that is meant for them
         #expect(workspaceMenuSetFrames([42: CGRect(x: 100, y: 100, width: 400, height: 300),
                                         43: CGRect(x: 600, y: 100, width: 400, height: 300)], workspace: "3") == 2)
         #expect(dialog.rect?.topLeftX == 100 && pinned.rect?.topLeftX == 600)
-        #expect(await workspaceMenuFloatingWindowFrames("missing").isEmpty)
     }
 
 }

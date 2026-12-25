@@ -109,31 +109,28 @@ final class EmbeddedWindowEngine: WindowEngine {
 }
 
 extension EmbeddedWindowEngine: WindowPlacesEngine {
-    func placements() -> [WindowPlacement] {
-        workspaceMenuWindowPlacements().map { item in
-            let state: WindowPlacement.State
-            switch item.state {
-            case .normal: state = .normal
-            case .minimized: state = .minimized
-            case .hiddenApp: state = .hiddenApp
-            case .fullscreen: state = .fullscreen
-            case .popup: state = .popup
-            }
-            return WindowPlacement(
-                id: item.id, pid: item.pid, bundleId: item.bundleId, workspace: item.workspace,
-                workspaceVisible: item.workspaceVisible, state: state, floating: item.floating,
-                keepsGeometry: item.keepsGeometry, hiddenInCorner: item.hiddenInCorner,
-                hiddenPosition: item.hiddenPosition, floatingSize: item.floatingSize, tileFrame: item.tileFrame,
-                monitorFrame: item.monitorFrame, monitorVisibleFrame: item.monitorVisibleFrame)
-        }
-    }
-
-    func floatingWindows(_ name: String) async -> [LayoutWindow] {
-        await workspaceMenuFloatingWindowFrames(name).map { LayoutWindow(id: $0.id, frame: $0.frame, focused: $0.isFocused) }
-    }
+    func placements() -> [WindowPlacement] { workspaceMenuWindowPlacements() }
+    func arrangement() -> SavedArrangement { workspaceMenuArrangement() }
+    func restore(_ saved: SavedArrangement?, sameSession: Bool) { workspaceMenuRestore(saved, sameSession: sameSession) }
+    func missingWindows() -> [SavedWindow]? { workspaceMenuMissingWindows() }
+    func stopWaiting() { workspaceMenuStopWaiting() }
 
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
         workspaceMenuRestoreFramesForQuit(frames, timeout: timeout)
+    }
+}
+
+extension StuckWindows {
+    /// What to say, and the exit code.
+    @MainActor static func bringBack() -> (message: String, code: Int32) {
+        // Whoever is running parks windows in corners on purpose, and quitting it brings them back
+        guard !EngineSession.externalRunning else { return ("AeroSpace is running. Quit it first.", 1) }
+        guard EngineSession.takeLock() >= 0 else { return ("WorkspaceMenu is running. Quit it first: that brings the windows back too.", 1) }
+        guard Permission.trusted else { return ("WorkspaceMenu may not move windows. Allow it in System Settings > Privacy & Security.", 1) }
+        let recorder = WindowRecorder()
+        let known = recorder.file.read().map { recorder.known(in: $0, ScreenLock.windowOwners()) } ?? []
+        let recorded = Dictionary(known.compactMap { window in window.frame.map { (window.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return ("Windows brought back: \(workspaceMenuBringWindowsBack(recorded: recorded, screens: ScreenGeometry.areas()))", 0)
     }
 }
 #endif

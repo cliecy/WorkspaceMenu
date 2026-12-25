@@ -68,6 +68,7 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// workspace sit in a screen corner and can't be arranged.
 @MainActor func noteWorkspaceMonitorShapes() {
     NativeTabs.shared.beforeModelChanges() // This runs in every model refresh, before any command
+    SavedPlaces.shared.beforeCommands()
     var changed: [String] = []
     for workspace in Workspace.all {
         guard let shape = workspace.nodeMonitorInfo?.autoRootOrientation else { continue }
@@ -218,6 +219,28 @@ enum NewWindowOrigin {
     knownOnDemandWindows[workspace]?.insert(new)
 }
 
+@MainActor func isDialog(_ id: OpaqueWindowId) -> Bool { dialogWindows.contains(id) }
+
+/// Why a window floats where others are tiled. Nil when it doesn't, or only because of its workspace.
+@MainActor func floatReason(_ id: OpaqueWindowId) -> SavedWindow.Float? {
+    dialogWindows.contains(id) ? .dialog : !pinnedWindows.contains(id) ? nil : handFloatedWindows.contains(id) ? .hand : .rule
+}
+
+/// Where a floating window was before `fullscreen` maximized it.
+@MainActor func frameBeforeMaximizing(_ id: OpaqueWindowId) -> CGRect? { floatingFullscreenRestoreFrames[id] }
+
+/// A window is back after a restart (SavedPlaces.swift), about to go to `workspace`. Nobody asked for anything just now,
+/// so nothing is announced, and its place counts more than what a rule or a guess made of it.
+@MainActor func restoreWindowFlags(_ id: OpaqueWindowId, _ reason: SavedWindow.Float?, before: CGRect?, in workspace: Workspace) {
+    func set(_ flags: inout Set<OpaqueWindowId>, _ value: Bool) { if value { flags.insert(id) } else { flags.remove(id) } }
+    set(&dialogWindows, reason == .dialog)
+    set(&pinnedWindows, reason == .hand || reason == .rule)
+    set(&handFloatedWindows, reason == .hand)
+    set(&modeFloatedWindows, reason == nil && workspace.floatsByMode)
+    floatingFullscreenRestoreFrames[id] = before
+    knownOnDemandWindows[workspace.name]?.insert(id) // Not a new window to arrange
+}
+
 /// Binds a window as floating without touching its frame, so its current geometry is kept.
 @MainActor func floatKeepingGeometry(_ window: Window, in workspace: Workspace, byMode: Bool) {
     if let rect = window.lastAppliedLayoutPhysicalRect {
@@ -232,7 +255,9 @@ enum NewWindowOrigin {
 /// before any frame is applied, so windows moved between workspaces by any path follow the target mode.
 @MainActor func enforceWorkspaceWindowModes() async throws {
     try await NativeTabs.shared.beforeLayout()
-    let alive = Set(MacWindow.allWindowsMap.keys)
+    try await SavedPlaces.shared.beforeLayout()
+    let alive = Set(isUnitTest ? (Workspace.all.flatMap(\.allLeafWindowsRecursive) + macosMinimizedWindowsContainer.allLeafWindowsRecursive).map(\.windowId)
+        : Array(MacWindow.allWindowsMap.keys))
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
     modeFloatedWindows = modeFloatedWindows.filter(keep)
@@ -332,6 +357,11 @@ enum NewWindowOrigin {
     if workspaceMenuSetRootLayout(layout, workspace: workspace.name) {
         appliedTilingLayouts[workspace.name] = (WeakTilingContainer(value: root), layout)
     }
+}
+
+/// The root layout from before a restart is back. It may be the preferred one, or what the user made of it since.
+@MainActor func noteTilingLayoutKept(_ workspace: Workspace) {
+    if let layout = workspaceTilingLayouts[workspace.name] { noteTilingLayoutApplied(workspace, layout) }
 }
 
 /// Records that a preferred tiling layout is in effect, for example after the host applied it.

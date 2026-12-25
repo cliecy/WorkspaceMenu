@@ -324,7 +324,7 @@ struct RandomSequencesTest {
     static let today: [BenchFinding.Kind: Int] = [.inCorner: 1, .inCornerAfterQuit: 1]
     static let defaultCount = 30
 
-    private static func setting(_ name: String) -> Int? { ProcessInfo.processInfo.environment[name].flatMap { Int($0) } }
+    nonisolated static func setting(_ name: String) -> Int? { ProcessInfo.processInfo.environment[name].flatMap { Int($0) } }
 
     @Test func randomSequencesEndAsTheyShould() async throws {
         let length = Self.setting("WM_BENCH_LENGTH") ?? 30

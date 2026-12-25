@@ -837,7 +837,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if model.keyMode != keyMode { model.keyMode = keyMode }
             updateFocusMode()
             updateStageManager()
-            places.note()
         }
         // Focus moving between apps on one workspace changes no snapshot, so this runs on every one.
         model.noteFrontmost(NSWorkspace.shared.frontmostApplication?.processIdentifier)
@@ -911,27 +910,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
     // MARK: - Window behaviour
 
     private func startWindowModes() {
-        // Puts a window from the last run's record back on its workspace.
-        places.move = { [weak self] id, workspace in
-            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                guard let self else { return done.resume(returning: false) }
-                self.command(["move-node-to-workspace", "--window-id", String(id), workspace]) { data in
-                    done.resume(returning: data != nil)
-                }
-            }
+        places.titles = { [weak self] in
+            Dictionary((self?.spaces ?? []).flatMap(\.windows).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         }
-        places.float = { [weak self] id in
-            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                guard let self else { return done.resume(returning: false) }
-                // It floated before the start, so this is no news to the user.
-                self.model.quietFloating.insert(id)
-                self.command(["layout", "floating", "--window-id", String(id)]) { [weak self] in
-                    self?.model.quietFloating.remove(id)
-                    done.resume(returning: $0 != nil)
-                }
-            }
-        }
-        places.keepsLayout = { [weak self] in self?.modes.settings.mode(for: $0) == .automatic }
+        places.paused = { [weak self] in self?.model.connection == .paused }
         modes.changed = { [weak self] in self?.modesChanged() }
         modes.workspaceNames = { [weak self] in self?.model.spaces.map(\.name) ?? [] }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.

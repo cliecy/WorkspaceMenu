@@ -201,7 +201,8 @@ final class SwitchDriver {
         for hidden in plan.hidden {
             away.remove(hidden.window.number)
             corners[hidden.window.number] = hidden.topLeft
-            slots[hidden.window.number] = hidden.size
+            // A free window that was asked for a size while it is hidden takes it there too
+            slots[hidden.window.number] = hidden.size ?? asks[hidden.window.number]?.size
             if hidden.window.isFloating, let it = known[hidden.window.windowId], it.sight == .stays, let seen = it.seen { hidden.window.lastFloatingSize = seen.size }
         }
         for window in plan.leftAlone {
@@ -603,7 +604,13 @@ final class SwitchDriver {
     /// It may still be in its corner, also if it was asked back.
     func mayBeParked(_ window: Window) -> Bool { state.windows[window.number].map { $0.goal == .hidden || $0.isFromHome } ?? false }
 
-    func home(of window: Window) -> FramePlan.Home? { state.windows[window.number].flatMap(home) }
+    /// Where it comes back to: where it was asked to go meanwhile, or from where it was hidden.
+    func home(of window: Window) -> FramePlan.Home? {
+        let home = state.windows[window.number].flatMap(home)
+        guard let ask = asks[window.number], let topLeft = ask.topLeft, let display = ask.display,
+              let size = ask.size ?? home?.size ?? window.lastFloatingSize else { return home }
+        return FramePlan.Home(Rect(CGRect(origin: topLeft.asCGPoint, size: size)), on: display)
+    }
 
     private func home(of it: SwitchOwner.Window) -> FramePlan.Home? {
         it.home.flatMap { home in (displays + formerDisplays.reversed()).first { $0.known == home.display }.map { FramePlan.Home(Rect(home.frame), on: Rect($0.frame)) } }
