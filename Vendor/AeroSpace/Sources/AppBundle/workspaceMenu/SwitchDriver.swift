@@ -119,9 +119,12 @@ final class SwitchDriver {
     /// The size that a hidden tile was last asked for.
     private var sizedFor: [UInt32: CGSize] = [:]
 
+    /// Nil if it has the size of its slot, or as near to it as its app is known to go: that one refuses again each time.
     private func missingSize(_ id: UInt32) -> CGSize? {
         guard let slot = slots[id] else { return nil }
-        if let seen = state.windows[id]?.seen?.size, abs(seen.width - slot.width) <= 1, abs(seen.height - slot.height) <= 1 { return nil }
+        let smallest = windows[id].flatMap { smallestSizes[$0.windowId.rawId] } ?? .zero
+        let (width, height) = (max(slot.width, smallest.width), max(slot.height, smallest.height))
+        if let seen = state.windows[id]?.seen?.size, abs(seen.width - width) <= 1, abs(seen.height - height) <= 1 { return nil }
         return slot
     }
 
