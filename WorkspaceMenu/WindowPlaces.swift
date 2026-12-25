@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Security
 #if INTEGRATED
 import Common
 #endif
@@ -9,12 +10,13 @@ import Common
 //  - While running, the arrangement (windows, workspaces and displays: SavedArrangement.swift) is kept on disk,
 //    written at most every few seconds. A crash leaves the latest one behind.
 //  - Before the engine starts it gets what the last run left, and puts everything back by itself (SavedPlaces.swift).
-//    Some windows turn up later, after a login as their apps open one by one. For a while their places stay free.
+//    After a login the apps open one by one. For a while their places stay free.
 //  - Quitting normally (Quit, ⌘Q, AppleScript, logout, SIGTERM) moves every parked window back to where it belongs,
 //    within a time limit.
 //
 // While the screen is locked the engine sees no windows. Nothing is recorded then, and no time passes for windows that
-// are still missing, until the screen is unlocked and the engine has found the windows again.
+// are still missing, until the screen is unlocked and the engine has found the windows again. Nothing is recorded during a
+// logout either: the apps quit one after another, some before WorkspaceMenu, and all of them come back.
 
 // MARK: - File
 
@@ -47,32 +49,29 @@ struct ArrangementFile: Sendable {
 /// it looks again, and it writes only what a restart would miss.
 @MainActor
 final class WindowRecorder {
-    /// A window that is gone keeps its place in the file for this long (seconds). When the user logs out, the apps quit
-    /// one after another, some before WorkspaceMenu, and all of them have to be there when they come back.
-    static let goneTime: TimeInterval = 120
-
     let file: ArrangementFile
     let boot: TimeInterval
+    let session: String
     let delay: TimeInterval
     /// Runs `work` after `delay`. Tests replace it to step time by hand.
     var schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
     }
-    var time: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Everything as it is now, or nil while what the engine sees can't be trusted.
     var capture: @MainActor () -> SavedArrangement? = { nil }
     private(set) var writes = 0
-    /// What it saw last, with the windows that are gone since not long ago.
+    /// What it saw last.
     private(set) var last: SavedArrangement?
-    private var gone: [UInt64: TimeInterval] = [:]
     /// What is on disk, or about to be.
     private var written: SavedArrangement?
     private var scheduled = false
     private let queue = DispatchQueue(label: "WorkspaceMenu.WindowRecorder", qos: .utility)
 
-    init(file: ArrangementFile = ArrangementFile(), boot: TimeInterval = WindowRecorder.bootTime, delay: TimeInterval = 3) {
+    init(file: ArrangementFile = ArrangementFile(), boot: TimeInterval = WindowRecorder.bootTime, session: String = WindowRecorder.loginSession,
+         delay: TimeInterval = 3) {
         self.file = file
         self.boot = boot
+        self.session = session
         self.delay = delay
     }
 
@@ -94,19 +93,14 @@ final class WindowRecorder {
     }
 
     func save(_ now: SavedArrangement, evenIfSame: Bool = false) {
-        let there = Set(now.windows.map(\.id)), time = time()
-        let missing = last?.windows.filter { !there.contains($0.id) } ?? []
-        gone = Dictionary(missing.map { ($0.id, gone[$0.id] ?? time) }, uniquingKeysWith: { first, _ in first })
-            .filter { time - $0.value < Self.goneTime }
-        let whole = last.map { now.keeping(missing.filter { gone[$0.id] != nil }, from: $0) } ?? now
-        last = whole
-        let lasting = whole.lasting
+        last = now
+        let lasting = now.lasting
         guard evenIfSame || lasting != written else { return }
         written = lasting
         writes += 1
         queue.async { [file, weak self] in
             do {
-                try file.write(whole)
+                try file.write(now)
             } catch {
                 NSLog("WorkspaceMenu: could not save window places: \(error.localizedDescription)")
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.written = nil } } // The next look tries again
@@ -117,11 +111,26 @@ final class WindowRecorder {
     /// Waits for what is being written.
     func finish() { queue.sync {} }
 
-    /// The windows in it that are there now. None after another start of the Mac or another login: numbers of windows
-    /// start over then.
+    /// Whether numbers of windows in it still mean the same. They start over with the Mac and with each login. Earlier
+    /// versions noted only when the Mac started.
+    func isSameSession(_ saved: SavedArrangement) -> Bool {
+        saved.session.map { $0 == session } ?? saved.boot.map { abs($0 - boot) < 2 } ?? false
+    }
+
+    /// The windows in it that are there now.
     func known(in saved: SavedArrangement, _ owners: [UInt64: Int32]) -> [SavedWindow] {
-        guard let boot = saved.boot, abs(boot - self.boot) < 2 else { return [] }
-        return saved.windows.filter { owners[$0.id] == $0.pid }
+        isSameSession(saved) ? saved.windows.filter { owners[$0.id] == $0.pid } : []
+    }
+
+    /// Another one after each start of the Mac and each login.
+    nonisolated static var loginSession: String {
+        var size = 0
+        sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0)
+        var boot = [CChar](repeating: 0, count: size + 1)
+        sysctlbyname("kern.bootsessionuuid", &boot, &size, nil, 0)
+        var login = SecuritySessionId(), attributes = SessionAttributeBits()
+        SessionGetInfo(.max, &login, &attributes) // Of this process
+        return "\(String(cString: boot))/\(login)"
     }
 
     /// When this Mac started, from `kern.boottime`.
@@ -162,8 +171,8 @@ protocol WindowPlacesEngine: AnyObject {
     func arrangement() -> SavedArrangement
     /// Before the engine starts.
     func restore(_ saved: SavedArrangement?, sameSession: Bool)
-    /// Saved windows that have not come back, or nil when the engine waits for nothing more.
-    func missingWindows() -> [SavedWindow]?
+    /// Whether saved windows can still come back.
+    var isWaiting: Bool { get }
     func stopWaiting()
     func session(hotkey: Bool, _ body: @MainActor () async -> (ok: Bool, message: String)) async -> (ok: Bool, message: String)?
     /// Sets frames on quit and returns within `timeout` seconds.
@@ -201,9 +210,8 @@ final class WindowPlacesController {
     /// Hands the engine what the last run left. Call once at launch, before the engine starts.
     func begin() {
         let saved = recorder.file.read()
-        let sameSession = saved.map { !recorder.known(in: $0, windowOwners()).isEmpty } ?? true
+        sameSession = saved.map(recorder.isSameSession) ?? true
         if let saved, saved.salt != 0 { salt = saved.salt }
-        waitingTime = sameSession ? 60 : 180
         engine?.restore(saved, sameSession: sameSession)
         _ = isHeld()
     }
@@ -219,16 +227,17 @@ final class WindowPlacesController {
 
     // MARK: Windows that turn up late
 
-    /// How long windows may take to come back, not counting the time the screen is locked or tiling is paused. After a
-    /// restart of WorkspaceMenu they are all there; after one of the Mac, the apps open one by one.
-    private(set) var waitingTime: TimeInterval = 60
+    /// How long apps may take to bring their windows after another start of the Mac or another login, not counting the
+    /// time the screen is locked or tiling is paused. After a restart of WorkspaceMenu there is no limit: the engine waits
+    /// only for windows that still exist.
+    static let waitingTime: TimeInterval = 180
+    private var sameSession = true
     private var waited: TimeInterval = 0
-    private var nextLook: TimeInterval = 1
     private(set) var waiting: Task<Void, Never>?
 
-    /// The engine brings windows back by itself, as it finds them. This makes it look, and ends the waiting.
+    /// The engine brings windows back by itself, as it finds them. This ends the waiting.
     private func waitForMissing() {
-        guard waiting == nil, ready, let engine, engine.missingWindows() != nil else { return }
+        guard waiting == nil, ready, !sameSession, let engine, engine.isWaiting else { return }
         waiting = Task { @MainActor in
             await waitForMissing(engine)
             waiting = nil
@@ -236,20 +245,14 @@ final class WindowPlacesController {
     }
 
     private func waitForMissing(_ engine: WindowPlacesEngine) async {
-        while let missing = engine.missingWindows() {
-            guard waited < waitingTime else {
+        while engine.isWaiting {
+            guard waited < Self.waitingTime else {
                 engine.stopWaiting()
                 break
             }
             await pause(1)
             guard ready, !isHeld() else { return } // `settle` goes on after the unlock
-            if paused() { continue }
-            waited += 1
-            guard waited >= nextLook else { continue }
-            nextLook *= 2
-            // An app that didn't answer at first may not say when it does. Look again, less and less often.
-            let owners = windowOwners()
-            if missing.contains(where: { owners[$0.id] == $0.pid }) { _ = await engine.session(hotkey: false) { (true, "") } }
+            if !paused() { waited += 1 }
         }
         note()
     }
@@ -345,6 +348,21 @@ final class WindowPlacesController {
         waitForMissing()
     }
 
+    // MARK: Logging out
+
+    /// How long a logout can take. Usually the system says when it was cancelled.
+    static let logoutTime: TimeInterval = 300
+    var time: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var logoutBegan: TimeInterval?
+
+    /// The user logs out, or restarts the Mac. What is there now is what has to come back.
+    func logout(_ goesOn: Bool) {
+        logoutBegan = nil
+        guard goesOn else { return note() }
+        recorder.save(final: true)
+        logoutBegan = time()
+    }
+
     // MARK: Recording
 
     /// Something may have changed. Called in every layout pass; the recorder looks a few seconds later.
@@ -352,6 +370,7 @@ final class WindowPlacesController {
 
     private func capture() -> SavedArrangement? {
         guard ready else { return nil }
+        if let logoutBegan, time() - logoutBegan < Self.logoutTime { return nil }
         guard !isHeld() else {
             settle() // Nobody told us about the unlock, or tiling was paused then
             return nil
@@ -362,7 +381,7 @@ final class WindowPlacesController {
     private func arrangement() -> SavedArrangement? {
         guard var now = engine?.arrangement() else { return nil }
         let titles = titles()
-        (now.boot, now.salt) = (recorder.boot, salt)
+        (now.boot, now.session, now.salt) = (recorder.boot, recorder.session, salt)
         for index in now.windows.indices {
             guard let title = titles[now.windows[index].id] else { continue }
             now.windows[index].title = SavedArrangement.hash(title: title, salt: salt)

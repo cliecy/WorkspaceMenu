@@ -434,6 +434,19 @@ struct AppWriterTest {
         #expect(ranAt.value.map { $0 - start <= .milliseconds(200) } == true)
     }
 
+    /// Three slow windows and the keys: a refresh's questions, which came first of all, wait for what someone sees. Sizes
+    /// can wait for them.
+    @Test func aRefreshWaitsForPositionsAndTheRaiseButNotForSizes() {
+        let world = World(flag: false, windows: 3, takes: .milliseconds(60))
+        let ran = Box<[String]>([])
+        for window in 1 ... 3 as ClosedRange<UInt32> { world.writer.ask(window, half) }
+        world.writer.raise(1)
+        world.clock.after(.milliseconds(30)) { [clock = world.clock, app = world.app] in clock.run { ran.value = app.handled.map(\.name).filter { $0 != "on?" } } }
+        world.clock.pass(.seconds(3))
+        #expect(ran.value == ["position1", "position2", "position3", "raise1"], "\(ran.value)")
+        #expect(world.app.frames.values.allSatisfy { $0.size == rect(half).size })
+    }
+
     // MARK: - The flag
 
     /// Another program switches it on right before any single request. Only right before the position it can't be noticed.
@@ -458,7 +471,47 @@ struct AppWriterTest {
     @Test func aProgramThatKeepsSwitchingItOnCannotHoldUpTheWindow() {
         let world = World(flag: true)
         world.app.onRequest = { [app = world.app] _ in app.switchFlagOn() }
-        #expect(world.requests { world.writer.ask(1, home) } == (0 ..< 5).flatMap { _ in ["on?", "off"] } + ["position1"])
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "off", "on?", "off", "position1"])
+        // For a while it is known
+        #expect(world.requests { world.writer.ask(1, half) }.prefix(4) == ["off", "position1", "off", "size1"])
+        // The program has ended, and the app is asked again
+        world.app.onRequest = { _ in }
+        world.clock.pass(AppWriter.expectsFlag)
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "off", "on?", "position1"])
+        world.clock.pass(.seconds(1))
+        #expect(world.app.flag && !world.writer.owesFlag)
+    }
+
+    /// As in the judge's seeds 310 and 365: it comes back 30 ms after each "off", and each call takes 70 ms. The questions
+    /// cost 700 ms before every position, and it slid all the same.
+    @Test func aFlagThatComesBackCostsASlowAppLittle() {
+        let world = World(flag: true, takes: .milliseconds(70))
+        world.app.onRequest = { [app = world.app, clock = world.clock] in if $0 == "off" { clock.after(.milliseconds(100)) { app.switchFlagOn() } } }
+        let start = world.clock.now
+        world.writer.ask(1, home)
+        world.clock.pass(.seconds(1))
+        #expect(world.time("position1", since: start)! <= .milliseconds(350))
+        let second = world.clock.now
+        world.writer.ask(2, home)
+        world.clock.pass(.seconds(2))
+        #expect(world.time("position2", since: second)! <= .milliseconds(140))
+        #expect(!world.writer.owesFlag && world.app.flag)
+    }
+
+    /// VoiceOver starts, or the program ends, while nobody asks for the flag.
+    @Test func whatIsExpectedOfTheFlagDoesNotOutliveItsReason() {
+        let isAssisted = Box(false)
+        let clock = FakeClock(), app = FakeWriterApp(clock, flag: true, windows: windows(1))
+        let writer = AppWriter(app: app, thread: clock, isAssisted: { isAssisted.value }, news: { _ in })
+        app.onRequest = { _ in app.switchFlagOn() }
+        writer.ask(1, home)
+        clock.pass(.milliseconds(100))
+        app.onRequest = { _ in }
+        isAssisted.value = true
+        app.forgetHistory()
+        writer.ask(1, half)
+        clock.pass(.seconds(1))
+        #expect(!app.requests.contains { $0.name == "off" } && app.flag && !writer.owesFlag)
     }
 
     @Test func oneAnswerMuchSlowerThanTheLastIsCheckedOnceMore() {

@@ -14,6 +14,8 @@ import Foundation
 public struct SavedArrangement: Equatable, Sendable {
     /// When the Mac started (seconds since 1970). Window numbers start over after that. Nil when that part is broken.
     public var boot: TimeInterval?
+    /// Which login it was. Window numbers and processes in here mean the same as long as it lasts. Nil in files of earlier versions.
+    public var session: String?
     public var saved: Date
     /// Mixed into the titles' hashes. Each file has its own.
     public var salt: UInt64
@@ -22,9 +24,10 @@ public struct SavedArrangement: Equatable, Sendable {
     public var workspaces: [SavedWorkspace]
     public var windows: [SavedWindow]
 
-    public init(boot: TimeInterval? = nil, saved: Date = Date(), salt: UInt64 = .random(in: 1 ... .max), focus: SavedFocus? = nil,
+    public init(boot: TimeInterval? = nil, session: String? = nil, saved: Date = Date(), salt: UInt64 = .random(in: 1 ... .max), focus: SavedFocus? = nil,
                 displays: [SavedDisplay] = [], workspaces: [SavedWorkspace] = [], windows: [SavedWindow] = []) {
         self.boot = boot
+        self.session = session
         self.saved = saved
         self.salt = salt
         self.focus = focus
@@ -263,18 +266,21 @@ extension SavedArrangement {
     private struct Head: Codable {
         var version: Int
         var boot: TimeInterval?
+        var session: String?
         var saved: Date?
         var salt: UInt64?
         var focus: SavedFocus?
 
         init(_ arrangement: SavedArrangement) {
-            (version, boot, saved, salt, focus) = (SavedArrangement.version, arrangement.boot, arrangement.saved, arrangement.salt, arrangement.focus)
+            (version, boot, session) = (SavedArrangement.version, arrangement.boot, arrangement.session)
+            (saved, salt, focus) = (arrangement.saved, arrangement.salt, arrangement.focus)
         }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             version = try values.decode(Int.self, forKey: .version)
             boot = values.lenient(.boot)
+            session = values.lenient(.session)
             saved = values.lenient(.saved)
             salt = values.lenient(.salt)
             focus = values.lenient(.focus)
@@ -331,7 +337,8 @@ extension SavedArrangement {
         }
         if let head {
             guard head.version == version else { return nil }
-            (result.boot, result.saved, result.salt, result.focus) = (head.boot, head.saved ?? result.saved, head.salt ?? 0, head.focus)
+            (result.boot, result.session, result.focus) = (head.boot, head.session, head.focus)
+            (result.saved, result.salt) = (head.saved ?? result.saved, head.salt ?? 0)
         }
         return result.withoutRepeats
     }

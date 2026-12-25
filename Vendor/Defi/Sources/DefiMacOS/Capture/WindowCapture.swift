@@ -1,7 +1,6 @@
 import Accelerate
 import AppKit
 import Compression
-import CoreImage
 import CoreMedia
 import CoreVideo
 import DefiModel
@@ -84,15 +83,15 @@ package struct WindowPicture: @unchecked Sendable {
       return picture
     }
     guard let image, let pixels = windowPictureReducedPixels(image),
-      let source = buffer ?? windowPixelsSurface(image) else { return nil }
+      let (source, space) = buffer.map({ ($0, image.colorSpace) }) ?? windowPixelsSurface(image) else { return nil }
     CVPixelBufferLockBaseAddress(source, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
     guard let small = windowPictureResized(source, width: pixels.width, height: pixels.height,
-      colorSpace: image.colorSpace) else { return nil }
+      colorSpace: space) else { return nil }
     var picture = WindowPicture(contents: small, size: size, capturedAt: capturedAt,
       pixelScale: CGFloat(pixels.width) / max(size.width, 1))
     picture.appID = appID; picture.processID = processID; picture.isReduced = true
-    picture.full = full ?? WindowPixels(source, colorSpace: image.colorSpace)
+    picture.full = full ?? WindowPixels(source, colorSpace: space)
     picture.captureMode = captureMode; picture.backdropRequired = backdropRequired
     // Keeps a colour already read; else the stand-in reads its own, small and cheap.
     if edgeColor.isRead { picture.edgeColor = edgeColor }
@@ -195,17 +194,25 @@ package struct WindowPixels: @unchecked Sendable {
   }
 }
 
-/// No colour management: pixels are copied as captured.
-let windowPixelsContext = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(),
-  .cacheIntermediates: false])
-
-/// The capture's pixels in a BGRA surface of our own. Core Image reads the capture on the GPU:
-/// copies through Core Graphics allocated the whole picture, and the allocator kept each one.
-private func windowPixelsSurface(_ image: CGImage) -> CVPixelBuffer? {
+/// The capture's pixels, as captured, in a BGRA surface of our own.
+/// WorkspaceMenu: drawn straight into it. A Core Image context keeps a surface as large as the picture for every one
+/// it renders, also after `clearCaches()` and with a new context each time.
+private func windowPixelsSurface(_ image: CGImage) -> (buffer: CVPixelBuffer, space: CGColorSpace)? {
   guard let buffer = windowPixelsBuffer(width: image.width, height: image.height) else { return nil }
-  windowPixelsContext.render(CIImage(cgImage: image), to: buffer,
-    bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), colorSpace: nil)
-  return buffer
+  CVPixelBufferLockBaseAddress(buffer, [])
+  defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+  // Extended and grey spaces have no such surface: sRGB then, and the picture says so.
+  for case let space? in [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)] {
+    guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: image.width, height: image.height,
+      bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
+      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { continue }
+    context.setBlendMode(.copy)
+    context.interpolationQuality = .none
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return (buffer, space)
+  }
+  return nil
 }
 
 private func windowPixelsBuffer(width: Int, height: Int) -> CVPixelBuffer? {
@@ -530,11 +537,15 @@ final package class WindowCaptureStore: @unchecked Sendable {
   }
 
   /// A capture pass stores its pictures with `enforcingBudget: false` and calls `enforceBudgetOnce()` at its end.
+  /// WorkspaceMenu: at twice the cap it no longer waits for that, or a pass over many windows holds them all at once.
   package func setPicture(_ picture: WindowPicture, for window: RibbonProxyRefresh, enforcingBudget: Bool = true) {
     var picture = picture
     picture.appID = window.appID; picture.processID = window.processID
-    locked { pictures[window.id] = picture }
-    if enforcingBudget { enforceBudget() }
+    let isFarOver = locked { () -> Bool in
+      pictures[window.id] = picture
+      return pictures.values.reduce(0) { $0 + ($1.isReduced ? 0 : $1.byteCost) } > 2 * limit
+    }
+    if enforcingBudget || isFarOver { enforceBudget() }
   }
 
   package func enforceBudgetOnce() { enforceBudget() }

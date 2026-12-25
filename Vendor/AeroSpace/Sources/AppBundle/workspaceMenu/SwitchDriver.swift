@@ -102,9 +102,9 @@ final class SwitchDriver {
                         if !Task.isCancelled { self.tell(.timer) }
                     }
                 }
-            case .cover, .land, .cancelCover where motion != nil: break
-            case .cover(let display, let number): later { $0.tell(.cover(display, number: number, isUp: false)) }
-            case .land(let display), .cancelCover(let display): later { $0.tell(.lifted(display)) }
+            // `motion` answers these three, if there is one
+            case .cover(let display, let number): if motion == nil { later { $0.tell(.cover(display, number: number, isUp: false)) } }
+            case .land(let display), .cancelCover(let display): if motion == nil { later { $0.tell(.lifted(display)) } }
         }
     }
 
@@ -458,7 +458,8 @@ final class SwitchDriver {
                         tell(.answered(request.number, isHidden ? .parked(from: before) : frame.map { .took($0) } ?? .done))
                     case .failed, .withdrawn: tell(.answered(request.number, .failed))
                     case .gone: tell(.answered(request.number, .gone))
-                    case .replaced: break // The newer one has an end of its own
+                    // The newer one has an end of its own. But if this was the old tab, the ask belongs to the new one now
+                    case .replaced: if state.windows.values.contains(where: { $0.ask?.number == request.number }) { tell(.answered(request.number, .failed)) }
                 }
         }
     }
@@ -679,6 +680,10 @@ final class SwitchDriver {
 
     /// Any window, also one that has no place yet.
     func glance(at window: Window) -> WindowGlance? { sight.glance(at: window.number) }
+
+    /// See `FocusOwner.cameToFront`.
+    func overlays(of pid: Int32) -> Set<UInt32> { sight.overlays(of: pid) }
+    func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }
 
     /// A new window, before anybody has seen it on screen.
     func appears(_ id: UInt32, at rect: Rect?) { if state.windows[id] == nil { told[id] = rect ?? told[id] } }

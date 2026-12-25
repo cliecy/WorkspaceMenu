@@ -89,7 +89,7 @@ protocol WriterThread: Sendable {
 /// **The flag.** While `AXEnhancedUserInterface` is on, AppKit answers a change of position with a slide of a quarter of
 /// a second. Assistive programs switch it on whenever they like, mostly when an app comes to the front. So it is read
 /// before every position and size, and switched off if it is on. It is only ever switched off after the app has said that
-/// it was on, and that debt is noted first and always given back. What is left is another program that switches it on
+/// it was on, or while it keeps coming back (`expectsFlag`), and that debt is noted first and always given back. What is left is another program that switches it on
 /// between the last read and the write, and an app whose flag went on unheard and that doesn't answer.
 final class AppWriter: Sendable {
     /// How long after the last write the flag is given back.
@@ -99,7 +99,11 @@ final class AppWriter: Sendable {
     static let slowAnswer: Duration = .milliseconds(2)
     static let extraChecks = 4
     static let patience: Duration = .milliseconds(100)
-    /// After working this long without a break, the thread's other jobs get a turn.
+    /// While another program keeps switching the flag on, nobody asks for it: "off" goes out right before each request.
+    /// After this long the app is asked again, because that program may have ended.
+    static let expectsFlag: Duration = .seconds(10)
+    /// After working this long without a break, the thread's other jobs get a turn, but never before a raise or before
+    /// the first position of a window: the keys and the switch would wait for all of a refresh's questions.
     static let longestTurn: Duration = .milliseconds(100)
     /// What an Accessibility request waits for its answer in this process (`initAppBundle`).
     static let answerLimit: Duration = .seconds(1)
@@ -162,6 +166,8 @@ final class AppWriter: Sendable {
         /// error, or too late, and switch it off all the same.
         var owesFlag = false
         var giveBackAt: ContinuousClock.Instant?
+        /// It came back on right after our "off". Until then it is taken to be on.
+        var isOnUntil: ContinuousClock.Instant?
         /// The earliest timer that hasn't run yet.
         var timerAt: ContinuousClock.Instant?
         var failedGiveBacks = 0
@@ -185,6 +191,12 @@ final class AppWriter: Sendable {
         mutating func startWork() -> Bool {
             defer { isWorking = true }
             return !isWorking
+        }
+
+        /// Nothing waits that someone sees or types into. A window that was placed in this turn is in a stream, as when it
+        /// is dragged, and could go on for ever.
+        func mayPause(_ placed: Set<UInt32>) -> Bool {
+            raise == nil && !writes.contains { $0.value.needsTopLeft && !placed.contains($0.key) }
         }
 
         func next(_ now: ContinuousClock.Instant) -> Errand? {
@@ -398,9 +410,10 @@ final class AppWriter: Sendable {
 
     private func work() {
         let start = thread.now
+        var placed: Set<UInt32> = []
         while true {
             let now = thread.now
-            if now - start > Self.longestTurn { return thread.run { self.work() } }
+            if now - start > Self.longestTurn, state.withLock({ $0.mayPause(placed) }) { return thread.run { self.work() } }
             let errand = state.withLock { state in
                 let next = state.next(now)
                 if next == nil { state.isWorking = false }
@@ -408,7 +421,9 @@ final class AppWriter: Sendable {
             }
             switch errand {
                 case nil: return setTimer()
-                case .place(let window): place(window)
+                case .place(let window):
+                    placed.insert(window)
+                    place(window)
                 case .raise(let raise): self.raise(raise)
                 case .resize(let window): resize(window)
             }
@@ -590,6 +605,7 @@ final class AppWriter: Sendable {
     /// False if there is nothing to write any more.
     private func switchFlagOff(while isNeeded: (State) -> Bool) -> Bool {
         func mayGoOn() -> Bool { state.withLock { $0.finishBy == nil && !$0.isClosed && isNeeded($0) } }
+        var wasOn = false
         for _ in 0 ... Self.extraChecks {
             guard mayGoOn() else { return false }
             if isAssisted() {
@@ -597,6 +613,10 @@ final class AppWriter: Sendable {
                 return mayGoOn()
             }
             let start = thread.now
+            if state.withLock({ $0.isOnUntil.map { start < $0 } ?? false }) {
+                _ = sendOff()
+                return mayGoOn()
+            }
             let lastAnswer = state.withLock { $0.lastAnswer }
             let reply = hearFlag()
             let took = thread.now - start
@@ -607,6 +627,13 @@ final class AppWriter: Sendable {
                     guard mayGoOn() else { return false }
                     guard let off = sendOff() else { return mayGoOn() }
                     if case .silent = off { return mayGoOn() }
+                    // Whoever did that will do it again, and each more question only gives it the time to
+                    if wasOn {
+                        let now = thread.now
+                        state.withLock { $0.isOnUntil = now + Self.expectsFlag }
+                        return mayGoOn()
+                    }
+                    wasOn = true
                 case .refused, .silent, .gone:
                     // Unknown. Switched off only if it was on when the app last said so: nobody could give back a flag
                     // that we don't know of.

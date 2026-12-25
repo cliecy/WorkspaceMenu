@@ -99,6 +99,12 @@ final class SwitchWorld {
         var sizeLag = 0
         /// Every place it is asked for ends up this far to the right.
         var shift: CGFloat = 0
+        /// For this long after it has come to another display, its size is cut at the edge of the old one.
+        var cutsFor = 0
+        /// The list has it at the old place for so long after it has come to another display, and nobody tells of it then.
+        var showsAfter = 0
+        /// It only says that it is done, whatever it made of the size. Else it says which size it has.
+        var claimsItsSize = true
         /// So many sizes it says yes to and forgets.
         var lostSizes = 0
         /// So many requests to come to the front get lost.
@@ -125,6 +131,9 @@ final class SwitchWorld {
         fileprivate var from: CGRect, to: CGRect, start = 0, slide = 0
         fileprivate var open: (number: Int, frame: CGRect?, sizing: Bool, display: DisplayId)?
         fileprivate var target: CGRect?
+        /// It still counts as being there.
+        fileprivate var old: (display: CGRect, until: Int)?
+        fileprivate var shown: (frame: CGRect, until: Int)?
     }
 
     private(set) var windows: [WindowId: Window] = [:]
@@ -218,7 +227,9 @@ final class SwitchWorld {
                     let size = windows[id]!.to.size, before = windows[id]!.to
                     let isRefused = ask.frame == nil && app.refusesParking
                     strayed.remove(id)
+                    let left = displays.max { shared($0, id) < shared($1, id) }?.area
                     if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
+                    if let left, left != displays.max(by: { shared($0, id) < shared($1, id) })?.area { (windows[id]!.old, windows[id]!.shown) = ((left, now + app.cutsFor), (before, now + app.showsAfter)) }
                     note(.moved(id))
                     feed(.answered(ask.number, .moved))
                     guard ask.sizing, let frame = ask.frame else {
@@ -232,14 +243,20 @@ final class SwitchWorld {
                             note(.took(id))
                             feed(.answered(ask.number, .done))
                         } else if windows[id] != nil {
+                            var size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                            if let old = windows[id]!.old, now < old.until {
+                                let origin = windows[id]!.to.origin
+                                if origin.x < old.display.maxX { size.width = min(size.width, old.display.maxX - origin.x) }
+                                if origin.y < old.display.maxY { size.height = min(size.height, old.display.maxY - origin.y) }
+                            }
                             after(app.sizeLag) { [self] in
                                 guard windows[id] != nil else { return }
-                                windows[id]!.to.size = CGSize(width: max(frame.width, app.smallestWidth), height: frame.height)
+                                windows[id]!.to.size = size
                                 moved.insert(id)
                                 noticeMove()
                             }
                             note(.took(id))
-                            feed(.answered(ask.number, .done))
+                            feed(.answered(ask.number, app.claimsItsSize ? .done : .took(CGRect(origin: windows[id]!.to.origin, size: size))))
                         }
                         finish()
                     } }
@@ -283,19 +300,19 @@ final class SwitchWorld {
     private(set) var isLocked = false
     /// The list can't be read.
     var isBlind = false
-    /// Mission Control: every window is reported small.
+    /// Mission Control: every window is reported small, and `WindowSight` doesn't pass such a list on.
     var isScaled = false { didSet { noticeMove() } }
 
     private func look() {
         guard !hasQuit else { return }
-        if isBlind { return feed(.looked(nil)) }
-        if !isScaled { moved = [] }
+        if isBlind || isScaled { return feed(.looked(nil)) }
+        moved = moved.filter { id in windows[id]?.shown.map { now < $0.until } ?? false } // The list doesn't have those yet
         var frames: [WindowId: CGRect?] = [:]
         for (id, window) in windows {
             if window.isAway { frames[id] = .some(nil); continue }
-            let frame = frame(id)
-            frames[id] = isScaled ? CGRect(x: 300 + frame.minX / 10, y: 300 + frame.minY / 10, width: frame.width / 3, height: frame.height / 3) : frame
-            if !isScaled, let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
+            let frame = window.shown.flatMap { now < $0.until ? $0.frame : nil } ?? frame(id)
+            frames[id] = frame
+            if let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
         }
         feed(.looked(frames))
     }
@@ -754,6 +771,7 @@ final class SwitchWorld {
         if lastTarget == id { lastTarget = new }
         if front == id { front = new }
         if strayed.remove(id) != nil { strayed.insert(new) }
+        if moved.remove(id) != nil { moved.insert(new) }
         feed(.tab(from: id, to: new))
         if !isPaused { wish(isCommand: false) }
         return new

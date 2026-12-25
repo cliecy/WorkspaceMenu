@@ -399,7 +399,7 @@ final class NativeTabs {
     }
 
     private func refocus(_ focused: Window?, _ old: OpaqueWindowId, _ new: Window) {
-        FocusOwner.shared.replaced(old, by: new)
+        if FocusOwner.shared.replaced(old, by: new) { return }
         if let focused, focused.windowId == old || focused == new && FocusOwner.shared.requests.isSettled(on: new.windowId) { _ = new.focusWindow() }
     }
 
