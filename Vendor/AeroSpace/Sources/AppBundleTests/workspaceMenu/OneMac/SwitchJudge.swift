@@ -1035,7 +1035,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// Nothing moves, nothing waits.
     @MainActor var isAtRest: Bool {
-        mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && held == nil && !mac.isLocked && !mac.isInMissionControl
+        mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && held == nil && !mac.isLocked && !mac.isInMissionControl && mac.clock.now >= hoversUntil
             // The engine believes no list until half a second after it, and then it has to look once more
             && mac.missionControlEndedAt.map { mac.clock.now - $0 > 1000.ms } ?? true
             && mac.windows.values.allSatisfy { $0.settles < mac.clock.now }
@@ -1082,6 +1082,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private(set) var isPutThere = true
     func putsBelowPointer() { isPutThere = true }
 
+    /// The pointer has come to a picture beside a row. The program waits for a moment whether it rests there.
+    private var hoversUntil: Micro = 0
+
     /// Everything is at rest, and the person moves the pointer to this point. How long it takes until the program can have followed it.
     @MainActor func pointerMoves(to point: CGPoint) -> Micro {
         guard mac.habits.focusFollowsPointer, !isPaused, mac.isPermitted, !mac.isLocked, !mac.isInMissionControl else { return 0 }
@@ -1092,6 +1095,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             guard let view = mac.rowView(at: point), view.window != entered.map(tab), let app = mac.windows[view.window]?.app else { return 100.ms }
             entered = view.window
             picks(view.window)
+            hoversUntil = mac.clock.now + 150.ms
             needBefore += 220.ms + app.need(2) + (mac.front?.need(3) ?? 0)
             return 520.ms + app.need(2) + (mac.front?.need(3) ?? 0)
         }
@@ -1222,8 +1226,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             guard let fake = mac.windows[view.window], fake.isOnScreen, fake.place == .desktop else { wrong["\(name), which isn't on the desktop any more"] = 2000.ms; continue }
             let own = columns[view.window]
             if own == nil || !isRearranged && !on.contains(where: { $0.id == own }) { wrong["\(name), and \(own == nil ? "no row in view has it" : "its row is on another display")"] = 150.ms + (isRearranged ? 1000.ms : 0) }
-            // It stays below the window until that has been seen there
-            if !isAway(fake), abs(fake.shown.minX - view.frame.minX) > 40 || abs(fake.shown.minY - view.frame.minY) > 60, !on.contains(where: { screen.displays[$0.id]?.isCovered == true }) {
+            // It stays below the window until that has been seen there. And where the window covers all of it, nobody sees it
+            if !isAway(fake), !fake.shown.contains(view.part), abs(fake.shown.minX - view.frame.minX) > 40 || abs(fake.shown.minY - view.frame.minY) > 60, !on.contains(where: { screen.displays[$0.id]?.isCovered == true }) {
                 wrong["\(name), and the window itself is in view at another place"] = 250.ms + 2 * need(view.window)
             }
         }

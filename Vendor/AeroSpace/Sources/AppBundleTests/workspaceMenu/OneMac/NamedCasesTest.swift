@@ -2549,13 +2549,14 @@ import Testing
         if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling] }
         on(world) { run in
             run.does("click -1; wait 2500")
-            let before = run.mac.windows.mapValues(\.shown)
+            func shown() -> [CGRect] { ([1, 2, 5] as [UInt32]).map { run.window($0).shown } }
+            let before = shown()
             run.does("dockTo 1; wait 2500")
             run.expect(1, 1)
-            #expect(run.window(1).shown.height == before[1]!.height + 80 && run.window(3).shown.height == before[3]!.height - 80)
+            #expect(shown().map(\.height) == [before[0].height + 80, before[1].height + 80, before[2].height - 80])
             run.does("dockTo 0; wait 2500")
             run.expect(1, 1)
-            #expect(run.mac.windows.mapValues(\.shown) == before)
+            #expect(shown() == before)
         }
     }
 
@@ -2595,7 +2596,8 @@ import Testing
             run.does("click -1; wait 2000; resize width +496; wait 2500")
             #expect(run.mac.rowViews.count == 1)
             run.does("\(what); wait 400")
-            #expect(run.mac.rowViews.isEmpty)
+            // The screen is open again by then, and the judge has looked meanwhile
+            #expect(run.mac.rowViews.isEmpty == (what != "lock 3000"))
             run.does("wait 3000")
         }
     }

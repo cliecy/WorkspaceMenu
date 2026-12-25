@@ -310,7 +310,7 @@ extension MacWorld {
     /// Beside a column as wide as 1456 points there is no room for a window, so the picture of the next one stands there.
     fileprivate static var pictured: MacWorld {
         var world = MacWorld.scrolling(displays: [.wide, .right])
-        (world.habits.allowsPictures, world.habits.hasSeparateSpaces) = (true, true)
+        (world.habits.allowsPictures, world.habits.hasSeparateSpaces, world.habits.glides) = (true, true, true)
         return world
     }
 
