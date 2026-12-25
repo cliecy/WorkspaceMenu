@@ -442,7 +442,7 @@ final class NativeTabs {
         // Its row passes under the fingers, or glides. The new tab stands where the old one was some steps before
         if matches.isEmpty, isUnseen(window.windowId) || held[window.windowId] != nil,
            let only = candidates.filter({ id in
-               guard let old = windows[id], let row = old.scrollingWorkspace, RowGlides.shared.hasJustMoved(row.name) else { return false }
+               guard let old = windows[id], let row = old.scrollingWorkspace, RowGlides.shared.hasJustMoved(row) else { return false }
                return (left[id]!.places + places(of: id, frames)).contains { sameFrame(CGRect(x: frame.minX, y: $0.minY, width: $0.width, height: $0.height), frame, slack: 48) }
            }).singleOrNil() { return only }
         // macOS has moved the windows since, and nobody saw the old tab where the new one is. If only one can have left for it, it was that one

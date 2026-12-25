@@ -25,13 +25,16 @@ final class RowFill {
     /// The pointer has come to rest.
     static let rest: Duration = .milliseconds(120)
 
-    /// Windows that nobody may picture, or whose picture did not come.
-    private var refused: Set<UInt32> = []
+    /// Windows that nobody may picture, or whose picture did not come, since when. The row does without. Later one more is tried where nobody
+    /// sees it, and only if it comes the row counts on it again: else the row would move back and forth.
+    private var refused: [UInt32: ContinuousClock.Instant] = [:]
+    static let again: Duration = .seconds(60)
+    private var wasAllowed = false
     private var up: [CGWindowID: RowPicture] = [:]
     /// May be needed in a moment, because the row moves.
     private var soon: Set<CGWindowID> = []
-    /// There is a picture of these.
-    private var taken: Set<CGWindowID> = []
+    /// There is a picture of these, and it shows them in this size. A tile gets the size of its slot in the corner, after the plan.
+    private var taken: [CGWindowID: CGSize] = [:]
     private var taking: Set<CGWindowID> = []
     private var fresher: Task<Void, Never>?
 
@@ -39,29 +42,38 @@ final class RowFill {
     func mayFill(_ monitor: any MonitorInfo) -> Bool {
         guard SwitchMotion.style != .off, host.isAllowed else { return false }
         if refused.isEmpty { return true }
-        return !monitor.visibleWorkspace.rootTilingContainer.allLeafWindowsRecursive.contains { refused.contains($0.number) }
+        return !monitor.visibleWorkspace.rootTilingContainer.allLeafWindowsRecursive.contains { refused[$0.number] != nil }
     }
 
     var overlayWindows: Set<CGWindowID> { up.isEmpty ? [] : host.overlayWindows }
 
-    /// After every plan, before any app is asked to move a window.
-    func follow(_ plan: FramePlan, _ state: SwitchOwner.State) {
+    private func isRefused(_ id: UInt32) -> Bool { refused[id].map { EngineTime.current.now() - $0 < Self.again } ?? false }
+
+    /// After every plan, before any app is asked to move a window. `behind`: the displays that show a window in native fullscreen. The desktop
+    /// with the row is on another Space there.
+    func follow(_ plan: FramePlan, _ state: SwitchOwner.State, behind: Set<UInt32>) {
         if SwitchMotion.style == .off || state.isPaused || state.isLocked || state.hasQuit { return end() }
         let live = Set(Window.all.map(\.number))
-        refused.formIntersection(live)
+        refused = refused.filter { live.contains($0.key) }
+        // The permission can come after the first windows
+        if host.isAllowed != wasAllowed { (refused, wasAllowed) = ([:], host.isAllowed) }
         let parked = Set(plan.hidden.map(\.window.number))
         var new: [CGWindowID: RowPicture] = [:], near: Set<CGWindowID> = []
         for display in plan.displays {
-            guard let strip = display.strip, let workspace = display.workspace, workspace.scrolls, host.isAllowed else { continue }
+            guard let strip = display.strip, let workspace = display.workspace, workspace.scrolls, host.isAllowed, !behind.contains(display.id) else { continue }
             let area = display.visibleRect.cgRect, reach = area.insetBy(dx: -area.width / 2, dy: 0), screen = workspace.stripScreen
             let isMoving = RowGlides.shared.isMoving(display.id)
-            for (id, place) in strip where !refused.contains(id) {
+            for (id, place) in strip where !isRefused(id) {
                 // A window that takes another size is pictured in that
-                let size = state.windows[id]?.seen?.size ?? place.size
+                let size = taken[id].flatMap { $0.width > 1 ? $0 : nil } ?? state.windows[id]?.seen?.size ?? place.size
                 let picture = RowPicture(window: id, frame: CGRect(origin: place.origin, size: size), area: area)
                 let isOver = screen.sharesLeftEdge && place.minX < area.minX || screen.sharesRightEdge && place.maxX > area.maxX
                 // At a free edge it is only a sliver, and nobody misses that in passing
                 let isInView = !picture.part.isNull && picture.part.width >= (isOver || !isMoving ? 1 : ColumnStrip.leastShown) && picture.part.height >= 1
+                if refused[id] != nil {
+                    if isInView, parked.contains(id) { near.insert(id) }
+                    continue
+                }
                 // It stays below the window until that is there
                 if isInView, parked.contains(id) || up[id] != nil && !isThere(picture, state) { new[id] = picture }
                 if isOver, isMoving, reach.intersects(place) { near.insert(id) }
@@ -75,8 +87,12 @@ final class RowFill {
     func settle(_ state: SwitchOwner.State) {
         if up.isEmpty { return }
         if state.isPaused || state.isLocked || state.hasQuit { return end() }
-        let left = up.filter { state.windows[$0.key] != nil && ($0.value.isWaiting(state) || !isThere($0.value, state)) }
+        let behind = state.stages.filter(\.isOutOfSight).map(\.display.area)
+        let left = up.filter { state.windows[$0.key] != nil && !behind.contains($0.value.area) && ($0.value.isWaiting(state) || !isThere($0.value, state)) }
         if left.count != up.count { show(left) }
+        for (id, size) in taken where up[id] != nil && !taking.contains(id) {
+            if let seen = state.windows[id]?.seen?.size, !seen.isAbout(size) { take(id) }
+        }
     }
 
     func end() {
@@ -93,9 +109,9 @@ final class RowFill {
     private func show(_ new: [CGWindowID: RowPicture]) {
         let wanted = soon.union(new.keys)
         up = new
-        taken.formIntersection(wanted)
+        taken = taken.filter { wanted.contains($0.key) }
         host.show(new.values.sorted { $0.window < $1.window }, keeping: soon)
-        for id in wanted.subtracting(taken).subtracting(taking).sorted() { take(id) }
+        for id in wanted.subtracting(taken.keys).subtracting(taking).sorted() where !isRefused(id) { take(id) }
         if new.isEmpty {
             fresher?.cancel()
             fresher = nil
@@ -117,12 +133,20 @@ final class RowFill {
             taking.remove(id)
             guard up[id] != nil || soon.contains(id) else { return }
             if isTaken {
-                if taken.insert(id).inserted { host.show(up.values.sorted { $0.window < $1.window }, keeping: soon) }
-            } else if !taken.contains(id) {
+                if refused[id] != nil {
+                    // Whatever was in the way is gone, so the others may come, too. The row counts on pictures only if none is refused
+                    refused = [:]
+                    RefreshOwner.shared.request(.layout, .globalObserver("a picture after all"))
+                }
+                let size = SwitchDriver.shared.state.windows[id]?.seen?.size, isNew = taken[id] == nil
+                let isOther = size.map { !$0.isAbout(up[id]?.frame.size ?? $0) } ?? false
+                taken[id] = size ?? up[id]?.frame.size ?? CGSize(width: 1, height: 1)
+                if isOther, let size { up[id]!.frame.size = size }
+                if isNew || isOther { host.show(up.values.sorted { $0.window < $1.window }, keeping: soon) }
+            } else if taken[id] == nil {
                 // One capture may fail. After the second the row does without
                 if again { return take(id, again: false) }
-                refused.insert(id)
-                RefreshOwner.shared.request(.layout, .globalObserver("no picture"))
+                if refused.updateValue(EngineTime.current.now(), forKey: id) == nil { RefreshOwner.shared.request(.layout, .globalObserver("no picture")) }
             }
         }
     }
@@ -153,6 +177,10 @@ final class RowFill {
             mouseMoved(to: Point(x: point.x, y: point.y)) { _ in .unknown } // macOS knows only the picture there, the engine knows whose place it is
         }
     }
+}
+
+extension CGSize {
+    fileprivate func isAbout(_ other: CGSize) -> Bool { abs(width - other.width) <= 1 && abs(height - other.height) <= 1 }
 }
 
 extension RowPicture {

@@ -149,6 +149,16 @@ final class FakeMac: @unchecked Sendable {
         var focusFollowsPointer = false
         /// The person has allowed the program to record the screen.
         var allowsPictures = false
+        /// A program draws a frame around each window, as people with tiles like to have it. It is no app, and its windows lie right above the
+        /// others.
+        var drawsFrames = false
+        /// "Click wallpaper to reveal desktop", as every Mac has it since macOS 14: a click on the wallpaper moves all windows aside, until an app
+        /// comes to the front or somebody clicks the wallpaper once more.
+        var revealsDesktop = false
+        /// Workspaces that the configuration binds to a display (`workspace-to-monitor-force-assignment`): while it is there they show on no other.
+        var binds: [String: UInt32] = [:]
+        /// "Always open this app on workspace 3": a rule for the new windows of an app, by its name.
+        var sends: [String: String] = [:]
         var coversAfter = 8.ms ... 16.ms
     }
 
@@ -166,6 +176,11 @@ final class FakeMac: @unchecked Sendable {
     var windows: [UInt32: FakeWindow] = [:]
     /// Front to back, also those that wait in a corner.
     var order: [FakeWindow] = []
+    /// The same as macOS draws them: first by their levels.
+    var stacked: [FakeWindow] {
+        if order.allSatisfy({ $0.level == 0 }) { return order }
+        return Set(order.map(\.level)).sorted(by: >).flatMap { level in order.filter { $0.level == level } }
+    }
     var front: FakeApp?
     /// The program's own invisible window has the keyboard. Otherwise, with no app in front, it is the Finder.
     var isProgramInFront = false
@@ -351,7 +366,7 @@ final class FakeMac: @unchecked Sendable {
 
     /// The window on top at this point, as a click finds it.
     func window(at point: CGPoint) -> FakeWindow? {
-        order.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
+        stacked.first { window in window.isOnScreen && window.shown.contains(point) && displays(showing: window.shown).contains { $0.frame.contains(point) } }
     }
 
     /// A point where this window can be clicked: one that no other window covers.
@@ -496,8 +511,45 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
-    var isInMissionControl: Bool { missionControl != nil }
+    var isInMissionControl: Bool { missionControl != nil || reveal != nil }
     private(set) var missionControlEndedAt: Micro?
+
+    /// Every window slides to the nearest side of its display, as large as it is, and a strip of it stays in view. Its app goes on naming the place
+    /// that it gave the window. Not recorded on a real Mac: whether the window list says where the windows are seen, as in Mission Control, or where
+    /// they were. Here it says where they are seen, which is the harder one for the engine.
+    private var reveal: (beganAt: Micro, endedAt: Micro?)?
+    static let revealTime = 350.ms
+
+    var isDesktopRevealed: Bool { reveal != nil && reveal?.endedAt == nil }
+
+    /// Somebody has clicked the wallpaper.
+    func revealsOrReturns() {
+        guard habits.revealsDesktop else { return }
+        if isDesktopRevealed { return endsReveal() }
+        reveal = (clock.now, nil)
+        trace.add("the desktop is revealed")
+        watcher?.screenChanged()
+    }
+
+    func endsReveal() {
+        guard isDesktopRevealed, let since = reveal else { return }
+        reveal = (since.beganAt, clock.now)
+        trace.add("the windows come back from the sides")
+        later(Self.revealTime) { [self] in
+            guard reveal?.endedAt != nil else { return }
+            reveal = nil
+            missionControlEndedAt = clock.now
+            watcher?.screenChanged()
+        }
+    }
+
+    /// How far it is from its place now.
+    private func way(_ window: FakeWindow) -> CGFloat {
+        guard let reveal, window.place == .desktop, !isOutOfSight(window.own), let screen = displays.first(where: { $0.id == display(of: window) })?.frame else { return 0 }
+        let whole = window.shown.midX < screen.midX ? screen.minX + 12 - window.shown.maxX : screen.maxX - 12 - window.shown.minX
+        let part = min(1, CGFloat(clock.now - (reveal.endedAt ?? reveal.beganAt)) / CGFloat(Self.revealTime))
+        return (whole * (reveal.endedAt == nil ? part : 1 - part)).rounded()
+    }
 
     private var scale: CGFloat {
         guard let missionControl else { return 1 }
@@ -507,7 +559,7 @@ final class FakeMac: @unchecked Sendable {
 
     private func drawn(_ window: FakeWindow) -> CGRect {
         let scale = scale
-        if scale == 1 { return window.shown.offsetBy(dx: -aside(window), dy: 0) }
+        if scale == 1 { return window.shown.offsetBy(dx: way(window) - aside(window), dy: 0) }
         // Each goes to a place of its own in the middle, and is there when it is as small as it gets
         let part = min(1, (1 - scale) / (1 - 344 / 1446)), index = CGFloat(window.id % 9)
         let place = CGPoint(x: 80 + 380 * (index.truncatingRemainder(dividingBy: 3)), y: 110 + 240 * (index / 3).rounded(.down))
@@ -563,17 +615,50 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) + viewRows } },
-            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed || $0.stillSeen != nil }.map(row) } },
+            onScreen: { [self] in read { [self] in barRows + stacked.filter(isListed).flatMap { above($0) + [row($0)] } + viewRows } },
+            only: { [self] ids in read(share: 3) { [self] in ids.compactMap { id -> [String: Any]? in
+                if id >= Self.frames { return order.filter(isListed).lazy.flatMap(above).first { $0[kCGWindowNumber as String] as? Int == Int(id) } }
+                return windows[id].flatMap { $0.place != .closed || $0.stillSeen != nil ? row($0) : nil }
+            } } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
         )
     }
 
+    // MARK: What lies on a window
+
+    /// The numbers of the windows that are no windows for Accessibility. Those of the windows that they lie on are added.
+    static let frames: UInt32 = 920_000, bubbles: UInt32 = 930_000
+    /// Windows that show a bubble, and until when: a download of a browser, a question whether a page may do something, the words that a field
+    /// suggests. It is a window of the app right above the other one, it never has the keys, and Accessibility names no window for it.
+    private(set) var bubbles: [UInt32: Micro] = [:]
+
+    func showsBubble(over window: FakeWindow, for time: Micro) {
+        let until = clock.now + time
+        bubbles[window.id] = until
+        trace.add("window \(window.id) shows a bubble")
+        later(time) { [self] in
+            guard bubbles[window.id] == until else { return }
+            bubbles[window.id] = nil
+            trace.add("the bubble of window \(window.id) goes")
+        }
+    }
+
+    func bubble(over window: FakeWindow) -> CGRect? {
+        guard bubbles[window.id] != nil, isListed(window), !isOutOfSight(window.own) else { return nil }
+        let frame = drawn(window)
+        return CGRect(x: frame.maxX - min(360, frame.width), y: frame.minY + min(70, frame.height / 2), width: min(340, frame.width), height: 190)
+    }
+
+    private func above(_ window: FakeWindow) -> [[String: Any]] {
+        (habits.drawsFrames ? [Self.row(Self.frames + window.id, 90, layer: 0, drawn(window).insetBy(dx: -4, dy: -4), "borders")] : [])
+            + (bubble(over: window).map { [Self.row(Self.bubbles + window.id, window.app.pid, layer: 0, $0, window.app.name)] } ?? [])
+    }
+
     private func row(_ window: FakeWindow) -> [String: Any] {
         let frame = drawn(window), isOnScreen = isListed(window)
         if let known = window.row, known.frame == frame, known.isOnScreen == isOnScreen { return known.row }
-        var row = Self.row(window.id, window.app.pid, layer: 0, frame, window.app.name)
+        var row = Self.row(window.id, window.app.pid, layer: window.level, frame, window.app.name)
         if !isOnScreen { row[kCGWindowIsOnscreen as String] = nil }
         window.row = (frame, isOnScreen, row)
         return row

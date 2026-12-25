@@ -28,6 +28,10 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var group: UInt32
     /// Its app lists it already, and the screen doesn't have it yet.
     fileprivate var isOpening = false
+    /// "Open…", or the settings of an app: Accessibility calls it a dialog.
+    fileprivate(set) var isDialog = false
+    /// Above the windows of lower levels, whichever was used last: 3 is one that somebody keeps on top, 8 a file dialog or an alert.
+    var level = 0 { didSet { row = nil } }
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
     fileprivate var left: (display: CGRect, until: Micro)?
     /// The size that its app believes it has, if that isn't true.
@@ -153,6 +157,9 @@ final class FakeApp: @unchecked Sendable {
     /// Its main thread does something else until then.
     private var freeAt: Micro = 0
     private var hungUntil: Micro = 0
+    /// It has just been started: until then macOS has nobody to ask, and says so at once, and until then the app is busy with itself.
+    private var deafUntil: Micro = 0, isUpAt: Micro = 0
+    var isStarting: Bool { isHung && mac.clock.now < isUpAt }
 
     private final class Request {
         let cost: Micro
@@ -210,9 +217,9 @@ final class FakeApp: @unchecked Sendable {
         requests += 1
         mac.trace.add("  \(name) is asked: \(what())")
         if thread.isOver { return .gone }
-        if hasEnded {
+        if hasEnded || clock.now < deafUntil {
             thread.spend(50)
-            return .refused
+            return hasEnded ? .refused : .silent
         }
         let end = max(clock.now, freeAt, hungUntil == .max ? 0 : hungUntil) + cost
         if backlog.isEmpty, hungUntil != .max, end - clock.now <= limit {
@@ -288,6 +295,11 @@ final class FakeApp: @unchecked Sendable {
 
     /// It answers nobody for this long, or until `wakesUp`.
     func hangs(for time: Micro? = nil) { hungUntil = time.map { max(hungUntil, mac.clock.now + $0) } ?? .max }
+
+    fileprivate func startsUp(for time: Micro) {
+        hangs(for: time)
+        (deafUntil, isUpAt) = (mac.clock.now + time / 3, mac.clock.now + time)
+    }
 
     func wakesUp() {
         guard isHung else { return }
@@ -371,6 +383,8 @@ final class FakeApp: @unchecked Sendable {
     }
 
     /// macOS asks the app whose window is there.
+    /// The first thing that anybody asks, and each request to be told of something.
+    func readRole(limit: Duration) -> AppReply<Bool> { ask(limit, "who are you?") { [self] in fails() ? .refused : .answer(true) } }
     func readAtPointer(limit: Duration) -> AppReply<Bool> { ask(limit, "what is at the pointer?") { [self] in fails() ? .refused : .answer(true) } }
     func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit, "main window?") { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
 
@@ -614,6 +628,7 @@ extension FakeMac {
         let before = (front, keyWindow?.id)
         front = app
         isProgramInFront = app == nil && isProgram
+        if app != nil { endsReveal() }
         if let app {
             if app.isHidden { shows(app) }
             if let window { app.becomes(window) } else if app.mainWindow == nil { app.becomes(app.windows.first(where: \.isOnScreen)) }
@@ -662,9 +677,9 @@ extension FakeMac {
     // MARK: Windows come and go
 
     /// A new window in front, as after Cmd-N or a click in the Dock.
-    func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
+    func open(_ app: FakeApp, _ frame: CGRect, isDialog: Bool = false) -> FakeWindow {
         let window = makeWindow(app, frame), delay = app.pick(app.traits.opensAfter)
-        window.isOpening = true
+        (window.isOpening, window.isDialog) = (true, isDialog)
         // It has the keyboard once it shows, also if it is the only one, and only then its app says so
         if app.mainWindow === window { app.mainWindow = nil }
         app.says(kAXWindowCreatedNotification, about: window)
@@ -679,6 +694,31 @@ extension FakeMac {
             comesToFront(app, window)
         }
         if delay == 0 { show() } else { later(delay, show) }
+        return window
+    }
+
+    /// Somebody has started an app that didn't run, and here it is: in front, and without a window. For this long it answers nobody. Then macOS says that
+    /// it has started.
+    func launch(_ traits: FakeApp.Traits, flag: Bool, isBusyFor time: Micro) -> FakeApp {
+        let app = makeApp("app\(apps.count)", traits, flag: flag)
+        app.startsUp(for: time)
+        later(time + pick(500 ... 3.ms)) { [self] in
+            if !app.hasEnded { tell("has started: \(app.name)") { $0.workspace(NSWorkspace.didLaunchApplicationNotification, app.pid) } }
+        }
+        comesToFront(app)
+        return app
+    }
+
+    /// The first window of an app that has been started and is no longer in front. It opens behind the one with the keys.
+    func openBehind(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
+        let window = makeWindow(app, frame)
+        order.removeAll { $0 === window }
+        order.insert(window, at: order.firstIndex { $0 === keyWindow }.map { $0 + 1 } ?? 0)
+        app.says(kAXWindowCreatedNotification, about: window)
+        if app.mainWindow === window { app.mainWindow = nil }
+        app.becomes(window)
+        trace.add("window \(window.id) of \(app.name) opens behind the others")
+        watcher?.screenChanged()
         return window
     }
 
@@ -734,10 +774,12 @@ extension FakeMac {
     /// All its windows go at once, and macOS shows another app.
     func quits(_ app: FakeApp) {
         if app.hasEnded { return }
+        let hadWindows = !app.windows.isEmpty
         for tab in windows.values where tab.app === app && tab.place == .behindTab { tab.place = .closed }
         for window in app.windows { close(window) }
         for window in windows.values where window.app === app { window.stillSeen = nil } // Nothing fades then
         app.ends()
+        if app.windows.isEmpty, app.mainWindow == nil, front === app, !hadWindows { picksNext(after: app) } // No window of it says so
         later(pick(1.ms ... 10.ms)) { [self] in
             main.post("ended") { [self] in
                 app.isKnownToHaveEnded = true

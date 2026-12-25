@@ -28,8 +28,14 @@ enum MacStep: Equatable, CustomStringConvertible {
     case click(Int), clickLate(Int)
     /// A click where no window is, on this display.
     case wallpaper(Int)
+    /// In the settings: so many points between the windows.
+    case gaps(Int)
+    /// In our panel: the card of this window is dragged onto a workspace.
+    case card(Int, to: Int)
     /// Cmd-Tab, a click in the Dock, or something in a menu that opens the app. With Option held the Dock also hides the app in front.
     case pick(app: Int, isDock: Bool, isMenu: Bool = false, hidesOther: Bool = false)
+    /// Cmd-Tab to an app that has no window: the Finder often, or one whose last window has closed. It is in front, and nobody has the keys.
+    case pickEmpty(app: Int)
     /// ⌘`: the next window of the app in front, also one that waits in its corner.
     case cycle
     case drag(Int, x: Int, y: Int)
@@ -38,6 +44,12 @@ enum MacStep: Equatable, CustomStringConvertible {
     /// The same, but they keep it in their hand and go on with shortcuts. Anything else lets it go first.
     case grab(Int, x: Int, y: Int), letGo
     case open(app: Int), close(Int), minimise(Int), restore(Int)
+    /// The app in front opens a dialog over its window.
+    case dialog
+    /// The window with the keys shows a bubble for so many milliseconds.
+    case bubble(Int)
+    /// An app that didn't run is started, one like this one. It is busy with itself for so many milliseconds, and its first window shows so long after it came.
+    case launch(app: Int, ms: Int, shows: Int)
     /// Native fullscreen, of the window with the keys.
     case fullscreen, leaveFullscreen
     case hide(app: Int), unhide(app: Int)
@@ -45,6 +57,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case missionControl(Int)
     /// Locked, or asleep, for this long.
     case lock(Int)
+    /// The lid is closed for so long, and meanwhile this display goes, or one that was away comes back: another desk.
+    case sleeps(display: Int, ms: Int)
     case pause, resume, quit
     /// The program ends, or crashes, and starts again so many milliseconds later.
     case restart(isCrash: Bool, after: Int)
@@ -97,6 +111,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "click": .click(number(0))
             case "clickLate": .clickLate(number(0))
             case "wallpaper": .wallpaper(number(0))
+            case "gaps": .gaps(number(0))
+            case "tabEmpty": .pickEmpty(app: number(0))
+            case "card": .card(number(0), to: number(1))
             case "tab": .pick(app: number(0), isDock: false)
             case "cycle": .cycle
             case "dock": .pick(app: number(0), isDock: true)
@@ -107,6 +124,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "grab": .grab(number(0), x: number(1), y: number(2))
             case "letGo": .letGo
             case "open": .open(app: number(0))
+            case "dialog": .dialog
+            case "bubble": .bubble(number(0))
+            case "launch": .launch(app: number(0), ms: number(1), shows: number(2))
             case "shut": .close(number(0))
             case "minimise": .minimise(number(0))
             case "restore": .restore(number(0))
@@ -117,6 +137,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "changeTab": .tab(number(0))
             case "mission": .missionControl(number(0))
             case "lock": .lock(number(0))
+            case "sleeps": .sleeps(display: number(0), ms: number(1))
             case "pause": .pause
             case "resume": .resume
             case "quit": .quit
@@ -171,6 +192,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .clickPicture(let number): "click picture \(number) beside the row"
             case .hoverPicture(let number): "the pointer goes to picture \(number) beside the row"
             case .wallpaper(let display): "click the wallpaper of display \(display)"
+            case .gaps(let points): "in the settings: \(points) points between the windows"
+            case .pickEmpty(let app): "Cmd-Tab to app \(app), which has no window"
+            case .card(let window, let workspace): "in the panel: the card of window \(window) goes onto workspace \(workspace)"
             case .cycle: "Cmd-` to the next window of the app"
             case .edge(let window, let x, let y): "drag the edge of window \(window) by \(x),\(y)"
             case .pan(let x, let time, let rest): "fingers go \(x) points in \(time) ms, rest \(rest) ms and are lifted"
@@ -191,6 +215,9 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .grab(let window, let x, let y): "drag window \(window) by \(x),\(y) and hold it"
             case .letGo: "let go"
             case .open(let app): "app \(app) opens a window"
+            case .dialog: "the app in front opens a dialog"
+            case .bubble(let ms): "the window in front shows a bubble for \(ms) ms"
+            case .launch(let app, let ms, let shows): "an app like app \(app) is started, is busy for \(ms) ms and shows its window after \(shows) ms"
             case .close(let window): "window \(window) closes"
             case .minimise(let window): "window \(window) goes to the Dock"
             case .restore(let window): "window \(window) comes from the Dock"
@@ -201,6 +228,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .tab(let window): "tab change in window \(window)"
             case .missionControl(let time): "Mission Control for \(time) ms"
             case .lock(let time): "locked for \(time) ms"
+            case .sleeps(let display, let time): "asleep for \(time) ms, and meanwhile display \(display) goes or another one comes"
             case .pause: "pause"
             case .resume: "resume"
             case .quit: "quit"
@@ -608,6 +636,7 @@ final class MacRun {
                 mac.comesToFront(nil)
                 mac.pass(80.ms)
                 letGo()
+                mac.revealsOrReturns()
             case .pan(let x, let time, let rest):
                 pans(by: x, in: time)
                 mac.pass(rest.ms)
@@ -625,6 +654,17 @@ final class MacRun {
                 mac.touches()
                 judge.arranges(name)
                 mac.main.post("panel") { [engine, layouts, loose] in engine.arranges(layouts, loose: loose) }
+            case .card(let number, let workspace):
+                // They have opened the panel for that, so nothing is on its way by then
+                guard TrayMenuModel.shared.isEnabled, judge.canSayWhoIsClicked, !judge.isBringing, let window = window(number, living.filter { !$0.app.isHung && !$0.isDialog && isShown($0) }) else { break }
+                mac.touches()
+                judge.sendsCard(window.id, to: "\(workspace)")
+                engine.hearsFromCommandLine("move-node-to-workspace --window-id \(window.id) \(workspace)")
+            case .gaps(let points):
+                if !TrayMenuModel.shared.isEnabled { break }
+                mac.touches()
+                judge.changesSettings()
+                engine.changesGaps(points)
             case .mouse(let raw):
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
@@ -667,6 +707,12 @@ final class MacRun {
                     judge.hides(other)
                     mac.hide(other)
                 }
+            case .pickEmpty(let number):
+                guard let app = app(number), !app.isHidden, app !== mac.front, app.windows.allSatisfy({ $0.place == .closed }) else { break }
+                judge.leaves()
+                mac.pressCommand(holdingFor: 0)
+                mac.pass(mac.pick(5.ms ... 30.ms))
+                mac.comesToFront(app)
             case .cycle:
                 guard let app = mac.front, !app.isHidden, !app.isHung, let now = mac.keyWindow else { break }
                 let all = app.windows.filter { $0.place == .desktop && $0.isOnScreen }.sorted { $0.id < $1.id }
@@ -707,6 +753,35 @@ final class MacRun {
                 let isRace = judge.isBringing
                 if app === mac.front { asks(app) } else { calls() }
                 judge.opens(mac.open(app, CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)).id, isRace: isRace)
+            case .dialog:
+                guard let below = mac.keyWindow, below.place == .desktop, !below.isDialog, isInView(below), isShown(below), !below.app.isHung,
+                      let area = mac.displays.first(where: { $0.id == mac.display(of: below) })?.area, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
+                let app = below.app, isRace = judge.isBringing, size = app.size(CGSize(width: 520, height: 360))
+                asks(app)
+                // Some way below its title bar, and never over the edge
+                let x = min(max(below.shown.midX - size.width / 2, area.minX), area.maxX - size.width), y = min(max(below.shown.minY + 60, area.minY), area.maxY - size.height)
+                let frame = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+                let dialog = mac.open(app, frame, isDialog: true)
+                if dialog.id % 2 == 0 { dialog.level = 8 } // "Open…" is above the other windows, a window with settings isn't
+                judge.opensDialog(dialog.id, at: frame, isRace: isRace)
+            case .bubble(let ms): if let window = mac.keyWindow, isInView(window), isShown(window) { mac.showsBubble(over: window, for: ms.ms) }
+            case .launch(let number, let ms, let shows):
+                guard let like = app(number), mac.apps.count(where: { !$0.hasEnded }) < 9, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
+                calls()
+                let since = mac.clock.now, area = mac.displays.first?.area ?? .zero
+                mac.later(mac.pick(30.ms ... 250.ms)) { [self] in
+                    MainActor.assumeIsolated {
+                        judge.hasStarted(since: since)
+                        let app = mac.launch(like.traits, flag: like.flagOfOthers, isBusyFor: ms.ms)
+                        mac.later(shows.ms) { [self] in
+                            MainActor.assumeIsolated {
+                                if app.hasEnded || hasQuit { return }
+                                let isRace = judge.isBringing, frame = CGRect(x: area.minX + 100, y: area.minY + 80, width: 700, height: 500)
+                                if mac.front === app { judge.opens(mac.open(app, frame).id, isRace: isRace) } else { judge.opensBehind(mac.openBehind(app, frame).id) }
+                            }
+                        }
+                    }
+                }
             case .close(let number):
                 guard let window = window(number, living), living.count > 3 || number < 0 else { break }
                 let next = mac.tabAfter(window)
@@ -724,7 +799,7 @@ final class MacRun {
                 guard let window = window(number, mac.windows.values.filter { $0.place == .dock && !$0.app.isHidden }.sorted { $0.id < $1.id }) else { break }
                 // It was there for a moment only. If the program hasn't heard of it, the window has never left its workspace
                 let isHeard = Window.get(byId: OpaqueWindowId(UInt64(window.id)))?.parent is MacosMinimizedWindowsContainer
-                judge.opens(window.id, isRace: judge.isBringing || !isHeard)
+                judge.opens(window.id, isRace: judge.isBringing || !isHeard, isBack: true)
                 // With a click in the Dock
                 mac.moveHand(isDown: true)
                 mac.tell("person") { $0.buttonDown(on: nil, isMenu: false) }
@@ -781,6 +856,15 @@ final class MacRun {
                 mac.pass(time.ms)
                 mac.wake()
                 judge.unlocks()
+            case .sleeps(let number, let time):
+                judge.disturbs()
+                mac.lock()
+                mac.pass(time.ms / 2)
+                let isAnyAway = spare.contains { display in !mac.displays.contains { $0.id == display.id } }
+                play(isAnyAway ? .plugs(number) : .unplugs(number))
+                mac.pass(time.ms / 2)
+                mac.wake()
+                judge.unlocks()
             case .pause:
                 if !TrayMenuModel.shared.isEnabled { break }
                 judge.pauses()
@@ -819,6 +903,7 @@ final class MacRun {
                 // Otherwise it ends by itself
                 if number == MacStep.front || mac.clock.now >= lastAct + breath { asks(app) }
                 judge.loses(app.windows.map(\.id))
+                if app === mac.front, app.windows.isEmpty { judge.losesFront() }
                 mac.quits(app)
             case .changesTab(let number):
                 guard let window = window(number, living.filter { !$0.app.isHung }) else { break }
@@ -906,6 +991,7 @@ final class MacRun {
 
     /// Every app answers again, and nothing else happens. Or it is judged now, at rest or not.
     func end(now: Bool = false) -> Outcome {
+        mac.endsReveal()
         if !now {
             releases()
             lifts()

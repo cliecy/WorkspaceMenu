@@ -45,7 +45,11 @@ final class RowGlides {
     private var movedAt: [String: ContinuousClock.Instant] = [:]
 
     /// The row of this workspace passes, or did a moment ago. A window can still be where it was some steps before.
-    func hasJustMoved(_ workspace: String) -> Bool { movedAt[workspace].map { EngineTime.current.now() - $0 <= .milliseconds(600) } ?? false }
+    /// `movedAt` is from the last layout, and the fingers may have taken the row since.
+    func hasJustMoved(_ workspace: Workspace) -> Bool {
+        workspace.isVisible && isMoving(workspace.workspaceMonitorInfo.displayID)
+            || movedAt[workspace.name].map { EngineTime.current.now() - $0 <= .milliseconds(600) } ?? false
+    }
 
     func lag(of workspace: String) -> StripLag { drawn.values.first { $0.workspace == workspace }?.lag ?? StripLag() }
 
@@ -80,7 +84,7 @@ final class RowGlides {
             guard workspace.scrolls, let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { continue }
             let screen = StripScreen(monitor, all: all), strip = kept.strip
             if let last = drawn[id], last.workspace == workspace.name, last.screen == screen, !strip.isPanned,
-               driver.glidesRows || driver.slidesPictures && !driver.hasRowPictures(id) && (glides[id] != nil || strip.order.contains { !last.strip.contains($0) }),
+               driver.glidesRows || driver.slidesPictures && !driver.hasRowPictures(id) && (glides[id] != nil || strip.order.contains { !last.strip.contains($0) && !driver.hasHad($0) }),
                currentlyManipulatedWithMouseWindowId == nil, driver.mayPan(id)
             {
                 if !strip.standsLike(last.strip) {

@@ -116,6 +116,7 @@ extension MacWorld {
         world.habits.focusFollowsPointer = random.number(0 ... 7) == 0
         world.habits.allowsPictures = random.number(0 ... 1) == 0
         world.habits.pointerFollows = random.pick([.nothing, .display, .display, .window])
+        world.habits.drawsFrames = random.number(0 ... 11) == 0
         world.displays = FakeMac.Display.settled(frames.enumerated().map { index, frame in
             FakeMac.Display(UInt32(index + 1), frame, menuBar: index == 0 || hasSeparateSpaces ? (frame.width == own.width ? 33 : 25) : 0, dock: index == 0 ? dock : .none)
         })
@@ -127,6 +128,14 @@ extension MacWorld {
         }
         let workspaces = 6
         world.places = (0 ..< workspaces).map { $0 % frames.count }
+        // Some have all workspaces that they use on the first display, and the others show one more. Many have bound them to their displays
+        if frames.count == 2, random.number(0 ... 3) == 0 { world.places = [0, 0, 0, 0, 0, 1] }
+        if frames.count > 1, random.number(0 ... 2) > 0 {
+            let isFirstOnly = random.number(0 ... 1) == 0
+            for (index, place) in world.places!.enumerated() where place == 0 || !isFirstOnly { world.habits.binds["\(index + 1)"] = UInt32(place + 1) }
+        }
+        // Apps that always open on the same workspace, also some that don't run yet
+        for app in 0 ..< 8 where random.number(0 ... 7) == 0 { world.habits.sends["app\(app)"] = "\(random.number(1 ... workspaces))" }
         world.windows = (0 ..< random.number(8 ... 13)).map { index in
             Window(app: index % 5, workspace: random.number(1 ... workspaces), isFree: random.number(0 ... 11) == 0, tabs: random.pick([1, 1, 1, 1, 2, 3]))
         }
@@ -354,35 +363,59 @@ extension MacSequence {
         let rows = world.layouts.filter { $0.value == .scrolling }.keys.sorted(), front = MacStep.front
         while steps.count < 140 {
             switch random.number(0 ... 99) {
-                case ..<26: steps += [.key("workspace \(workspace())"), pause()]
+                case ..<26: steps += [.key(random.number(0 ... 7) == 0 ? "workspace-back-and-forth" : "workspace \(workspace())"), pause()]
                 // Looking for something: one after the other
                 case ..<30: for _ in 0 ..< random.number(2 ... 4) { steps += [.key("workspace \(workspace())"), .wait(random.pick([150, 250]))] }; steps.append(pause())
                 case ..<44:
                     let side = side()
                     for _ in 0 ..< random.number(1 ... 3) { steps += [.key("focus --boundaries all-monitors-outer-frame \(side)"), .wait(random.pick([150, 250, 400, 900]))] }
                     steps.append(pause())
-                case ..<54: steps += [.click(random.number(0 ... 11)), pause()]
-                case ..<61: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
+                case ..<52: steps += [.click(random.number(0 ... 11)), pause()]
+                case ..<54:
+                    // They do something in it, or go on and come back to it later
+                    steps += [.dialog, pause(), random.pick([.close(front), .close(front), .key("close"), .click(random.number(0 ... 11)), .key("workspace \(workspace())")]), pause()]
+                case ..<60:
+                    // Some apps stay without a window
+                    let app = random.number(0 ... 4)
+                    steps += [.pick(app: app, isDock: random.number(0 ... 2) == 0), .pickEmpty(app: app), pause()]
+                // There and back
+                case 60:
+                    let one = random.number(0 ... 4), other = random.number(0 ... 4)
+                    for app in [one, other, one].prefix(random.number(2 ... 3)) { steps += [.pick(app: app, isDock: false), .wait(random.pick([300, 600, 1200]))] }
                 case ..<64: steps += [.cycle, pause()]
                 case ..<70: if !rows.isEmpty { steps += fingers(world, &random) + [pause()] }
                 case ..<74: steps += [.key("move --boundaries all-monitors-outer-frame \(side())"), pause()]
-                case ..<77: steps += [.key("move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
-                case ..<79: steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "layout floating tiling", "swap \(side())"])), pause()]
-                case ..<82: steps += [.open(app: random.number(0 ... 4)), pause()]
-                case ..<86: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                case ..<77:
+                    let isNext = world.displays.count > 1 && random.number(0 ... 3) == 0
+                    steps += [.key(isNext ? random.pick(["move-node-to-monitor --focus-follows-window --wrap-around next", "focus-monitor --wrap-around next"])
+                            : "move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
+                case ..<79:
+                    steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "fullscreen", "layout floating tiling", "layout horizontal vertical",
+                                                "join-with \(side())", "swap \(side())"])), pause()]
+                case ..<80: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case ..<82:
+                    // From the Dock or by its name. Some wait for it, others go on
+                    let busy = random.pick([150, 300, 600, 1200])
+                    steps += [.launch(app: random.number(0 ... 4), ms: busy, shows: max(20, busy + random.pick([-100, -20, 30, 300, 900]))), pause()]
+                case ..<84: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                case 84: steps += [.bubble(random.pick([1500, 5000])), .wait(random.pick([300, 900])), random.pick([.key("close"), .key("workspace \(workspace())"), .key("focus --boundaries all-monitors-outer-frame \(side())")]), pause()]
+                // They clear up
+                case 85: for _ in 0 ..< random.number(2 ... 3) { steps += [random.pick([.key("close"), .key("close"), .close(front)]), .wait(random.pick([300, 500, 900, 1500]))] }
                 // One goes, and with a launcher they open another one
                 case 86: steps += [random.pick([.key("close"), .close(front)]), .wait(random.pick([400, 700])), .open(app: random.number(0 ... 4)), pause()]
                 case ..<90: steps += [.tab(random.pick([front, MacStep.next])), pause()]
                 case 90: steps += [.changesTab(random.number(0 ... 11)), pause()]
                 case 91: steps += [random.pick([.minimise(front), .hide(app: front)]), pause()]
                 case 92: steps += [random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4))]), pause()]
-                case 93: steps += [.drag(random.number(0 ... 11), x: random.pick([-300, 60, 400]), y: random.pick([-60, 0, 120])), pause()]
+                case 93: steps += [.drag(random.number(0 ... 11), x: random.pick([-1500, -300, 60, 400, 1500]), y: random.pick([-60, 0, 120])), pause()]
                 case 94: steps += [.edge(random.number(0 ... 11), x: random.number(-6 ... 6) * 50 + 25, y: 0), pause()]
                 case 95:
                     steps += [.fullscreen, .wait(random.pick([1500, 3000]))]
                     steps += [random.pick([.leaveFullscreen, .key("workspace \(workspace())"), .key("focus-monitor \(side())"), .pick(app: random.number(0 ... 4), isDock: false)]), pause()]
-                case 96: steps += [.panel(random.pick(["loose", "keep", "free", "main", "even", "grid", "centered", "scrolling", "scrolling"])), pause()]
-                case 97: steps += [random.pick([.lock(3000), .missionControl(1500), .wallpaper(random.number(0 ... 2)), .restart(isCrash: false, after: 1500)]), .wait(2000)]
+                case 96:
+                    let isCard = random.number(0 ... 1) == 0
+                    steps += [isCard ? .card(random.number(0 ... 11), to: random.number(1 ... world.workspaces)) : .panel(random.pick(["loose", "keep", "free", "main", "even", "grid", "centered", "scrolling", "scrolling"])), pause()]
+                case 97: steps += [random.pick([.lock(3000), .sleeps(display: random.number(0 ... 2), ms: 3000), .missionControl(1500), .wallpaper(random.number(0 ... 2)), .restart(isCrash: false, after: 1500)]), .wait(2000)]
                 case 98: if world.displays.count > 1 { steps += [random.number(0 ... 1) == 0 ? .dockGoes(random.number(0 ... 2)) : displays(&random), .wait(2500)] }
                 default: steps += [random.pick([.comes(app: random.number(0 ... 4)), .movesItself(random.number(0 ... 11)), .quits(app: front)]), pause()]
             }

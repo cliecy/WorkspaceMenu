@@ -223,7 +223,7 @@ final class SwitchDriver {
         let known = knowledge(), plan = FramePlan.make(known, held: held, paused: false)
         plan.store()
         self.plan = plan
-        RowFill.shared.follow(plan, state)
+        RowFill.shared.follow(plan, state, behind: displaysBehindFullscreen())
         for display in plan.displays {
             for shown in display.windows {
                 let id = shown.window.number
@@ -366,6 +366,9 @@ final class SwitchDriver {
         SwitchMotion(host: host, blur: blur, world: { [weak self] in self?.world() ?? .init() }, isDragging: { [weak self] in self?.isDragging ?? false },
                      tell: { [weak self] in self?.tell($0) })
     }
+
+    /// It isn't a window that has just opened: there was time for a picture of it.
+    func hasHad(_ window: UInt64) -> Bool { state.windows[UInt32(truncatingIfNeeded: window)] != nil }
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
