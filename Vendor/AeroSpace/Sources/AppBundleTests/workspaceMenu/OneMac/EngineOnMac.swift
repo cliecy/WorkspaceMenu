@@ -85,6 +85,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         CloseHides.shared.reset()
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
+        secondsSinceKey = { [mac] in mac.keyboard.keyAt.map { Double(mac.clock.now - $0) / 1_000_000 } ?? 3600 }
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -157,6 +158,8 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func finish() {
         workspaceMenuMovePointer = movesPointer
         makeRowDisplayLink = { _, _ in nil }
+        secondsSinceKey = { 1_000_000 }
+        swipesPictures = false
         (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
         mac.program = nil
         mac.watcher = nil
