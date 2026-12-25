@@ -760,6 +760,20 @@ extension FakeMac {
         }
     }
 
+    /// After waking up, the window list has none of the windows for this long, and then has them one after the other. Nobody has measured
+    /// that. `NativeTabsTest` says so.
+    func listsNone(for time: Micro, apart: Micro = 0) {
+        let windows = windows.values.filter { $0.place == .desktop }.sorted { $0.id < $1.id }
+        for (number, window) in windows.enumerated() {
+            window.stillSeen = false
+            later(time + number * apart) { [self] in
+                window.stillSeen = nil
+                watcher?.screenChanged()
+            }
+        }
+        watcher?.screenChanged()
+    }
+
     private func shows(_ app: FakeApp) {
         app.isHidden = false
         tellHidden(app)

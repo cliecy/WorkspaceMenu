@@ -1347,6 +1347,22 @@ import Testing
         }
     }
 
+    /// After waking up, the window list has none of our windows for a moment, and then has them one by one, as in
+    /// `everyWindowBrieflyOnNoSpaceChangesNothing`. None of them was in the Dock. The person goes to an app on another workspace, during it or
+    /// a second later, and its window stays there. macOS has pulled that window into view, which the engine can't see while the list is without
+    /// it. So this case doesn't ask how the window moves.
+    @Test(arguments: [1, 40], [0, 5, 60]) func d27AWindowMissingInTheListKeepsItsWorkspace(_ cost: Int, _ apart: Int) {
+        for (none, pause) in [(30, 1000), (300, 1000), (330, 1000), (2000, 500)] {
+            on(world([takes(cost.ms), usual, takes(cost.ms)], [w(0, 1), w(1, 1), w(2, 3)]), allows: [.inView, .slides, .sizes], known: "51: it is taken for one out of the Dock") { run in
+                run.does("workspace 1; wait 1500")
+                run.mac.listsNone(for: none.ms, apart: apart.ms)
+                run.does("resolution; wait \(pause); tab 2; wait 3000")
+                #expect(run.home(of: 3) == "3", "none for \(none)")
+                run.expect(3, 3)
+            }
+        }
+    }
+
     /// Nobody has fetched this window: it came out of the Dock by itself, behind the one in front, and its app never said that it was there.
     /// The person goes to it later, and it is where it always was.
     @Test(arguments: [1, 40, 80]) func d25AWindowThatCameBackByItselfKeepsItsWorkspace(_ cost: Int) {
@@ -1782,6 +1798,33 @@ import Testing
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)])) { run in
             run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
             #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
+        }
+    }
+
+    /// 49, seed 10195. An app with tabs is hidden, some time after its tab has changed, and comes back. The tab behind is still behind, and takes
+    /// no space. The engine can look at the windows at any moment: after macOS has said that the app is hidden and before they are put away, and
+    /// before the engine has them back. A slow app may not have said by then that it has another tab.
+    @Test(arguments: [1, 40], [100, 500]) func j49ATabStaysBehindWhileItsAppIsHidden(_ cost: Int, _ pause: Int) {
+        for told in [0, 4, 20, 100] {
+            var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)])
+            (world.habits.tellsHiddenAfter, world.habits.hidesWindowsAfter) = (told.ms, 15.ms)
+            (world.habits.readsList, world.habits.thinks) = (1.ms ... 3.ms, 300 ... 2.ms)
+            on(world, known: "49: a tab behind another one has a tile of its own when its app is back") { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(pause); hide front; wait 1500; unhide 0; wait 3000")
+                #expect(run.window(4).shown.width > 900, "\(cost) ms per call, told after \(told) ms")
+            }
+        }
+    }
+
+    /// 50, seed 20839. A slow app asks "Save?" before it closes its window. It keeps the keys, because the person has to answer.
+    /// `count`: its windows. The more there are, the longer it takes to say that this one is still there.
+    @Test(arguments: [1, 40, 70, 100], [1, 2, 3]) func j50ASlowAppAsksBeforeItCloses(_ cost: Int, _ count: Int) {
+        var app = takes(cost.ms)
+        app.asksBeforeClosing = true
+        let world = world([app, usual, usual], [w(0, 1), w(1, 1), w(2, 2)] + (1 ..< count).map { _ in w(0, 3) })
+        on(world, known: cost < 70 ? nil : "50: the window beside it has the keys after a second") { run in
+            run.does("click -1; wait \(1500 + cost * 25); close; wait 4000")
+            run.expect(1, 1)
         }
     }
 

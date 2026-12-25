@@ -921,7 +921,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     private var isRight: Bool? {
         switch keys {
-            case .window(let window): mac.keyWindow?.id == window
+            // Once the program has closed it, only the program can say which one is next
+            case .window(let window): mac.windows[window]?.place == .closed ? nil : mac.keyWindow?.id == window
             case .desktop: mac.keyWindow == nil
             case .other: mac.keyWindow == nil && !mac.isProgramInFront
             case .some, .open: nil
