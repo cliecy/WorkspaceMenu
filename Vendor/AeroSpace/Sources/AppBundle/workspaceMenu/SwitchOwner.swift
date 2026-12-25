@@ -1009,7 +1009,10 @@ private struct Step {
             guard isAwaited(window) else {
                 // Its size seems wrong. If it was only late, this look takes the place of the one at rest
                 if mayRepeat(window) {
-                    if hasTakenAnother(window) { if state.lastLook <= doneAt { return doneAt + Limit.look } }
+                    // The app says so. It was too early if the size was cut, and that is over when the list has the window at
+                    // its new place, up to 80 ms after the position. So at 10, 20, 40, 80 and 160 ms, at most
+                    let since = max(0, state.lastLook - doneAt)
+                    if hasTakenAnother(window) { if since < Limit.rest / 2 { return doneAt + max(Limit.look, since * 2) } }
                     else if state.lastLook >= doneAt, state.lastLook < doneAt + Limit.late, case .at(let frame) = window.ask!.goal, let seen = window.seen, seen.isAt(frame), !seen.hasSize(of: frame) { return doneAt + Limit.late }
                 }
                 return max(doneAt, state.lastLook) + Limit.rest
