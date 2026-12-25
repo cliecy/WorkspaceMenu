@@ -37,7 +37,7 @@ struct FocusRequestsTest {
     @Test func anAppThatWasAskedTwiceIsLateTwice() {
         arrive(two, 0)
         _ = go(one, 2000)
-        requests.insisted(pid: 1)
+        requests.insisted(pid: 1, now: at(2050))
         _ = go(two, 2080)
         for time in [2120, 2170] {
             _ = comes(1, time)
@@ -1189,7 +1189,7 @@ private final class Rules {
         rules.ended(window, isAppGone: isAppGone, inFront: inFront, now: now)
     }
     func leaveToMacOS(isOnEmptyWorkspace: Bool = false) { rules.leaveToMacOS(isOnEmptyWorkspace: isOnEmptyWorkspace) }
-    func insisted(pid: Int32) { rules.insisted(pid: pid) }
+    func insisted(pid: Int32, now: ContinuousClock.Instant) { rules.insisted(pid: pid, now: now) }
     func cameToFront(pid: Int32, isLeftHidden: Bool = false, isLeftGone: Bool = false, isByShortcut: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
         rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftGone: isLeftGone, isByShortcut: isByShortcut, now: now)
     }

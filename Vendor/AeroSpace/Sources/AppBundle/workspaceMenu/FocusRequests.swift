@@ -186,7 +186,22 @@ struct FocusRequests {
     /// another tab of a window that would not have been followed. See `replaced`.
     private var unexplained: (window: OpaqueWindowId, instead: Request)?
     /// Sent, and the app hasn't come to the front since, as far as anybody can tell. Oldest first.
-    private(set) var onTheWay: [Target] = []
+    var onTheWay: [Target] { sent.map(\.target) }
+    private var sent: [Sent] = []
+
+    private struct Sent {
+        var target: Target
+        let at: ContinuousClock.Instant
+        /// It was asked for by another way as well (`insisted`). If the first way was enough, macOS says nothing about this one.
+        var isSecond = false
+        /// After that it doesn't come any more. Nil: a second after the last command, see `isRecent`.
+        var until: ContinuousClock.Instant?
+        init(_ target: Target, at: ContinuousClock.Instant, isSecond: Bool = false) {
+            (self.target, self.at, self.isSecond) = (target, at, isSecond)
+        }
+    }
+
+    private mutating func forgetLate(_ now: ContinuousClock.Instant) { sent.removeAll { $0.until.map { $0 < now } ?? false } }
 
     mutating func nextNumber() -> Int {
         count += 1
@@ -217,7 +232,8 @@ struct FocusRequests {
     mutating func asked(_ target: Target, raises: Bool = false, waitsForFrame: Bool = false, now: ContinuousClock.Instant) -> [Action] {
         let number = nextNumber()
         if unexplained?.window != target.window { unexplained = nil } // Otherwise a command has found it here and has left it there
-        if !isRecent(now) { onTheWay = [] } // They don't come any more
+        forgetLate(now)
+        if !isRecent(now) { sent = [] } // They don't come any more
         if let newest, newest.target == target, !raises, newest.state == .waiting || newest.state == .sent && !newest.isClick {
             self.newest?.number = number
             askedAt = now
@@ -240,7 +256,7 @@ struct FocusRequests {
     private mutating func sendNewest(_ now: ContinuousClock.Instant) -> [Action] {
         guard let request = newest, let target = request.target else { return [] }
         newest?.state = .sent
-        onTheWay.append(target)
+        sent.append(Sent(target, at: now))
         return [.send(target.window, raise: request.raises || request.isRepeated), check(at: now + (target == .desktop ? Self.desktopPatience[request.desktopTries] : Self.patience))]
     }
 
@@ -325,7 +341,7 @@ struct FocusRequests {
                 }
                 if newest.target?.pid == pid {
                     self.newest?.state = .confirmed
-                    onTheWay.removeAll { $0.pid == pid }
+                    sent.removeAll { $0.target.pid == pid }
                 } else if newest.isDue {
                     self.newest?.state = .missed // Raising a window now would close it
                 }
@@ -370,19 +386,20 @@ struct FocusRequests {
     private mutating func found(_ window: Target, _ isElsewhere: Bool, _ isNew: Bool, _ hasSpace: Bool, _ read: Int, _ now: ContinuousClock.Instant) -> [Action] {
         // When its app came, if that was heard before the read
         let time = front.flatMap { $0.pid == window.pid && $0.window == nil ? $0.time : nil } ?? now
+        forgetLate(time)
         let isByLauncherKey = front?.pid == window.pid && front?.isByLauncherKey == true
         let isByShortcut = front?.pid == window.pid && front?.isByShortcut == true
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
         let isNews = isNews(window) || isBlank && isChosen(window, isDebt: false)
         if let newest, newest.target == window {
-            if isNews, front?.isClicked != true, !isChosen(window, isDebt: true) { hasCome(window) } // What was sent for it can still come later
+            if isNews, front?.isClicked != true, !isChosen(window, isDebt: true) { hasCome(window, time) } // What was sent for it can still come later
             put(window, read, now)
             self.newest?.state = .confirmed
             return newest.isClick && newest.state != .confirmed ? follow(window, read) : []
         }
         guard isNews else {
             blankSince = nil
-            if front?.window == nil { hasCome(window) }
+            if front?.window == nil { hasCome(window, time) }
             front?.window = window.window
             // It had gone and is back, after a lock for example. macOS was to say what is in front, and that is still this one
             if let newest, newest.isLeft, !newest.isOnEmptyWorkspace, !newest.isClosing, !isElsewhere { return follow(window, read, isChosen: false) }
@@ -413,7 +430,7 @@ struct FocusRequests {
         if newest?.isClosing == true, !isChosen(window, isDebt: true) { return [] } // The model has gone on, and is asked for when it has closed
         let isDebt = isOnTheWay(window) && isRecent(time)
         if newest?.app == window.pid || isChosen(window, isDebt: isDebt) { return follow(window, read) }
-        hasCome(window)
+        hasCome(window, time)
         if isDebt, newest != nil { return echo(now, isDebt: true) }
         if isUnasked { return echo(now) }
         guard let newest else { return follow(window, read, isChosen: false) }
@@ -444,14 +461,21 @@ struct FocusRequests {
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
 
     /// The app has been asked to come once more, by another way. Both can bring it, and between them the user may go on.
-    mutating func insisted(pid: Int32) {
-        onTheWay.append(onTheWay.last { $0.pid == pid } ?? .anyWindow(ofApp: pid))
+    mutating func insisted(pid: Int32, now: ContinuousClock.Instant) {
+        sent.append(Sent(onTheWay.last { $0.pid == pid } ?? .anyWindow(ofApp: pid), at: now, isSecond: true))
     }
 
-    /// One that was sent for twice can also come twice.
-    private mutating func hasCome(_ window: Target) {
+    private static let secondWay: Duration = .milliseconds(100)
+
+    /// One that was sent for twice can also come twice. By now it is known how long the app takes, and the second time takes no longer.
+    /// `time`: when it came.
+    private mutating func hasCome(_ window: Target, _ time: ContinuousClock.Instant) {
         let index = onTheWay.firstIndex(of: window) ?? onTheWay.firstIndex(of: .anyWindow(ofApp: window.pid))
-        if let index { onTheWay.remove(at: index) }
+        guard let index else { return }
+        let first = sent.remove(at: index)
+        for index in sent.indices where sent[index].isSecond && sent[index].target.pid == window.pid {
+            sent[index].until = sent[index].at + (time - first.at) + Self.secondWay
+        }
     }
 
     private func isOnTheWay(_ window: Target) -> Bool { onTheWay.contains { $0 == window || $0 == .anyWindow(ofApp: window.pid) } }
@@ -505,7 +529,7 @@ struct FocusRequests {
                 newest?.echoes += 1
             }
             newest?.state = .sent
-            onTheWay.append(.anyWindow(ofApp: app))
+            sent.append(Sent(.anyWindow(ofApp: app), at: now))
             return [.activate(pid: app)]
         }
         guard let newest, let target = newest.target, newest.state != .waiting, !isUnasked else { return [] }
@@ -557,7 +581,8 @@ struct FocusRequests {
             return []
         }
         if newest.isClick || newest.app != nil { return [] } // The user is there, and the next read says in which window
-        if !isRecent(now) { onTheWay = [] } // As `asked`
+        forgetLate(now)
+        if !isRecent(now) { sent = [] } // As `asked`
         self.newest?.isRepeated = false
         askedAt = now
         if isChoiceOpen { // Perhaps in a window that nobody knows yet. If the keyboard is where it was, the read asks for ours
@@ -584,6 +609,7 @@ struct FocusRequests {
             commandSince = nil
             if case .key = choice { choice = .key(isCommand: false) }
         }
+        forgetLate(now)
         if isLeftGone, !isClickOpen, let last = lastKeyboard, last != .desktop, heardEnd != last {
             heardEnd = last
             end = End(pid: last.pid, time: now, isAppGone: false)
@@ -764,10 +790,10 @@ struct FocusRequests {
     /// workspace (`isElsewhere`) while the newest request was still on its way. The focus goes back then.
     mutating func replaced(_ old: OpaqueWindowId, by new: Target, isElsewhere: Bool) -> Bool {
         let isLate = onTheWay.contains { $0.window == old }
-        onTheWay = onTheWay.map { $0.window == old ? new : $0 }
+        for index in sent.indices where sent[index].target.window == old { sent[index].target = new }
         guard let unexplained, unexplained.window == new.window, unexplained.instead.target?.window != old, newest?.target == new,
               isLate || isElsewhere && unexplained.instead.state != .confirmed && unexplained.instead.state != .missed else { return false }
-        if isLate { hasCome(new) }
+        if isLate, let index = sent.firstIndex(where: { $0.target == new }) { sent.remove(at: index) }
         self.unexplained = nil
         decidedAt = nextNumber()
         return true
@@ -807,7 +833,7 @@ struct FocusRequests {
         fresh.lastRead = lastRead
         fresh.decidedBy = decidedBy
         fresh.askedAt = askedAt
-        fresh.onTheWay = onTheWay
+        fresh.sent = sent
         self = fresh
     }
 
@@ -832,7 +858,7 @@ struct FocusRequests {
     /// meant for what is there now.
     mutating func isMisplaced(_ window: Target, now: ContinuousClock.Instant) -> Bool {
         guard isRecent(now) else { return false }
-        onTheWay.append(window)
+        sent.append(Sent(window, at: now))
         choice = nil
         return true
     }

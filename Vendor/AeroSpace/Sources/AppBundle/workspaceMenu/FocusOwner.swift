@@ -455,7 +455,7 @@ final class FocusOwner {
         Task.startUnstructured { @MainActor in
             await EngineTime.current.sleep(self.now + Self.activationLimit)
             guard self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid else { return }
-            self.requests.insisted(pid: pid)
+            self.requests.insisted(pid: pid, now: self.now)
             self.insist(pid)
         }
     }
