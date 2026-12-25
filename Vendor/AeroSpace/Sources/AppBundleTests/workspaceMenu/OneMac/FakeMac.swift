@@ -218,9 +218,12 @@ final class FakeMac: @unchecked Sendable {
 
     // MARK: Displays
 
-    /// Displays come, go or change. macOS moves the windows of one that went, each a little later. An empty list means that
-    /// it lists none for the moment: nothing moves.
+    /// Displays come, go or change. macOS moves the windows of one that went, each a little later and with the size that it
+    /// has by then. An empty list means that it lists none for the moment: nothing moves.
     func setDisplays(_ new: [Display]) {
+        func bring(_ window: FakeWindow, to place: CGPoint, after delay: Micro) {
+            later(delay) { [self] in put(window, at: CGRect(origin: place, size: window.own.size)) }
+        }
         let old = displays
         displays = new
         if !new.isEmpty {
@@ -231,12 +234,12 @@ final class FakeMac: @unchecked Sendable {
                     // It keeps its place on its display. If the display became smaller it is pushed back into view
                     var frame = window.own.offsetBy(dx: same.frame.minX - home.frame.minX, dy: same.frame.minY - home.frame.minY)
                     if !same.frame.contains(frame.origin) { frame.origin = CGPoint(x: same.area.maxX - min(frame.width, same.area.width), y: same.area.minY + 40) }
-                    later(same.frame.size == home.frame.size ? 0 : pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
+                    bring(window, to: frame.origin, after: same.frame.size == home.frame.size ? 0 : pick(0 ... 300.ms))
                 } else {
                     let first = new[0].area
-                    let frame = CGRect(x: max(first.minX, min(first.minX + window.own.minX - home.frame.minX, first.maxX - window.own.width)),
-                                       y: max(first.minY, min(first.minY + window.own.minY - home.frame.minY, first.maxY - 40)), width: window.own.width, height: window.own.height)
-                    later(pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
+                    let place = CGPoint(x: max(first.minX, min(first.minX + window.own.minX - home.frame.minX, first.maxX - window.own.width)),
+                                        y: max(first.minY, min(first.minY + window.own.minY - home.frame.minY, first.maxY - 40)))
+                    bring(window, to: place, after: pick(0 ... 300.ms))
                 }
             }
         }

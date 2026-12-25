@@ -16,6 +16,8 @@ protocol SwitchUnderTest: AnyObject {
     var hasQuit: Bool { get }
     /// What is not finished. Nothing, once everything has come to rest.
     var waiting: [String] { get }
+    /// What it knows of this window, for the trace.
+    func knows(of window: UInt32) -> String
 }
 
 /// Faults that somebody could have put into a part, to see that the judge finds them. They begin once the judge watches.
@@ -367,6 +369,10 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         for app in apps.values.sorted(by: { $0.pid < $1.pid }) where app.writer.owesFlag && !app.fake.hasEnded { open.append("\(app.fake.name) has not got its flag back") }
         if mac.isRestless { open.append("the main thread, which never comes to an end") }
         return open
+    }
+
+    func knows(of window: UInt32) -> String {
+        SwitchDriver.shared.state.windows[window].map { "the switch knows of window \(window): \($0)".replacingOccurrences(of: "AppBundle.SwitchOwner.", with: "") } ?? "the switch doesn't know window \(window)"
     }
 
     /// Tasks that sleep, also those that have nothing to do any more when they wake up.

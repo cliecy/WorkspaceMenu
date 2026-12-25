@@ -442,7 +442,10 @@ extension FakeMac {
         clock.at(start) { [self] in
             let from = window.shown
             for step in 1 ... Self.slideSteps {
-                clock.after(Self.slide * step / Self.slideSteps) { show(from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps))) }
+                clock.after(Self.slide * step / Self.slideSteps) {
+                    // Only its place. A size that was asked for later may be there already
+                    show(CGRect(origin: from.moved(to: frame, by: CGFloat(step) / CGFloat(Self.slideSteps)).origin, size: window.shown.size))
+                }
             }
         }
     }

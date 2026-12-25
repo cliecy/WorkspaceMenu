@@ -802,6 +802,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    @MainActor private func find(_ question: Question, window: UInt32, _ what: String) {
+        find(question, "window \(window)\(what)")
+        mac.trace.add("  \(program.knows(of: window))")
+    }
+
     @MainActor private func judgeWindows() {
         let tree = Dictionary(Workspace.all.flatMap { workspace in workspace.allLeafWindowsRecursive.map { ($0.number, workspace) } }) { $1 }
         let slots = slots()
@@ -811,13 +816,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             homes[window.id] = workspace.name
             let isAway = isAway(window)
             guard workspace.isVisible else {
-                if !isAway { find(.inView, "window \(window.id) of workspace \(workspace.name) at \(Self.text(window.shown))") }
+                if !isAway { find(.inView, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))") }
                 continue
             }
-            if isAway { find(.corner, "window \(window.id) of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
+            if isAway { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot = slots[window.id] {
                 let place = window.app.outcome(of: slot, for: window)
-                if !window.shown.isAbout(place) { find(.place, "window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))") }
+                if !window.shown.isAbout(place) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(place))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) { find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))") }
                 places[window.id] = window.shown
