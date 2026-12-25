@@ -947,7 +947,11 @@ final class PassBench {
             log.add(.session(what))
             do {
                 let isFollowed = try await BenchSession.$current.withValue(session.name) {
-                    try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
+                    if event.isRefresh {
+                        try await FocusTurn.$current.withValue(nil) { try await runRefresh(event, body) } // As in `scheduleCancellableCompleteRefreshSession`
+                        return false
+                    }
+                    return try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body)
                 }
                 if !hasQuit { log.add(.ended(what)) } // After quitting they end in any order
                 if isFollowed { refresh("after \(what)") }
@@ -957,6 +961,23 @@ final class PassBench {
             }
         }
         return session
+    }
+
+    /// The steps of `runHeavyCompleteRefreshSession`, which itself would look at the real apps of the Mac.
+    private func runRefresh(_ event: RefreshSessionEvent, _ body: @escaping @MainActor () async throws -> Bool) async throws {
+        try await $refreshSessionEvent.withValue(event) {
+            let read = FocusOwner.shared.nextRead()
+            let front = try await FocusTurn.$isReading.withValue(true) { try await getNativeFocusedWindow(.cancellable) }
+            await FocusOwner.shared.reported(front, read: read)
+            try checkCancellation(.cancellable)
+            try await FocusTurn.$cause.withValue(read) {
+                await refreshModel_nonCancellable()
+                _ = try await body()
+                try checkCancellation(.cancellable)
+                FocusOwner.shared.askIfUnasked()
+                try await layoutWorkspaces()
+            }
+        }
     }
 
     /// A command as its shortcut runs it. Nothing happens while paused.
@@ -993,10 +1014,8 @@ final class PassBench {
         activeRefresh?.cancel()
         let previous = activeRefresh
         let session = start(why.hasPrefix("refresh") ? why : "refresh \(why)", .globalObserver("bench"), after: previous) { [self] in
-            FocusTurn.$current.withValue(nil) { // The engine does this outside a command
-                for window in toForget { forget(window) }
-                for window in toRegister { register(window) }
-            }
+            for window in toForget { forget(window) }
+            for window in toRegister { register(window) }
             for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) { window.lifeStatus = .alive }
             gcMonitors()
             return false
