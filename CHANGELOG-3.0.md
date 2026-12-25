@@ -18,6 +18,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - After an unlock, a workspace you switched to while apps were still coming back stays. Windows no longer end up on the workspace in front when another window was closed before the lock, and floating windows no longer stay in a corner.
 - Floating windows stay where you put them when the Dock appears or moves, when they lie across two displays, and when you move them while WorkspaceMenu is paused.
 - Tiled windows no longer get narrower or lower than 100 points while there is room for it.
+- An app that hung for a while puts its windows in their new place and size as soon as it answers again.
+- A window you drag quickly to another display stays there and keeps the focus, also when its app is slow.
+- Full screen (⌥F) can be undone for windows with a fixed size.
 - **macOS 27.3: WorkspaceMenu says when it is allowed for chosen apps only.** Tiling needs every app's windows, so it doesn't start, and you see what to change.
 - **Losing the permission no longer upsets your layout.** If macOS stops letting WorkspaceMenu move windows while it runs, tiling stops and goes on where it was once you allow it again. Meanwhile shortcuts say why they do nothing, and no key stays dead because a binding mode was on. Before, switching seemed to work while no window moved.
 - **A restart is offered where only a restart helps:** when the app was replaced while it was running, and when macOS still says no some seconds after you allowed it.
@@ -42,6 +45,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 解锁后，如果你在应用陆续恢复时切换了工作区，会停在你切到的那个。锁屏前关过窗口时，其他窗口不会再跑到当前工作区；浮动窗口也不会再留在屏幕角落。
 - Dock 出现或移动时，浮动窗口留在你放的地方；横跨两块显示器的窗口，以及在 WorkspaceMenu 暂停期间移动过的窗口也一样。
 - 只要空间够，平铺窗口的宽和高不会再小于 100 点。
+- 应用卡住一段时间后恢复时，窗口会立刻回到新的位置和大小。
+- 把窗口快速拖到另一块显示器后，它会留在那里并保持焦点，应用反应慢时也一样。
+- 大小固定的窗口铺满后，也能还原了。
 - **macOS 27.3：只允许了部分应用时会说清楚。** 平铺需要控制所有应用的窗口，所以不会启动，WorkspaceMenu 会告诉你要改什么。
 - **权限被收回时不再打乱布局。** 运行中如果 macOS 不再允许 WorkspaceMenu 移动窗口，平铺会停下，重新授权后从原来的样子继续。这期间按快捷键会说明原因，也不会因为停在某个按键模式里而让按键失灵。以前看起来还能切换，窗口其实没有动。
 - **只有重新启动才有用时，会直接给出按钮：** 应用在运行时被替换，或者授权几秒后 macOS 仍然不放行。

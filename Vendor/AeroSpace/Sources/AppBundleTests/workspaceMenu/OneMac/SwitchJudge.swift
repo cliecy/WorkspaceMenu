@@ -73,6 +73,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         mac.watcher = self
         program.willRun = { [unowned self] in willRun($0) }
         program.hasRun = { [unowned self] in hasRun($0) }
+        program.hasIgnored = { [unowned self] in hasIgnored($0) }
         rests()
     }
 
@@ -216,6 +217,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let isBlind = mac.frontToTell != mac.toldFront || mac.clock.now - lastSurprise < 300.ms || lastPick > lastCommand && (isRight == false || !isPickInView)
         acts.append(Act(what: .command(raw), at: mac.clock.now, isBlind: isBlind, need: need))
         if raw.hasPrefix("list-") { return }
+        // Until macOS says that an app is hidden, the program takes its windows for there, and may ask for one
+        for app in mac.apps where app.isHidden && !app.isKnownToBeHidden { hidden[app.pid] = nil }
         lastCommand = mac.clock.now
         piece?.waits = need
         piece?.commands += 1
@@ -232,13 +235,23 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         if globalFocus.workspace.name == current { (keys, wantedSince, hadKeys, takenAt) = (keys(of: globalFocus.windowOrNil?.number), mac.clock.now, false, nil) }
     }
 
+    private var ranAt: Micro?
+
     /// The body of a command has run.
     @MainActor private func hasRun(_ raw: String) {
+        ranAt = mac.clock.now
         guard let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
         acts[index].result = (globalFocus.workspace.name, globalFocus.windowOrNil?.number, mac.clock.now)
         if raw.hasPrefix("move-node-to-workspace"), let target = Workspace.all.first(where: { $0.name == raw.split(separator: " ").last.map(String.init) }) {
             acts[index].sent = target.allLeafWindowsRecursive.map { tab(of: $0.number) }.filter { homes[$0] != target.name }
         }
+        goOn()
+    }
+
+    /// While it is paused, and for a moment after it was told to go on, keys go to the app in front. Later it has to listen.
+    @MainActor private func hasIgnored(_ raw: String) {
+        guard isPaused || isJustResumed, let index = acts.firstIndex(where: { if case .command(raw) = $0.what { $0.result == nil } else { false } }) else { return }
+        acts.remove(at: index)
         goOn()
     }
 
@@ -356,6 +369,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 // It has a question first, and the person has to answer that. A key right after it was meant for the next window
                 if fake.app.traits.asksBeforeClosing {
                     lastSurprise = max(lastSurprise, act.at)
+                    piece?.arranges += 2 // The others take its place at once, and give it back when it stays
                     for index in acts.indices where acts[index].at - act.at < 300.ms { if case .command = acts[index].what { acts[index].isBlind = true } }
                     break
                 }
@@ -450,9 +464,10 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for window in windows { homes[window] = nil }
     }
 
-    /// The person hides this app. One that is on its way to the front already comes all the same.
+    /// The person hides this app. One that is on its way to the front already comes all the same. And right after a command the
+    /// program asks once more for an app that isn't in front, because macOS says only later that it is hidden.
     func hides(_ app: FakeApp) {
-        if acts.isEmpty, !app.isExpected { hidden[app.pid] = mac.clock.now }
+        if acts.isEmpty, !app.isExpected, ranAt.map({ mac.clock.now - $0 > 300.ms }) ?? true { hidden[app.pid] = mac.clock.now }
         hides(app.windows.map(\.id))
     }
 
@@ -493,7 +508,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func changesTab(_ old: UInt32, _ new: UInt32) {
         begins(isPlain: false)
-        lastSurprise = mac.clock.now
+        (lastSurprise, lastUpheaval) = (mac.clock.now, mac.clock.now)
         (tabs[new], tabs[old]) = (nil, new)
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
@@ -540,6 +555,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     func displaysChange() {
         disturbs()
+        lastUpheaval = mac.clock.now
         isRearranged = true
         places = [:]
     }
@@ -576,6 +592,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The last thing it does may take two seconds.
     func quits() {
+        isQuitTooSoon = lastUpheaval.map { mac.clock.now - $0 < 300.ms } ?? false
         begins(isPlain: false)
         acts = []
         longest = mac.main.longest
@@ -583,6 +600,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     private var longest: (time: Micro, what: String, at: Micro)?
+    /// Another tab, or other displays. The program needs a moment to learn of that, and nobody quits it meanwhile.
+    private var lastUpheaval: Micro?
+    private var isQuitTooSoon = false
     /// Nobody can wait longer than that for them.
     private var hardAtQuit: Set<Int32> = []
 
@@ -1046,7 +1066,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name, isExcused: hardAtQuit.contains(app.pid)) }
         if program.hasQuit || isPaused {
             for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && window.place == .desktop && homes[window.id] != nil && isAway(window) {
-                find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it", isExcused: hardAtQuit.contains(window.app.pid))
+                find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it", isExcused: isQuitTooSoon || hardAtQuit.contains(window.app.pid))
             }
             return
         }
@@ -1092,22 +1112,26 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             guard let workspace = tree[window.id] else { find(.lost, "window \(window.id)"); continue }
             if let home = homes[window.id], home != workspace.name { find(.homes, "window \(window.id) is on \(workspace.name), not \(home)") }
             if homes[window.id] == nil, workspace.name == current, keys == .desktop { keys = .open } // It came later, and now the workspace has a window
+            // It was gone, and has come back on another display
+            if homes[window.id] == nil, let place = places[window.id], !(mac.displays.first { $0.id == Self.display(of: workspace) }?.frame.contains(CGPoint(x: place.midX, y: place.midY)) ?? false) { places[window.id] = nil }
             homes[window.id] = workspace.name
-            let isAway = isAway(window)
+            let isAway = isAway(window), slot = slots[window.id].map { window.app.outcome(of: $0, for: window) }
             guard workspace.isVisible, !parked.contains(window.id) else {
                 if !isAway { find(.inView, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))") }
                 continue
             }
-            if isAway { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
-            if let slot = slots[window.id] {
-                let place = window.app.outcome(of: slot, for: window)
-                if !window.shown.isAbout(place) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(place))") }
+            // A column hangs over the edge, and its window is too narrow to reach into view
+            let isNarrow = slot.map { window.shown.isAbout($0) && self.isAway($0, window.id) } ?? false
+            if isAway, !isNarrow { find(.corner, window: window.id, " of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
+            if let slot {
+                if !window.shown.isAbout(slot) { find(.place, window: window.id, " is at \(Self.text(window.shown)), not \(Self.text(slot))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) {
                     // Some apps always put a window a bit lower than they were asked to, or round its size. Once that can't be helped,
                     // but it must not add up
-                    let made = window.app.outcome(of: place, for: window), whole = sentAway.contains(window.id) ? inFull(place, on: workspace) : place.origin
-                    if [place.origin, made.origin, whole].contains(where: { window.shown.isAbout(CGRect(origin: $0, size: place.size)) || window.shown.isAbout(CGRect(origin: $0, size: made.size)) }) { continue }
+                    let asked = sentAway.contains(window.id) ? [place, CGRect(origin: inFull(place, on: workspace), size: place.size)] : [place]
+                    let made = asked.map { window.app.outcome(of: $0, for: window) }, sizes = [place.size, made[0].size]
+                    if (asked + made).contains(where: { frame in sizes.contains { window.shown.isAbout(CGRect(origin: frame.origin, size: $0)) } }) { continue }
                     find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))")
                 }
                 places[window.id] = window.shown

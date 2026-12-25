@@ -933,6 +933,20 @@ struct SwitchOwnerTest {
         #expect(actions.contains(.refresh(follow: 1)))
     }
 
+    /// The app doesn't tell the owner who came to the front, so nothing else ever clears them.
+    @Test func echoesOfTheFocusDoNotPileUp() {
+        typealias Owner = SwitchOwner
+        var state = Owner.State(displays: [SwitchWorld.main], now: 0)
+        for number in 1 ... 50 {
+            let shown = UInt32(number % 2 + 1), hidden = 3 - shown, now = number * 5000
+            let wish = Owner.Wish(number: number, scenes: [1: .init(workspace: "\(shown)", windows: [.init(window: shown, app: Int32(shown), place: .ownPlace)])], hidden: [hidden: Int32(hidden)], focus: .window(shown))
+            state = Owner.step(state, .wish(wish), now: now).0
+            state = Owner.step(state, .looked([shown: CGRect(x: 100, y: 100, width: 500, height: 500), hidden: CGRect(x: 1599, y: 994, width: 500, height: 500)]), now: now).0
+            state = Owner.step(state, .timer, now: now + 1000).0
+        }
+        #expect((1 ... 2).contains(state.echoes.count))
+    }
+
     /// A link opened right before the command: its app comes up on another workspace. Later it is followed.
     @Test func whatComesToTheFrontByItselfAfterACommandIsNotFollowed() {
         for (wait, last) in [(900, "2"), (1500, "3")] {

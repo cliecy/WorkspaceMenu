@@ -254,6 +254,7 @@ final class FakeMac: @unchecked Sendable {
     /// has by then. An empty list means that it lists none for the moment: nothing moves.
     func setDisplays(_ new: [Display]) {
         func bring(_ window: FakeWindow, to place: CGPoint, after delay: Micro) {
+            if window.own.origin == place { return }
             later(delay) { [self] in put(window, at: CGRect(origin: place, size: window.own.size)) }
         }
         let old = displays
@@ -469,7 +470,7 @@ final class FakeMac: @unchecked Sendable {
         lastCover += 1
         let number = lastCover
         later(pick(habits.coversAfter)) { [self] in
-            let isUp = habits.covers == .works && !isLocked
+            let isUp = habits.covers == .works && !isLocked && program != nil
             for display in asked where isUp && displays.contains(where: { $0.id == display }) {
                 covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide, number: number)
                 trace.add("pictures cover display \(display)")
@@ -477,6 +478,12 @@ final class FakeMac: @unchecked Sendable {
             if isUp { watcher?.screenChanged() }
             main.post("cover") { answer(isUp) }
         }
+    }
+
+    /// The process has ended, and its pictures go with it.
+    func programEnds() {
+        program = nil
+        for display in covers.keys.sorted() { uncover(display) }
     }
 
     @discardableResult

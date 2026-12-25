@@ -272,6 +272,14 @@ struct MotionPlannerTests {
         #expect(planner(pictures: []).plan(plan, in: scene(), running: nil).slide?.windows.first?.appears == true)
     }
 
+    @Test func aStripSlidesOnlyOnceTheNewWindowHasAPicture() throws {
+        let spawned = CGRect(x: 160, y: 390, width: 420, height: 392)
+        let plan = MotionPlan(display: 1, kind: .strip(travel: CGVector(dx: -800, dy: 0)),
+            windows: [leaving(1), moving(2, rightHalf, leftHalf), moving(3, spawned, rightHalf, role: .opens)], focused: 3)
+        #expect(planner(pictures: [1, 2]).plan(plan, in: scene(), running: nil).slide == nil)
+        #expect(planner(pictures: [1, 2, 3]).plan(plan, in: scene(), running: nil).slide?.path(3) == [spawned, rightHalf])
+    }
+
     // MARK: Interrupted
 
     @Test func oneTwoThreeSendsTheHalfArrivedWindowsOnFromTheirPlace() throws {

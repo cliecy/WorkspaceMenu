@@ -57,10 +57,10 @@ The PR checks know these rules by the base branch. A pull request that passes ge
 
 ### Check whether upstream moved
 
-The last reviewed upstream point is `1bca9751bc9ba24da7b7e068231ef4a54f89965f` (main, 2026-12-15). The latest upstream release at that point was `v0.22.2-Beta`, which is `fe2dc612e3`. When you review further, update this SHA here.
+The last reviewed upstream point is `fa7f7c087344477ddf13810760977c7b93fccb6b` (main, 2026-12-24). The latest upstream release at that point was `v0.23.0-Beta`, which is the same commit. When you review further, update this SHA here.
 
 ```sh
-gh api repos/nikitabobko/AeroSpace/compare/1bca9751bc9ba24da7b7e068231ef4a54f89965f...main \
+gh api repos/nikitabobko/AeroSpace/compare/fa7f7c087344477ddf13810760977c7b93fccb6b...main \
   --jq '.ahead_by, (.commits[] | .sha[0:10] + " " + (.commit.message | split("\n")[0]))'
 gh release list -R nikitabobko/AeroSpace --limit 3 --json tagName,publishedAt
 gh pr view 2411 -R nikitabobko/AeroSpace --json state,mergedAt   # our base carries this PR's two commits
@@ -80,11 +80,16 @@ Sort the new commits into bug fixes, macOS accessibility changes, features, refa
 
 ### Known pending work
 
-Upstream's commits after the reviewed one that matter to us, as of 2026-12-25. Compare each with our own patches first:
+The full sync to v0.23.0-Beta happens on the 3.0 line, once #118, #119, #120, #124 and #128 are merged into it. 2.x only takes single fixes; [UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) lists them.
 
-- `6d4865a9`: a fix, empty workspaces with a fixed display were never removed. We patched the same function, `Workspace.forceAssignWorkspaces`.
-- `a3852575` and `30ba9bfa`: windows come back when a signal ends the app. Our quit goes through the host.
-- `f53f54e5`: Typeless' status window counts as a popup.
+A trial merge had conflicts in ten files: `command/CmdEnv.swift`, `command/impl/WorkspaceCommand.swift`, `config/startAtLogin.swift`, `initAppBundle.swift`, `server.swift`, `tree/MacApp.swift`, `tree/MacWindow.swift`, `tree/Workspace.swift`, `util/accessibility.swift` and `util/appBundleUtil.swift`.
+
+These need work by hand, and git marks no conflict for the first three:
+
+- `initTerminationHandler` gets upstream's `willTerminate` observer and its SIGTERM and SIGINT handling. Remove both: the host restores the windows when it quits.
+- On 2.x `workspaceMenu/FrameWriter.swift` and `WindowModeEnforceTest.swift`, and on the 3.0 line several files in `workspaceMenu/`, still use `.succ` and `.fail`, which upstream replaced with `.res`.
+- Leave out `tree/persisted/persistedWorld.swift`, its test and the calls to it.
+- Keep our removal of `tccutil reset`, and leave out upstream's own alert for macOS 27.3: the host's guide (`WorkspaceMenu/Permission.swift`) covers it.
 
 ### Talking to upstream
 
