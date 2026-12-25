@@ -35,6 +35,8 @@ import Common
                 return "\(container.layout == .accordion ? "stack" : container.orientation == .h ? "row" : "column")(\(container.children.map(shape).joined(separator: ", ")))"
             }
             var text = shape(workspace.rootTilingContainer)
+            // It gets its layout again with the second window, whatever its container is until then
+            if workspace.keptRecipe != nil, tiled.count == 1 { text = "only(\(tiled.first!))" }
             if workspace.scrolls, let strip = scrollingStrip(of: workspace.name) {
                 text = strip.columns.map { "\($0.windows)" }.joined(separator: " ")
                 shares = strip.columns.map { CGFloat($0.width) }
