@@ -465,6 +465,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         guard let result = act.result else { return }
         if Self.isClose(raw) { judgeClosing(act, raw) }
         touchesShapes(raw, act)
+        if let look = act.look, let arrived = act.arrived {
+            times.counts[.directions, default: 0] += 1
+            if let answers = look.answers {
+                times.counts[.judged, default: 0] += 1
+                if answers.contains(where: { $0.display != look.display }) { times.counts[.crossed, default: 0] += 1 }
+            }
+        }
         if let look = act.look, let arrived = act.arrived, let wrong = directions.ran(look, display: arrived, window: result.window, home: act.home) {
             find(.direction, at: act.at, "`\(raw)` \(wrong)", isExcused: piece?.isHard ?? false)
         }
@@ -1734,10 +1741,15 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             if let row = fingers.row, row.workspace == workspace.name, row.end == nil, !row.isLost, mac.clock.now - (row.way.last?.at ?? row.since) < 11_000.ms { continue }
             let isInView = !isAway(focused) && (focused.shown.width > area.width || focused.shown.minX >= area.minX - 8 && focused.shown.maxX <= area.maxX + 8)
             if !isInView { find(.strip, window: focused.id, " has the focus on \(workspace.name) and is at \(Self.text(focused.shown)), not all in view") }
-            guard let row = EmptyRow(on: display, of: mac, focus: focused.id), let hole = row.empty.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) else { continue }
+            guard let row = EmptyRow(on: display, of: mac, focus: focused.id) else { continue }
+            times.counts[.rows, default: 0] += 1
+            guard let hole = row.empty.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) else { continue }
             let text = "\(Int(hole.upperBound - hole.lowerBound)) points of workspace \(workspace.name) from \(Int(hole.lowerBound)) on, with window \(focused.id) in focus"
             // Else only a picture of the next column can help
-            if let way = row.way { find(.empty, "\(text). \(Int(abs(way))) points to the \(way < 0 ? "left" : "right") the row would fill them") } else { mac.trace.add("  only a picture fills \(text)") }
+            if let way = row.way { find(.empty, "\(text). \(Int(abs(way))) points to the \(way < 0 ? "left" : "right") the row would fill them") } else {
+                times.counts[.pictures, default: 0] += 1
+                mac.trace.add("  only a picture fills \(text)")
+            }
         }
     }
 
@@ -1804,6 +1816,11 @@ struct SwitchTimes {
     /// It had them and they went elsewhere, for this long.
     var taken: [Micro] = []
     var bare: Micro = 0
+    /// How often the judge could say what is right, and how often not. A question that is never asked is never red.
+    var counts: [Count: Int] = [:]
+    enum Count: String, CaseIterable {
+        case directions = "direction keys", judged = "of them judged", crossed = "of these to another display", rows = "scrolling rows at rest", pictures = "of them with a part that only a picture fills"
+    }
 
     static func += (a: inout SwitchTimes, b: SwitchTimes) {
         a.firstNew += b.firstNew
@@ -1813,6 +1830,7 @@ struct SwitchTimes {
         a.keys += b.keys
         a.taken += b.taken
         a.bare += b.bare
+        a.counts.merge(b.counts, uniquingKeysWith: +)
     }
 }
 

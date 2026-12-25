@@ -128,6 +128,7 @@ extension SwitchTimes {
             return "  \(name): median \(at(0.5)), p95 \(at(0.95)), most \(sorted.last! / 1000) ms (\(times.count))"
         }
         return [part("first new window", firstNew), part("last new after the first", lastNew), part("old gone after the first new", oldGone),
-                part("all new there and nothing old over them", whole), part("keys", keys), part("keys lost again", taken), "  bare: \(bare / 1000) ms in all"].joined(separator: "\n")
+                part("all new there and nothing old over them", whole), part("keys", keys), part("keys lost again", taken), "  bare: \(bare / 1000) ms in all",
+                "  " + SwitchTimes.Count.allCases.map { "\($0.rawValue): \(counts[$0] ?? 0)" }.joined(separator: ", ")].joined(separator: "\n")
     }
 }

@@ -253,8 +253,11 @@ final class MacRun {
     private(set) var before: [UInt32: (positions: Int, sizes: Int)] = [:]
     func remember() { before = mac.windows.mapValues { ($0.positions, $0.sizes) } }
 
+    /// With WM_CASE_SEED=100 the named cases run with other seeds: the apps and macOS take other times, in the same order of steps.
+    private static let otherSeeds = ProcessInfo.processInfo.environment["WM_CASE_SEED"].flatMap { UInt64($0) } ?? 0
+
     init(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), isTraced: Bool = false) {
-        mac = FakeMac(world.displays, seed: world.seed)
+        mac = FakeMac(world.displays, seed: world.seed + Self.otherSeeds)
         fingers = FingersOnMac(mac)
         mac.habits = world.habits
         mac.main.least = world.least
