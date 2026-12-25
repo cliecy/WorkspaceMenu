@@ -487,6 +487,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
         #if INTEGRATED
         model.switchStyleChanged = EmbeddedWindowEngine.setSwitchStyle
         EmbeddedWindowEngine.setSwitchStyle(model.switchStyle)
+        model.pointerStaysChanged = EmbeddedWindowEngine.setPointerStaysOnSwitch
+        EmbeddedWindowEngine.setPointerStaysOnSwitch(model.pointerStaysOnSwitch)
+        model.pointerFollowsFocus = { EmbeddedWindowEngine.pointerFollowsFocus }
         EmbeddedWindowEngine.pointerMoved { [weak self] in self?.mouseButtons.pointerMoved(to: $0) }
         EngineMessages.report = { [weak self] in
             self?.model.config.load()

@@ -120,7 +120,7 @@ struct GeneralPage: View, SettingsPageInfo {
     static var symbol: String { Page.general.symbol }
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
-         "switching", "slide", "soft", "blur", "animation", "screen recording", "切换", "滑动", "柔和", "动画", "录屏",
+         "switching", "slide", "soft", "blur", "animation", "screen recording", "pointer", "mouse", "wallpaper", "desktop", "鼠标", "墙纸", "桌面", "切换", "滑动", "柔和", "动画", "录屏",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
          "版本", "language", "english", "chinese", "语言", "中文", "英文", "简体中文"]
     }
@@ -136,6 +136,12 @@ struct GeneralPage: View, SettingsPageInfo {
                                     options: AppLanguage.allCases.map { ($0, $0.title, "") })
                     }
                     switchStyleRows
+                    if model.integrated, model.pointerFollowsFocus() {
+                        DSToggleRow(title: L.pointerStays, caption: L.pointerStaysCaption,
+                                    isOn: Binding(get: { model.pointerStaysOnSwitch }, set: model.setPointerStaysOnSwitch))
+                    }
+                    DSToggleRow(title: L.wallpaperClick, caption: L.wallpaperClickCaption,
+                                isOn: Binding(get: { model.wallpaperClick.isOn }, set: model.setWallpaperClick))
                     DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
                                 caption: loginNeedsApproval
                                     ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",

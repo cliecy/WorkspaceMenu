@@ -7,6 +7,12 @@ import Common
 /// `move-mouse` puts the pointer somewhere else, in the coordinates of CGEvent.
 @MainActor public var workspaceMenuPointerMoved: (@MainActor (CGPoint) -> Void)? = nil
 
+/// A change of the workspace on the same display leaves the pointer where it is, although the configuration lets it follow the focus.
+@MainActor public var workspaceMenuPointerStaysOnSwitch = true
+
+/// The loaded configuration moves the pointer when the focus changes.
+@MainActor public func workspaceMenuPointerFollowsFocus() -> Bool { config.onFocusChanged.flatten().contains { $0 is MoveMouseCommand } }
+
 /// Whether the loaded configuration binds these keys, such as "alt-h", in this binding mode, whichever way round the
 /// modifiers are written.
 @MainActor public func workspaceMenuHasBinding(_ keys: String, mode: String) -> Bool { loadedBinding(keys, mode: mode) != nil }

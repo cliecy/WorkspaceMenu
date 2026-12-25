@@ -25,6 +25,7 @@ func testSettingsPages() {
     testDisplayHelpers()
     testPageLabels(english: english)
     testSwitchStyle()
+    testPointerAndWallpaper()
     testLicenses()
 }
 
@@ -342,6 +343,39 @@ private func testLicenses() {
     checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["AeroSpace", "Defi"], "Only what is there")
     files.createFile(atPath: bundle.appendingPathComponent("LICENSE").path, contents: nil)
     checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["LICENSE", "AeroSpace", "Defi"], "All three")
+}
+
+private final class FakeWallpaperClick: WallpaperClickSwitch {
+    var isOn = true
+    func set(_ on: Bool) { isOn = on }
+}
+
+/// Issues 78 and 90: the pointer stays unless somebody turns that off, and nothing of macOS changes without the user.
+@MainActor
+private func testPointerAndWallpaper() {
+    let suite = "WorkspaceMenuTests.pointerAndWallpaper", defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window } // No heads-up on screen
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
+    let wallpaper = FakeWallpaperClick()
+    model.wallpaperClick = wallpaper
+    var told: [Bool] = []
+    model.pointerStaysChanged = { told.append($0) }
+    checkPages(model.pointerStaysOnSwitch && !model.pointerFollowsFocus(), "The pointer stays, and there is nothing to choose without move-mouse")
+    model.setPointerStaysOnSwitch(true)
+    checkPages(told.isEmpty, "Nothing changed")
+    model.setPointerStaysOnSwitch(false)
+    checkPages(!model.pointerStaysOnSwitch && told == [false], "The engine hears it")
+    feedback.current?.undo?()
+    checkPages(model.pointerStaysOnSwitch && told == [false, true], "Undo")
+
+    checkPages(wallpaper.isOn, "Opening the app changes nothing")
+    model.setWallpaperClick(false)
+    checkPages(!wallpaper.isOn, "Off when the user says so")
+    feedback.current?.undo?()
+    checkPages(wallpaper.isOn, "And back")
 }
 
 /// Switching workspaces: slide, soft or off.

@@ -45,6 +45,7 @@ compile() {
     local hints=()
     [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hints+=("-DMAXIMIZED_HINT")
     ! grep -qs "struct WindowsAside" "$tree"/WorkspaceMenu/*.swift || hints+=("-DWINDOWS_ASIDE")
+    ! grep -qs "var dropChip" "$tree"/WorkspaceMenu/UI/*.swift || hints+=("-DDROP_CHIP")
     # Common/workspaceMenu is shared with the engine and has no engine dependencies. Older checkouts have less of it, or none.
     (cd "$tree" && xcrun swiftc -D TESTING ${hints[@]+"${hints[@]}"} -suppress-warnings -module-cache-path "$modules" \
         $(find WorkspaceMenu Vendor/AeroSpace/Sources/Common/workspaceMenu -name '*.swift' 2>/dev/null) "$harness" -o "$binary")

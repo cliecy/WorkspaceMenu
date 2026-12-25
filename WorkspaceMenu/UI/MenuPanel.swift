@@ -29,6 +29,10 @@ final class PanelState: ObservableObject {
     @Published var explainingPictures = false
     /// Whether More is open under the layouts. Closes with the Panel and when another workspace is selected.
     @Published var moreLayoutsOpen = false
+    /// What letting go here would do, while something is dragged over the overview. It stands in the line under it.
+    @Published var dropHint: String?
+    /// The workspace that a dragged window is over.
+    @Published var dropChip: String?
 
     /// Height below the menu bar on the display where the panel opened.
     @Published var availableHeight: CGFloat = .infinity
@@ -68,6 +72,8 @@ final class PanelState: ObservableObject {
         }
         explainingPictures = false
         moreLayoutsOpen = false
+        dropHint = nil
+        dropChip = nil
         places = [:]
         open = true
         showing += 1
