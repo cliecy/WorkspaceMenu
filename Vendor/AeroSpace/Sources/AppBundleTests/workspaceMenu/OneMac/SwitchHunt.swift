@@ -8,7 +8,7 @@ import Testing
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_COUNT=2000 WM_HUNT_OUT=/tmp/hunt.tsv swift test --scratch-path build/swiftpm-test --filter SwitchHuntTest
 ///
 /// WM_HUNT_FIRST is the first seed, and WM_HUNT_OUT a file for one line per finding. While it runs, the file next to it that ends
-/// in `.seed` has the seed that is on, in case one ends the program.
+/// in `.seed` has the seed that is on and its steps, in case one ends the program or never ends.
 ///
 ///     SWIFT_DETERMINISTIC_HASHING=1 WM_HUNT_LOOK="shown:2,26;corner:80;17" WM_HUNT_DIR=/tmp/looks swift test …
 ///
@@ -43,8 +43,9 @@ struct SwitchHuntTest {
         var lines: [String] = [], times = SwitchTimes(), runs: [Question: (red: Int, excused: Int, seeds: [UInt64])] = [:]
         let began = ContinuousClock.now
         for seed in first ..< first + UInt64(count) {
-            if let out { try "\(seed)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
-            let outcome = Self.sequence(seed).run()
+            let sequence = Self.sequence(seed)
+            if let out { try "\(seed) \(sequence.steps)\n".write(toFile: out + ".seed", atomically: false, encoding: .utf8) }
+            let outcome = sequence.run()
             times += outcome.times
             for finding in outcome.findings { lines.append("\(seed)\t\(finding.isExcused ? "hangs" : "red")\t\(finding.question)\t\(finding.at / 1000)\t\(finding.what)") }
             for question in Set(outcome.findings.map(\.question)) {

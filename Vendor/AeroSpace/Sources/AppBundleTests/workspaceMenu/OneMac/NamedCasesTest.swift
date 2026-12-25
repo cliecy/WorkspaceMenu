@@ -206,6 +206,25 @@ import Testing
         }
     }
 
+    /// The last window of a workspace closes, and its app stays in front, as most do. The engine is still at it when the person has
+    /// chosen another app already. An empty workspace gives the keys to the desktop, but not then. `first`: what a call takes in the
+    /// app of the closed window.
+    @Test(arguments: [10, 40, 100], [60, 80, 100, 120, 140, 170, 200, 300]) func f17TheEmptyDesktopDoesntTakeTheKeysFromAChosenApp(_ first: Int, _ pause: Int) {
+        for (seed, cost) in [1, 100].enumerated() {
+            for choice in ["tab 2", "dock 2"] {
+                var stays = takes(first.ms)
+                stays.leavesWithLastWindow = false
+                var world = world([stays, usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                world.seed = UInt64(seed)
+                world.habits.holdsCommandFor = 60.ms
+                on(world, known: "37: the desktop is asked for the keys after the person has chosen, and takes them back") { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; shut -1; wait \(pause); \(choice); wait 3000")
+                    run.expect(3, 3)
+                }
+            }
+        }
+    }
+
     /// The person types in something that isn't ours, such as a password dialog.
     @Test func f4AWindowThatDidntHaveTheKeysCloses() {
         on(world([usual, usual], [w(0, 1), w(1, 1), w(1, 2)])) { run in
@@ -859,6 +878,13 @@ import Testing
         }
     }
 
+    /// The command still waits for its app when the program ends. The run has to come to its end too. Seed 3380.
+    @Test(arguments: [10, 100], [0, 40]) func theProgramEndsRightAfterAClose(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("wait 600; close; wait \(pause); quit; wait 500")
+        }
+    }
+
     // MARK: What a day brings besides switching. The lab tries the same on a real Mac
 
     /// Wrong in 5 of 5 on a real Mac. The next app is in front before macOS says that the first one is hidden. The engine still had
@@ -902,6 +928,41 @@ import Testing
                     run.does("wait 2000; click -2; wait \(pause); \(isTabbed ? "changeTab -2; wait \(pause); " : "")hide 1; wait 3000")
                     #expect(run.mac.apps[1].isHidden)
                     run.expect(1, 1)
+                }
+            }
+        }
+    }
+
+    /// The window has gone, and the person takes another app than macOS did. This one they did choose. `stays`: the app of the
+    /// window stays in front without one.
+    @Test(arguments: ["shut -1", "minimise -1", "hide 0", "quits 0"], [false, true]) func d4AnotherAppRightAfterAWindowHasGone(_ step: String, _ stays: Bool) {
+        let third = step == "quits 0" ? 1 : 2 // The one that has quit doesn't count
+        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+            for pause in [100, 200, 400, 800] {
+                var first = takes(cost.ms)
+                first.leavesWithLastWindow = !stays
+                var world = world([first, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                world.seed = UInt64(seed)
+                world.habits.holdsCommandFor = 60.ms
+                on(world, known: step == "shut -1" && stays ? "37: the desktop takes the keys back from the app" : nil) { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab \(third); wait 3000")
+                    run.expect(3, 3)
+                }
+            }
+        }
+    }
+
+    /// The app says only after 330 ms that its window is in the Dock, and until then nobody knows why the next one shows. What the
+    /// person does meanwhile doesn't wait for that.
+    @Test(arguments: ["workspace 1", "tab 2"], [30, 120, 250, 400]) func d5SomethingElseWhileAWindowGoesToTheDock(_ step: String, _ pause: Int) {
+        for (seed, cost) in [1, 40].enumerated() {
+            for held in [nil, 60] {
+                var world = world([usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(1, 4), w(2, 3)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, 330.ms)
+                on(world, known: pause == 400 ? "36: the other window has been followed by then" : nil) { run in
+                    run.does("workspace 4; wait 2500; minimise -3; wait \(pause); \(step); wait 4000")
+                    if step == "workspace 1" { run.expect(1, 1) } else { run.expect(3, 4) }
                 }
             }
         }

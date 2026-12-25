@@ -178,11 +178,12 @@ final class FakeMac: @unchecked Sendable {
 
     func pressKey() { keyboard.keyAt = clock.now }
 
-    /// Command, and another key with it.
-    func pressCommand(holdingFor time: Micro) {
+    /// Command, and soon after it another key.
+    @MainActor func pressCommand(holdingFor time: Micro) {
         letGoOfCommand()
         commandPresses += 1
         changeCommand(isDown: true)
+        pass(40.ms)
         pressKey()
         if time == 0 { return letGoOfCommand() }
         later(time) { [self, commandPresses] in if commandPresses == self.commandPresses { letGoOfCommand() } }
@@ -371,11 +372,13 @@ final class FakeMac: @unchecked Sendable {
         later(Self.grows.last!.at.ms + 1) { [self] in
             guard missionControl?.endedAt != nil else { return }
             missionControl = nil
+            missionControlEndedAt = clock.now
             watcher?.screenChanged()
         }
     }
 
     var isInMissionControl: Bool { missionControl != nil }
+    private(set) var missionControlEndedAt: Micro?
 
     private var scale: CGFloat {
         guard let missionControl else { return 1 }

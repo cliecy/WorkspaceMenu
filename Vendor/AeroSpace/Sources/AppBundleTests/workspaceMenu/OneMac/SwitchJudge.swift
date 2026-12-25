@@ -671,6 +671,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Nothing moves, nothing waits.
     @MainActor var isAtRest: Bool {
         mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && held == nil && !mac.isLocked && !mac.isInMissionControl
+            // The engine believes no list until half a second after it, and then it has to look once more
+            && mac.missionControlEndedAt.map { mac.clock.now - $0 > 1000.ms } ?? true
             && mac.windows.values.allSatisfy { $0.settles < mac.clock.now }
             && mac.apps.allSatisfy { !$0.isHung && $0.openRequests == 0 && $0.thread.openJobs == 0 }
     }
