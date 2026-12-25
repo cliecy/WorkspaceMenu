@@ -265,12 +265,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// WorkspaceMenu: nil if the app doesn't say, as while the screen is locked.
     func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
         try await withWindow(windowId, cm) { window, job in
-            let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
-            if isFullscreen.valueOrNil == true { return .nativeFullscreen }
-            if isMinimized.valueOrNil == true { return .nativeMinimized }
-            return .normal
+            switch window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr) {
+                case (.succ(true), _): .nativeFullscreen
+                case (_, .succ(true)): .nativeMinimized
+                case (.succ, _), (_, .succ): .normal
+                default: nil
+            }
         }
     }
 
