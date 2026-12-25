@@ -1525,6 +1525,17 @@ import Testing
         }
     }
 
+    /// 45, seed 3703. With the other hand on the shortcut for the pause. Nobody hears then that the window is let go: it counts as held
+    /// until the next click, and stays in view on every workspace.
+    @Test(arguments: [true, false]) func j45ADragEndsWhilePaused(_ isFree: Bool) {
+        on(world([usual, usual], [w(0, 1, isFree ? free : nil), w(1, 2)]), known: "45: a drag that ends during a pause goes on") { run in
+            run.does("grab -1 60 60")
+            run.pauses()
+            run.does("wait 300; letGo; wait 500; resume; wait 1500; workspace 2; wait 1500")
+            run.expect(2, 2)
+        }
+    }
+
     /// 15, seed 344.
     @Test func j15ATileDraggedToTheOtherDisplayKeepsTheKeys() {
         on(world([usual, usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
@@ -1633,6 +1644,11 @@ extension MacRun {
     fileprivate func home(of window: UInt32) -> String? { engine.window(window)?.nodeWorkspace?.name }
     /// When the log said this last, in ms.
     fileprivate func time(of end: String) -> Double? { mac.trace.text.split(separator: "\n").last { $0.hasSuffix(end) }.flatMap { Double($0.prefix { $0 != " " }) } }
+    /// The step lets go of the window in the hand first.
+    fileprivate func pauses() {
+        judge.pauses()
+        mac.main.post("pause") { [engine] in engine.enable(false) }
+    }
     /// How often its app was asked to raise it.
     fileprivate func raises(of window: UInt32) -> Int { mac.trace.text.split(separator: "\n").count { $0.hasSuffix("is asked: raise \(window)") } }
     fileprivate var focused: String { globalFocus.workspace.name }
