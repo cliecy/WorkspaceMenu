@@ -85,9 +85,7 @@ struct StripLimits: Equatable, Sendable {
         return limits
     }
 
-    /// Whether there is an edge that columns hang over only while enough of them is here.
-    var cutsColumns: Bool { clips && (sharesLeft || sharesRight) }
-
+    /// Whether there is an edge that columns hang over only while enough of them is here, or not at all.
     var sharesEdge: Bool { sharesLeft || sharesRight }
 
     /// Whether a column that stands from here to there, seen from the left end of `area`, is parked. See `placements(on:)`.
@@ -158,10 +156,11 @@ extension ColumnStrip {
     /// Smallest sizes the strip was told with `fit` count here too, also on another screen.
     ///
     /// `lag`: windows that are drawn beside their places while the row scrolls. The same rules decide what is parked then.
-    public func placements(on screen: StripScreen, _ lag: StripLag) -> [StripPlacement] {
-        var all = placements(on: screen)
+    /// `narrow`: how wide windows are that don't fill their column. macOS goes by that at the edge to another display.
+    public func placements(on screen: StripScreen, _ lag: StripLag, narrow: [UInt64: Double] = [:]) -> [StripPlacement] {
+        var all = placements(on: screen, shift: 0, narrow)
         for shift in Set(lag.shifts.values).sorted() {
-            let shifted = placements(on: screen, shift: shift)
+            let shifted = placements(on: screen, shift: shift, narrow)
             for index in all.indices where lag.shifts[all[index].window] == shift { all[index] = shifted[index] }
         }
         return all
@@ -169,7 +168,7 @@ extension ColumnStrip {
 
     public func placements(on screen: StripScreen) -> [StripPlacement] { placements(on: screen, shift: 0) }
 
-    private func placements(on screen: StripScreen, shift: Double) -> [StripPlacement] {
+    private func placements(on screen: StripScreen, shift: Double, _ narrow: [UInt64: Double] = [:]) -> [StripPlacement] {
         var strip = self
         strip.fit(on: screen, minimumSizes: Dictionary(
             uniqueKeysWithValues: (limits?.minimumSizes ?? [:]).map { ($0.key.rawValue, $0.value) }), holdsView: holdsView)
@@ -186,7 +185,8 @@ extension ColumnStrip {
         let assignments = computeLayout(workspace: shown, viewport: Rect(screen.area), windows: windows, settings: settings)
         return assignments.map { assignment in
             let frame = CGRect(assignment.frame)
-            let isParked = strip.limits!.isParked(minX: frame.minX - screen.area.minX, maxX: frame.maxX - screen.area.minX)
+            let minX = frame.minX - screen.area.minX, width = min(narrow[assignment.windowID.rawValue] ?? frame.width, frame.width)
+            let isParked = strip.limits!.isParked(minX: minX, maxX: minX + frame.width) || width < frame.width && strip.limits!.isParked(minX: minX, maxX: minX + width)
             return StripPlacement(
                 window: assignment.windowID.rawValue,
                 frame: isParked

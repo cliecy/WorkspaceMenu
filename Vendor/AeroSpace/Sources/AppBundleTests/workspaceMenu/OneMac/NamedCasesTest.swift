@@ -571,6 +571,28 @@ import Testing
         }
     }
 
+    /// Both lower corners of its display have a neighbour. Nobody knows of the part that stays in view before it is seen, but then the
+    /// window goes to a corner where nothing else shows more of it. J's 30033, and one display below two others.
+    @Test(arguments: 0 ..< 6, [CGSize(width: 18, height: 76), CGSize(width: 1, height: 51), CGSize(width: 0, height: 51)])
+    func o1AnAppThatStaysInSightBetweenOtherDisplays(_ kind: Int, _ sliver: CGSize) {
+        var sticky = usual
+        if sliver.width == 0 { sticky.lift = sliver.height } else { sticky.sliver = sliver }
+        let frames = [[CGRect(x: 1280, y: -280, width: 1920, height: 1080), CGRect(x: 0, y: 0, width: 1280, height: 800), CGRect(x: 3200, y: 322, width: 1920, height: 1080)],
+                      [CGRect(x: 0, y: 0, width: 1920, height: 1080), CGRect(x: 0, y: 1080, width: 1920, height: 1080), CGRect(x: 1920, y: 1080, width: 1920, height: 1080)]][kind / 3]
+        let displays = (0 ..< 3).map { frames[($0 + kind % 3) % 3] }.enumerated().map { // Each of them is the first once
+            FakeMac.Display(UInt32($0 + 1), $1, menuBar: 30) }
+        on(world([sticky, usual], [w(0, 1), w(1, 2), w(0, 1)], displays: displays)) { run in
+            run.judge.disturbs() // The first time
+            run.does("workspace 2; wait 2000; workspace 1; wait 1500; workspace 2; wait 1500")
+            for number in [1, 3] {
+                let frame = run.window(UInt32(number)).shown
+                let parts = displays.map { $0.frame.intersection(frame) }.filter { !$0.isNull }.map { $0.width * $0.height }
+                #expect(parts.reduce(0, +) <= sliver.width * sliver.height + 1200, "\(number) at \(frame)")
+            }
+            run.does("workspace 1; wait 1500")
+        }
+    }
+
     @Test(arguments: Array(stride(from: 0, through: 480, by: 60))) func o1ASwitchInMissionControl(_ after: Int) {
         on(world([usual, usual], [w(0, 1, free), w(1, 2)])) { run in
             run.judge.disturbs()

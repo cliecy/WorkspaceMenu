@@ -601,6 +601,42 @@ struct ScrollingScreenTest {
         try await bench.finish()
     }
 
+    /// Without separate Spaces a window over the edge would show on both displays. So a column is here with all of it or not at all,
+    /// whatever happens, and one that leaves more than a third of the display empty stands in the middle.
+    @Test(arguments: [nil, .slide, .off] as [WorkspaceMenuSwitchStyle?], [0, 1, 2]) func withoutSeparateSpacesNothingIsOverTheEdge(_ style: WorkspaceMenuSwitchStyle?, _ kind: Int) async throws {
+        let displays = [[BenchDisplay].sideBySide, .wideAndTall, [.wide, BenchDisplay(2, "Left", x: -1600, y: 0, 1600, 900)]][kind]
+        let bench = try await soft(displays, style, windows: ["a", "b", "c", "d", "e"])
+        displaysClipWindows = { false }
+        try await bench.onePass(); await bench.pass(400)
+        let other = displays[1].rect.cgRect
+        func over() -> [String] {
+            bench.windows.filter { !$0.isClosed && $0.nodeWorkspace?.name == "1" }.compactMap { window in
+                let part = window.frame.cgRect.intersection(other)
+                return part.isNull || part.width <= 2 || part.height <= 2 ? nil : "\(window) at \(window.frame)"
+            }
+        }
+        for command in ["focus left", "resize width +200", "focus left", "move left", "resize width -200", "join-with right", "focus right", "fullscreen", "focus left", "focus left",
+                        "fullscreen", "focus right", "workspace 2", "workspace 1", "swap right", "balance-sizes", "focus right", "focus right", "layout floating", "layout tiling"] {
+            bench.command(command)
+            await bench.pass(500) { #expect(over() == [], "\(command)") }
+            try await bench.settle()
+            #expect(faults(bench) == [], "\(command)")
+            #expect(workspaceMenuWindowsAside()["1"].map { $0.left + $0.right } == bench.windows.count { $0.isInCorner && $0.nodeWorkspace?.name == "1" }, "\(command)")
+        }
+        bench.pause(); try await bench.settle()
+        #expect(over() == [] && bench.windows.allSatisfy { !$0.isInCorner })
+        bench.resume(); try await bench.settle()
+        #expect(over() == [] && faults(bench) == [])
+        // A narrower one that is alone in view. With the other display on the left the next one may hang over the right edge
+        for label in ["c", "d", "e"] { bench.close(bench[label]) }
+        try await bench.settle()
+        bench["b"].smallest = CGSize(width: 1500, height: 0); bench["a"].focusWindow()
+        for command in ["balance-sizes", "focus left", "focus right", "resize width +50", "focus left", "resize width +50", "resize width +50"] { bench.command(command); try await bench.settle() }
+        let shown = bench.windows.filter { !$0.isClosed && !$0.isInCorner }
+        #expect(kind == 2 || shown.count == 1 && abs(shown[0].frame.cgRect.midX - displays[0].rect.cgRect.midX) <= 1, "\(shown.map(\.frame))")
+        try await bench.finish()
+    }
+
     @Test func aClickOnThePartInViewScrollsTheRestIn() async throws {
         let (bench, _) = try await cut()
         #expect(bench["b"].frame.maxX > 1921 && globalFocus.windowOrNil == bench["a"])
@@ -779,6 +815,7 @@ struct ScrollingScreenTest {
         for sequence in 0 ..< UInt64(60) where only == nil || only == sequence {
             var random = BenchRandom(seed: seed &+ sequence)
             let bench = try await bench(random.pick([.one, .sideBySide, .wideAndTall, .portrait]))
+            if random.number(0 ... 2) == 0 { displaysClipWindows = { false } }
             var next = 0, log: [String] = []
             func act(_ what: String, _ body: () async throws -> Void) async throws { log.append(what); try await body() }
             for step in 0 ..< 25 {

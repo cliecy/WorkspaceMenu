@@ -897,7 +897,7 @@ extension ColumnStrip {
     /// the screen empty, the view goes where the columns on the other side fill it. If they can't either, the focused
     /// column stands in the middle, unless that would take something from another one in view. Nil if all is well.
     private func offsetWithLessEmpty(_ shown: Workspace, near offset: Double) -> Double? {
-        guard let limits, limits.cutsColumns, shown.columns.count > 1 else { return nil }
+        guard let limits, limits.sharesEdge, shown.columns.count > 1 else { return nil }
         var end = 0.0
         let edges = shown.columns.map { column in
             defer { end += column.width.share(portrait: portrait) }

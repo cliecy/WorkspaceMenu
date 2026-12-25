@@ -316,6 +316,10 @@ extension SavedWorkspace {
         // The outermost container is the one it was, or there is one window at most: it doesn't say
         if layout == nil, result.tree?.root == nil || result.tree?.root == before.tree?.root {
             (result.root, result.followsDisplay) = (before.root, before.followsDisplay)
+        } else if layout == nil, tree?.root == nil, let root = result.tree?.root {
+            // Only the windows of a container further in are here yet. It keeps its direction, or it would count as rearranged
+            // when the others come
+            (result.root, result.followsDisplay) = (root, false)
         }
         return result
     }

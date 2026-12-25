@@ -30,6 +30,9 @@ struct KeptStrip: Sendable {
 /// The smallest sizes windows are known to take, zero where nothing is known (`SwitchDriver`). A column never asks for less.
 @MainActor var smallestSizes: [UInt64: CGSize] = [:]
 
+/// The widths of windows that stay narrower than their column, because their app wants it so (`SwitchDriver`).
+@MainActor var narrowWidths: [UInt64: Double] = [:]
+
 extension KeptStrip {
     /// As it was saved. Windows that are not back yet are away until then (`conformToStrip`).
     init?(_ saved: SavedScroll) {
