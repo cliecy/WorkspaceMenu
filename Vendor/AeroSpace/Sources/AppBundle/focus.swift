@@ -244,7 +244,7 @@ enum FocusCallback { @TaskLocal static var isRunning = false }
         workspace: newWorkspace,
         prevWorkspace: oldWorkspace,
     ))
-    if let exec = config.execOnWorkspaceChange.first {
+    if !isUnitTest, let exec = config.execOnWorkspaceChange.first { // WorkspaceMenu: a test starts nothing on this Mac
         let process = Process()
         process.executableURL = URL(filePath: exec)
         process.arguments = Array(config.execOnWorkspaceChange.dropFirst())

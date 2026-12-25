@@ -162,7 +162,7 @@ struct AdvancedPage: View, SettingsPageInfo {
                     guard let modes = model.modes else { return }
                     do {
                         try modes.ensureLayoutsFile()
-                        NSWorkspace.shared.open(modes.layoutsFile)
+                        RealMac.open(modes.layoutsFile)
                     } catch {
                         model.feedback.post(error.localizedDescription, kind: .error)
                     }

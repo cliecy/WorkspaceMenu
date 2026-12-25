@@ -11,7 +11,7 @@ public enum OwnFront {
     /// The window that is to have the keys is our key window already. Nobody says whether macOS does it: look who is in front.
     /// `isRepeated`: it was asked for a moment ago, and our app hasn't come. Then the other ways are tried too.
     @MainActor public static func come(isRepeated: Bool = false) {
-        if serverArgs.isReadOnly { return }
+        if isUnitTest || serverArgs.isReadOnly { return }
         if bringOwnAppToFrontAsUser(), !isRepeated { return }
         NSRunningApplication.current.activate()
         // Off the main thread, because our own app answers there
