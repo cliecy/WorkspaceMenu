@@ -103,6 +103,8 @@ final class FakeMac: @unchecked Sendable {
         var tellsMinimisedAfter: Micro = 0
         /// How long Command stays down with a key like Cmd-W. Nil is somebody who does all that with the pointer.
         var holdsCommandFor: Micro?
+        /// Command stays down from one shortcut to the next one: Cmd-W, and then only Tab.
+        var keepsCommand = false
         /// How long a desktop slides aside for a window in native fullscreen, and back again. On a real Mac about 450 ms.
         var slidesSpacesFor: Micro = 0
         var covers = Covers.none
@@ -180,9 +182,11 @@ final class FakeMac: @unchecked Sendable {
 
     /// Command, and soon after it another key.
     @MainActor func pressCommand(holdingFor time: Micro) {
-        letGoOfCommand()
         commandPresses += 1
-        changeCommand(isDown: true)
+        if !habits.keepsCommand || !keyboard.isCommandDown {
+            letGoOfCommand()
+            changeCommand(isDown: true)
+        }
         pass(40.ms)
         pressKey()
         if time == 0 { return letGoOfCommand() }

@@ -906,6 +906,42 @@ struct FocusRequestsTest {
 
     // MARK: Windows that end
 
+    /// Judge 35. ⌘W, Command is up again, and macOS has the next app in front before anybody hears that the window has closed.
+    @Test func theAppAfterAClosedWindowIsNotFollowedAlsoIfNobodyHasHeardOfTheEnd() {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        _ = requests.cameToFront(pid: 2, isLeftGone: true, now: at(5000))
+        #expect(follows(report(two, 5100)) == nil && requests.isUnasked)
+    }
+
+    /// The same, and the user has chosen the app: in the Dock, with a click, or with Command after the end was heard or has been seen.
+    @Test(arguments: ["Dock", "click", "heard", "seen"]) func aChoiceAfterAClosedWindowIsFollowed(_ how: String) {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        switch how {
+            case "Dock": _ = requests.clicked(nil, now: at(5000))
+            case "click": _ = requests.clicked(two, now: at(5000))
+            case "heard":
+                #expect(ends(nine, 4800))
+                requests.pressed(isCommand: true)
+            default:
+                requests.actsAfterEnd()
+                requests.pressed(isCommand: true)
+        }
+        let actions = requests.cameToFront(pid: 2, isLeftGone: true, now: at(5010))
+        #expect(follows(actions) == 2 || follows(report(two, 5020)) == 2)
+    }
+
+    /// What was heard is about that one window. The next one that closes is news again.
+    @Test func theEndOfOneWindowSaysNothingAboutTheNext() {
+        arrive(nine, 0)
+        requests.actsAfterEnd()
+        arrive(one, 3000)
+        requests.pressed(isCommand: true)
+        _ = requests.cameToFront(pid: 2, isLeftGone: true, now: at(6000))
+        #expect(follows(report(two, 6010)) == nil && requests.isUnasked)
+    }
+
     /// Cmd-Q: macOS picks the next app, wherever it is.
     @Test func whatMacOSPicksAfterAnAppHasQuitIsNotFollowedToAnotherWorkspace() {
         arrive(nine, 0)
@@ -1154,9 +1190,10 @@ private final class Rules {
     }
     func leaveToMacOS(isOnEmptyWorkspace: Bool = false) { rules.leaveToMacOS(isOnEmptyWorkspace: isOnEmptyWorkspace) }
     func insisted(pid: Int32) { rules.insisted(pid: pid) }
-    func cameToFront(pid: Int32, isLeftHidden: Bool = false, isByShortcut: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
-        rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isByShortcut: isByShortcut, now: now)
+    func cameToFront(pid: Int32, isLeftHidden: Bool = false, isLeftGone: Bool = false, isByShortcut: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
+        rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, isLeftGone: isLeftGone, isByShortcut: isByShortcut, now: now)
     }
+    func actsAfterEnd() { rules.actsAfterEnd() }
     func isMisplaced(_ window: FocusRequests.Target, now: ContinuousClock.Instant) -> Bool { rules.isMisplaced(window, now: now) }
     func clicked(_ window: FocusRequests.Target?, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.clicked(window, now: now) }
     func pressed(isCommand: Bool) { rules.pressed(isCommand: isCommand) }
