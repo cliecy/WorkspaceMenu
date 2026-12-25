@@ -37,7 +37,7 @@ final class SwitchMotion {
     init(host: any MotionHosting = MotionHost.shared, blur: any SoftBlurring = SoftBlur.shared, world: @escaping () -> SwitchCover.World,
          isDragging: @escaping () -> Bool, tell: @escaping (SwitchOwner.Event) -> Void) {
         (self.host, blurring) = (host, blur)
-        cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell)
+        cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell, sleep: { await EngineTime.current.sleep(EngineTime.current.now() + $0) })
         self.blur = SwitchBlur(blur, isDragging: isDragging)
         Self.current = self
         apply()
