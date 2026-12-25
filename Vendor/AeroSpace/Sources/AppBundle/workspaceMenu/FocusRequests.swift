@@ -467,6 +467,8 @@ struct FocusRequests {
     ///
     /// Nil if macOS has to be asked first where the focus is, as with `due`.
     mutating func tryAgain(_ apps: Set<Int32>?, now: ContinuousClock.Instant) -> [Action]? {
+        // The app in front may only have refused to say what it has. If that is the same as before, it is no news
+        if let front, apps?.contains(front.pid) != false { blankSince = nil }
         guard let newest, newest.state == .missed || newest.state == .sent, !newest.isClick, !isUnasked,
               let target = newest.target, apps?.contains(target.pid) != false else { return [] }
         // Another app has come since, such as System Settings from our panel, where nobody hears the click. The next read follows it
@@ -478,7 +480,6 @@ struct FocusRequests {
         self.newest?.isRepeated = false
         askedAt = now
         if isChoiceOpen { // Perhaps in a window that nobody knows yet. If the keyboard is where it was, the read asks for ours
-            blankSince = nil // The app in front may only have refused to say what it has
             if front?.window == nil { front?.isEcho = false }
             self.newest?.state = .sent
             self.newest?.isDue = true

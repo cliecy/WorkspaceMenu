@@ -605,6 +605,18 @@ struct FocusRequestsTest {
         #expect(follows(actions) == (isNew ? 10 : nil) && sends(actions) == (isNew ? [] : [9]))
     }
 
+    /// The app in front refused as well, and answers first. It has the same window as before, so the user needn't have gone there,
+    /// whatever they have typed since. Had it really had none in between, they would have.
+    @Test(arguments: [true, false]) func whatARefusalHidIsNoNews(hasRefused: Bool) {
+        arrive(one, 0)
+        giveUp(nine, 2000)
+        #expect(reportNothing(4000) == [])
+        requests.pressed(isCommand: true)
+        if hasRefused { #expect(requests.tryAgain([1], now: at(5000)) == []) }
+        #expect(follows(report(one, 5001)) == (hasRefused ? nil : 1))
+        if hasRefused { #expect(requests.tryAgain([9], now: at(6000)) == nil && sends(report(one, 6001)) == [9]) }
+    }
+
     /// They opened it right before the key, so its app was in front then already, and nobody has known its window since.
     @Test func thatWindowMayHaveBeenThereBeforeTheKey() {
         arrive(one, 0)
