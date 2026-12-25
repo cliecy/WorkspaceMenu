@@ -495,22 +495,22 @@ private final class AxWindow {
             hasFullscreenButton: fullscreenButton != nil,
             hasMinimizeButton: minimizeButton != nil,
         )
-        guard case .succ(let subscriptions) = try subscribe(ax, nsApp, job) else { return .timeout }
+        guard case .succ(let subscriptions) = try subscribe(ax, windowId, nsApp, job) else { return .timeout }
         return .succ(subscriptions.isEmpty ? nil : AxWindow(windowId: windowId, ax, fingerprint, subscriptions))
     }
 
-    private static func subscribe(_ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
+    private static func subscribe(_ ax: AXUIElement, _ windowId: UInt32, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
         let handlers: HandlerToNotifKeyMapping = unsafe [
             (refreshObs, [kAXUIElementDestroyedNotification, kAXWindowDeminiaturizedNotification, kAXWindowMiniaturizedNotification]),
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
-        return try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers)
+        return try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers, windowId: windowId)
     }
 
     /// WorkspaceMenu: the old ones stay until the new ones work. A window that can't be subscribed to any more has closed.
     func subscribeAnew(_ nsApp: NSRunningApplication, _ job: RunLoopJob) -> ResOrTimeout<Void> {
-        guard case .succ(let new)? = try? Self.subscribe(ax, nsApp, job) else { return .timeout }
+        guard case .succ(let new)? = try? Self.subscribe(ax, windowId, nsApp, job) else { return .timeout }
         if !new.isEmpty { axSubscriptions = new }
         return .succ(())
     }

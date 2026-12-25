@@ -359,6 +359,27 @@ import Testing
         }
     }
 
+    /// Its window says at every step that it has moved. The commands have nothing to wait for but one question.
+    @Test(arguments: [false, true]) func aSlidingWindowOfASlowAppHoldsUpNoCommand(_ isInHand: Bool) {
+        on(world([takes(70.ms), usual, usual], [w(0, 1, free), w(1, 2), w(2, 3)])) { run in
+            run.does("wait 2000")
+            if isInHand { run.does("grab -1 60 60") }
+            for step in 1 ... 15 {
+                run.mac.pass(16.ms)
+                run.mac.put(run.window(1), at: free.offsetBy(dx: 60 + CGFloat(step) * 10, dy: 60))
+            }
+            if isInHand { run.does("letGo") }
+            run.does("workspace 2; wait 700")
+            run.expect(2, 2)
+            // Three questions and the answer to one that was open. It took twice as long, behind one question for each step
+            #expect(run.mac.isOutOfSight(run.window(1).shown))
+            run.does("workspace 3; wait 250")
+            run.expect(3, 3)
+            run.does("wait 2000")
+            run.expect(3, 3)
+        }
+    }
+
     /// It moves itself away after every request, and in the end it stays where it wants to be.
     @Test func o6AWindowThatDoesntWantToStay() {
         on(world([usual, usual], [w(0, 1), w(1, 2)]), allows: [.place]) { run in

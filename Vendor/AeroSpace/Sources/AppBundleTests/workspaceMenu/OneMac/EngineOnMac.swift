@@ -648,9 +648,8 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
                 Task.startUnstructured { @MainActor in RefreshOwner.shared.request(.app(pid), .ax(notice)) }
                 return
             }
-            let isThere = if case .succ = ask(id) { true } else { false } // `containingNativeWindowId`
             Task.startUnstructured { @MainActor [engine] in
-                let window = isThere ? engine.window(id) : nil
+                let window = engine.window(id) // `noticedWindow`: the app isn't asked
                 if notice == kAXMovedNotification { try await windowMoved(window, of: pid, notice) } else { try await windowResized(window, of: pid, notice) }
             }
         }
