@@ -87,6 +87,7 @@ final class FocusOwner {
         keys = Self.realKeys
         commandDownAt = nil
         ownKeyAt = nil
+        somethingClosed = nil
         desktopWatch += 1
     }
 
@@ -324,6 +325,10 @@ final class FocusOwner {
     }
 
     func cameToFront(pid: Int32) {
+        if commandDownAt != nil, !keys().isCommandDown { // Heard before the key
+            letsGoOfCommand()
+            commandDownAt = nil
+        }
         let isLeftHidden = requests.appInFront.map { $0 != pid && isHidden($0) } ?? false
         if hidden?.pid == pid { hidden = nil }
         let isLeftAccessory = requests.appInFront.map { app($0)?.isAccessory == true } ?? false
@@ -469,12 +474,30 @@ final class FocusOwner {
     private var commandDownAt: ContinuousClock.Instant?
     /// `ago`: the event can have waited for this thread.
     func commandChanged(isDown: Bool, ago: Duration = .zero) {
+        if !isDown { letsGoOfCommand() }
         commandDownAt = isDown ? now - ago : nil
         if isDown { hidden = nil }
         // If a key has gone down since, this can have been the Command of the ⌘W that closed the window
         if isDown, keys().sinceKey > ago { acts() }
         requests.commandChanged(at: now - ago)
     }
+
+    /// macOS changes the app for ⌘Tab when Command goes up. If it was kept down since ⌘W, macOS has often picked an app or we have asked
+    /// for the empty desktop in between, and nobody has heard of a new Command. The Tab went down after the window had ended.
+    private func letsGoOfCommand() {
+        guard let commandDownAt else { return }
+        let keyAt = now - keys().sinceKey
+        // Nobody may have heard yet that the window is gone. Then only its app has said that something closed
+        let isUnheard = !requests.isEndHeard && isKeyboardGone
+        let endAt = isUnheard ? somethingClosed.flatMap { $0.pid == requests.lastKeyboard?.pid ? $0.at : nil } : requests.lastEndAt
+        guard let endAt, endAt >= commandDownAt, keyAt > endAt, ownKeyAt.map({ keyAt > $0 }) ?? true else { return }
+        acts()
+        requests.pressed(isCommand: true)
+    }
+
+    /// At once, also in a slow app: a window, or something in one.
+    func somethingClosed(in pid: Int32) { somethingClosed = (pid, now) }
+    private var somethingClosed: (pid: Int32, at: ContinuousClock.Instant)?
 
     /// See `FocusRequests.cameToFront`.
     private var isShortcutHeld: Bool {

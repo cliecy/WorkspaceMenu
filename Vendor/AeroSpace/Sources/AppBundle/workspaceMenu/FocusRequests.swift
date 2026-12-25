@@ -140,6 +140,8 @@ struct FocusRequests {
     /// the user can have brought another one to the front.
     private struct End {
         let pid: Int32
+        /// Nil if its app was hidden.
+        var window: OpaqueWindowId?
         let time: ContinuousClock.Instant
         var isAppGone: Bool
     }
@@ -175,7 +177,11 @@ struct FocusRequests {
     private var commandAt: ContinuousClock.Instant?
     /// Since when an app may still be the one chosen with Command: the app that came first was also on its way by itself.
     private var commandSince: ContinuousClock.Instant?
-    private var end: End?
+    private var end: End? { didSet { if let end { lastEndAt = end.time } } }
+    /// The window that had the keyboard last has ended, and that is known.
+    var isEndHeard: Bool { heardEnd.map { $0 == lastKeyboard } ?? false }
+    /// Also once `end` has been answered.
+    private(set) var lastEndAt: ContinuousClock.Instant?
     /// This window had the keyboard, and the engine has heard that it ended. What the user does after that is a new choice.
     private var heardEnd: Target?
     /// The user has pressed Command or clicked after that window had gone. That isn't the Command of ⌘W, but may be the one of ⌘Tab.
@@ -472,6 +478,11 @@ struct FocusRequests {
 
     private func recentEnd(_ now: ContinuousClock.Instant) -> End? { end.flatMap { now < $0.time + Self.lateness ? $0 : nil } }
 
+    /// Two windows can close within a second, with Command kept down for both. Each of them has an end of its own.
+    private func isNextEnd(_ window: Target, _ now: ContinuousClock.Instant) -> Bool {
+        recentEnd(now).map { $0.window != nil && $0.window != window.window } ?? true
+    }
+
     /// The app has been asked to come once more, by another way. Both can bring it, and between them the user may go on.
     mutating func insisted(pid: Int32, now: ContinuousClock.Instant) {
         sent.append(Sent(onTheWay.last { $0.pid == pid } ?? .anyWindow(ofApp: pid), at: now, isSecond: true))
@@ -626,7 +637,7 @@ struct FocusRequests {
         forgetLate(now)
         if isLeftGone, !isClickOpen, let last = lastKeyboard, last != .desktop, heardEnd != last {
             heardEnd = last
-            end = End(pid: last.pid, time: now, isAppGone: false)
+            end = End(pid: last.pid, window: last.window, time: now, isAppGone: false)
             switch choice {
                 case .app(let chosen) where chosen != last.pid: break // With a click
                 default: choice = nil
@@ -778,7 +789,7 @@ struct FocusRequests {
     /// The window that had the keyboard, if `report` would take the focus from it to another workspace. If it has ended,
     /// that has to be said with `ended` before `reported`: then macOS may have chosen the next one, and not the user.
     func leaves(_ report: Report, read: Int, now: ContinuousClock.Instant) -> Target? {
-        guard recentEnd(now) == nil, let last = lastKeyboard, last.window != report.window?.window, last != .desktop, isFollowed(report, read, now) else { return nil }
+        guard let last = lastKeyboard, isNextEnd(last, now), last.window != report.window?.window, last != .desktop, isFollowed(report, read, now) else { return nil }
         return last
     }
 
@@ -828,8 +839,8 @@ struct FocusRequests {
         if window == lastKeyboard { heardEnd = window }
         let isElsewhere = inFront.map { $0 != window.pid } ?? false
         let isRecent = now < (front.flatMap { $0.pid != window.pid ? $0.time : nil } ?? blankSince ?? now) + Self.lateness
-        if recentEnd(now) == nil, !isElsewhere || isRecent {
-            end = End(pid: window.pid, time: now, isAppGone: isAppGone)
+        if isNextEnd(window, now), !isElsewhere || isRecent {
+            end = End(pid: window.pid, window: window.window, time: now, isAppGone: isAppGone)
             // Command can still be held from Cmd-W, and then Tab follows. It says nothing about an app that was asked for
             switch choice {
                 case _ where !isNews: break

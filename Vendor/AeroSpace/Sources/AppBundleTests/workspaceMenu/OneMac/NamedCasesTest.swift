@@ -1466,6 +1466,49 @@ import Testing
         }
     }
 
+    /// The only window here closes and still fades when the person takes another app, with Command kept down since Cmd-W. The empty
+    /// desktop has the keys by then, and it was asked for by us. Seen on a real Mac in 2 of 5 tries: we took the front back 14 ms later.
+    @Test(arguments: [false, true], [nil, 150, 230]) func d28AnotherAppWhileTheClosedWindowFades(_ stays: Bool, _ fades: Int?) {
+        for (seed, cost) in [1, 10, 40].enumerated() {
+            // Before that, the app that macOS brings by itself can be the one that they take
+            for pause in stride(from: stays ? 60 : 100, through: 420, by: 20) {
+                var first = usual
+                first.leavesWithLastWindow = !stays
+                var world = world([first, takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades?.ms)
+                on(world) { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; shut -1; wait \(pause); tab 1; wait 3000")
+                    #expect(run.focused == "2" && run.mac.keyWindow?.id == 2, "\(cost) ms, \(pause) ms later")
+                }
+            }
+        }
+    }
+
+    /// The other side of d28: with Command kept down, W closes both windows here, one after the other. The second W also goes down after a window
+    /// has ended, and it is no Tab. What macOS brings after that is no choice of the person, and they stay on the empty workspace.
+    /// `held`: Command goes up that long after the last W. Not with a slow app whose window still fades: until it has answered, nothing tells
+    /// the app that macOS brings from one that the person has chosen, not even after a single Cmd-W.
+    @Test(arguments: [false, true], [30, 60, 120, 300]) func d29TwoWindowsCloseWithCommandKeptDown(_ stays: Bool, _ held: Int) {
+        for (seed, cost) in [1, 10, 40, 100].enumerated() {
+            for (pause, fades) in [150, 250, 400, 700].flatMap({ pause in (cost < 40 ? [nil, 230] : [nil]).map { (pause, $0) } }) {
+                var app = takes(cost.ms)
+                app.leavesWithLastWindow = !stays
+                var world = world([app, app, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(3, 3)])
+                world.seed = UInt64(seed)
+                (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (held.ms, true, fades?.ms)
+                on(world) { run in
+                    run.does("workspace 2; wait 1000; workspace 1; wait 1500; click -1; wait 1500")
+                    run.mac.habits.holdsCommandFor = 2000.ms
+                    run.does("shut front; wait \(pause)")
+                    run.mac.habits.holdsCommandFor = held.ms
+                    run.does("shut front; wait 4000")
+                    #expect(run.focused == "1", "\(cost) ms, \(pause) ms later, fades for \(fades ?? 0) ms")
+                }
+            }
+        }
+    }
+
     /// The app says only after 330 ms that its window is in the Dock, and until then nobody knows why the next one shows. What the
     /// person does meanwhile doesn't wait for that.
     @Test(arguments: ["workspace 1", "tab 2"], [30, 120, 250, 400]) func d5SomethingElseWhileAWindowGoesToTheDock(_ step: String, _ pause: Int) {
