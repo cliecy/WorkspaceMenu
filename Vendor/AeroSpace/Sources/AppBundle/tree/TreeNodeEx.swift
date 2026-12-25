@@ -70,11 +70,11 @@ extension TreeNode {
         if let window = self as? Window {
             return window.lifeStatus.isInhabited && (parent is TilingContainer || parent is FloatingWindowsContainer) && !window.app.isHidden ? window : nil
         }
-        return _mruChildren.lazy.compactMap(\.desktopMRU).first
+        return childrenByUse.lazy.compactMap(\.desktopMRU).first
     }
 
     var mostRecentWindowRecursive: Window? {
-        self as? Window ?? _mruChildren.lazy.compactMap(\.mostRecentWindowRecursive).first
+        self as? Window ?? childrenByUse.lazy.compactMap(\.mostRecentWindowRecursive).first
     }
 
     var anyLeafWindowRecursive: Window? {

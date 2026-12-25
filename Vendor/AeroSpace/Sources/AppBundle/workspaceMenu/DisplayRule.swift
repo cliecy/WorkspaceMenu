@@ -47,7 +47,7 @@ enum DisplayRule {
     /// Equally good displays; the one used last wins. Empty if none lies there.
     @MainActor static func targets(_ displays: [Rect], from here: Int, _ start: Turned, _ direction: CardinalDirection) -> [Int] {
         let turned = displays.map { Turned($0, direction) }
-        if let kept = redirected(displays)[Key(display: here, direction: direction)],
+        if let kept = redirected(displays)[key(here, direction)],
            start.shared(turned[kept]) > 0 || turned[here].shared(turned[kept]) <= 0 { return [kept] }
         return targets(turned, here, start)
     }
@@ -96,29 +96,45 @@ enum DisplayRule {
     static func landing(_ windows: [Rect], _ start: Turned, _ direction: CardinalDirection) -> [Int] {
         let turned = windows.map { Turned($0, direction) }
         guard let edge = turned.map(\.x1).max() else { return [] }
-        let first = turned.indices.filter { turned[$0].x1 >= edge - 40 } // The windows of an accordion are a little smaller
+        let first = turned.indices.filter { turned[$0].x1 >= edge - 2 } // Rounded
         let facing = first.filter { start.faces(turned[$0], by: 0.25) }
         if !facing.isEmpty { return facing }
         func aside(_ index: Int) -> CGFloat { max(0, -start.shared(turned[index])) }
         let nearest = first.map(aside).min() ?? 0
         return first.filter { aside($0) < nearest + near }
     }
+
+    /// The same for windows that lie where they like: those that face the start and lie nearest to the edge. One that others
+    /// used later cover completely can't be seen.
+    static func landing(floating windows: [Rect], usedAt: [Int], _ start: Turned, _ direction: CardinalDirection) -> [Int] {
+        let turned = windows.map { Turned($0, direction) }
+        let seen = turned.indices.filter { index in
+            let it = turned[index]
+            return !turned.indices.contains { other in
+                let cover = turned[other]
+                return usedAt[other] > usedAt[index] && cover.x0 <= it.x0 + 2 && cover.y0 <= it.y0 + 2 && cover.x1 >= it.x1 - 2 && cover.y1 >= it.y1 - 2
+            }
+        }
+        func aside(_ index: Int) -> CGFloat { max(0, -start.shared(turned[index])) }
+        var result = seen.filter { start.faces(turned[$0], by: 0.25) }
+        if result.isEmpty {
+            let nearest = seen.map(aside).min() ?? 0
+            result = seen.filter { aside($0) < nearest + near }
+        }
+        let edge = result.map { turned[$0].x1 }.max() ?? 0
+        return result.filter { turned[$0].x1 > edge - near }
+    }
 }
 
 // MARK: Nobody is cut off
 
 extension DisplayRule {
-    fileprivate struct Key: Hashable {
-        let display: Int
-        let direction: CardinalDirection
-    }
-
-    @MainActor private static var known: (displays: [CGRect], redirected: [Key: Int])?
+    @MainActor private static var known: (displays: [CGRect], redirected: [Int: Int])?
 
     /// In a few arrangements no keys lead to some display, because the opposite key only goes back. There a key goes to it that
-    /// has it on its side. Worked out once for each arrangement, with windows that fill their displays.
-    @MainActor fileprivate static func redirected(_ displays: [Rect]) -> [Key: Int] {
-        guard displays.count > 2, displays.count <= 6 else { return [:] } // More would take too long
+    /// has it on its side. Worked out once for each arrangement, with windows that fill their displays. By `key`.
+    @MainActor static func redirected(_ displays: [Rect]) -> [Int: Int] {
+        guard displays.count > 2, displays.count <= 32 else { return [:] } // Two always reach each other, and macOS has no more than 32
         let frames = displays.map(\.cgRect)
         if let known, known.displays == frames { return known.redirected }
         let result = findRedirected(displays)
@@ -126,67 +142,74 @@ extension DisplayRule {
         return result
     }
 
-    private static func findRedirected(_ displays: [Rect]) -> [Key: Int] {
-        var turned: [CardinalDirection: [Turned]] = [:]
-        var table: [Key: [Int]] = [:]
-        for direction in CardinalDirection.allCases {
-            let all = displays.map { Turned($0, direction) }
-            turned[direction] = all
-            for here in all.indices { table[Key(display: here, direction: direction)] = targets(all, here, all[here]) }
-        }
-        let usual = table
-        var result: [Key: Int] = [:]
+    private static let directions: [CardinalDirection] = [.down, .left, .right, .up] // The opposite of i is 3 - i
+
+    static func key(_ display: Int, _ direction: CardinalDirection) -> Int { display * 4 + directions.firstIndex(of: direction)! }
+
+    private static func findRedirected(_ displays: [Rect]) -> [Int: Int] {
+        let turned = directions.map { direction in displays.map { Turned($0, direction) } }
+        let usual = displays.indices.flatMap { here in turned.map { targets($0, here, $0[here]) } }
+        var table = usual.map { $0.reduce(into: UInt32(0)) { $0 |= 1 << UInt32($1) } }
+        var result: [Int: Int] = [:]
         var missing = cutOff(displays.count, table)
-        while !missing.isEmpty {
-            var best: (score: [CGFloat], key: Key, target: Int)?
-            for target in Set(missing.map(\.target)).sorted() {
+        while missing.count > 0 {
+            var best: (score: [CGFloat], key: Int, target: Int)?
+            for target in displays.indices where missing.targets & (1 << UInt32(target)) != 0 {
                 for here in displays.indices where here != target {
-                    for (number, direction) in CardinalDirection.allCases.enumerated() {
-                        let key = Key(display: here, direction: direction)
-                        guard result[key] == nil, let all = turned[direction] else { continue }
-                        let from = all[here], to = all[target]
-                        guard to.x0 < from.x0, to.x1 <= from.x0 || to.x1 - from.x0 <= near && from.shared(to) >= -near else { continue }
+                    for (number, all) in turned.enumerated() {
+                        let key = here * 4 + number, from = all[here], to = all[target]
+                        guard result[key] == nil, to.x0 < from.x0,
+                              to.x1 <= from.x0 || to.x1 - from.x0 <= near && from.shared(to) >= -near else { continue }
                         var changed = table
-                        changed[key] = [target]
+                        changed[key] = 1 << UInt32(target)
+                        let left = cutOff(displays.count, changed).count
+                        if let best, CGFloat(left) > best.score[0] { continue }
                         // What the key loses: nothing, or a display far away
-                        let lost = (usual[key] ?? []).map { from.distance(all[$0]) }.min() ?? 1e9
-                        let score = [CGFloat(cutOff(displays.count, changed).count), from.distance(to), -lost, -max(0, from.shared(to)),
-                                     from.x1 - from.x0, from.side, displays[here].minX, displays[here].minY, displays[target].minX, displays[target].minY,
-                                     CGFloat(number)]
+                        let lost = usual[key].map { from.distance(all[$0]) }.min() ?? 1e9
+                        let score = [CGFloat(left), from.distance(to), -lost, -max(0, from.shared(to)), from.x1 - from.x0, from.side,
+                                     displays[here].minX, displays[here].minY, displays[target].minX, displays[target].minY, CGFloat(number)]
                         if best.map({ score.lexicographicallyPrecedes($0.score) }) ?? true { best = (score, key, target) }
                     }
                 }
             }
-            guard let best else { break }
-            table[best.key] = [best.target]
-            let left = cutOff(displays.count, table)
-            guard left.count < missing.count else { break } // So it ends
+            guard let best, best.score[0] < CGFloat(missing.count) else { break } // So it ends
+            table[best.key] = 1 << UInt32(best.target)
             result[best.key] = best.target
-            missing = left
+            missing = cutOff(displays.count, table)
         }
         return result
     }
 
-    /// The pairs where no keys lead from the first display to the second for sure. Of several equal ones it may be any, and the
-    /// key opposite to the last one only goes back.
-    private static func cutOff(_ count: Int, _ table: [Key: [Int]]) -> [(start: Int, target: Int)] {
-        var result: [(start: Int, target: Int)] = []
+    /// In how many pairs no keys lead from the first display to the second for sure, and the second ones of those pairs. Of
+    /// several equal ones it may be any, and the key opposite to the last one only goes back. `table` has a set of displays
+    /// for every key.
+    private static func cutOff(_ count: Int, _ table: [UInt32]) -> (count: Int, targets: UInt32) {
+        var result: (count: Int, targets: UInt32) = (0, 0)
         for target in 0 ..< count {
-            for start in 0 ..< count where start != target {
-                var seen: Set<Key> = []
-                var open: [(display: Int, by: CardinalDirection?)] = [(start, nil)]
-                var isReached = false
-                while !isReached, let (display, by) = open.popLast() {
-                    for direction in CardinalDirection.allCases where by == nil || direction != by?.opposite {
-                        let next = table[Key(display: display, direction: direction)] ?? []
-                        if next == [target] { isReached = true }
-                        for other in next where other != target {
-                            if seen.insert(Key(display: other, direction: direction)).inserted { open.append((other, direction)) }
-                        }
-                    }
-                }
-                if !isReached { result.append((start, target)) }
+            let goal = UInt32(1) << UInt32(target)
+            // Displays from where some keys lead there, by the key that led to the display
+            var good: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0)
+            func leads(_ display: Int, _ number: Int) -> Bool {
+                let next = table[display * 4 + number]
+                let after = switch number { case 0: good.0; case 1: good.1; case 2: good.2; default: good.3 }
+                return next == goal || next & ~goal & after != 0
             }
+            var hasChanged = true
+            while hasChanged {
+                let before = good
+                for display in 0 ..< count where display != target {
+                    let bit = UInt32(1) << UInt32(display)
+                    let down = leads(display, 0), left = leads(display, 1), right = leads(display, 2), up = leads(display, 3)
+                    if down || left || right { good.0 |= bit }
+                    if down || left || up { good.1 |= bit }
+                    if down || right || up { good.2 |= bit }
+                    if left || right || up { good.3 |= bit }
+                }
+                hasChanged = good != before
+            }
+            let reached = good.0 | good.1 | good.2 | good.3
+            let missing = count - 1 - reached.nonzeroBitCount
+            if missing > 0 { result = (result.count + missing, result.targets | goal) }
         }
         return result
     }
@@ -198,75 +221,4 @@ extension DisplayRule.Turned {
         (result.x0, result.y0, result.x1, result.y1) = (max(x0, other.x0), max(y0, other.y0), min(x1, other.x1), min(y1, other.y1))
         return result
     }
-}
-
-/// The way over the displays that the last direction keys took, and the order in which displays were used. Nobody has to tell
-/// it about other changes of the focus: an entry counts only if the focus is still where it led.
-@MainActor final class DisplayPath {
-    static let shared = DisplayPath()
-
-    struct Entry {
-        let direction: CardinalDirection
-        let left: CGPoint
-        /// Nil after a move, or if the display was empty
-        let leftWindow: OpaqueWindowId?
-        let reached: CGPoint
-        let reachedWindow: OpaqueWindowId?
-    }
-
-    private var entries: [Entry] = []
-    private var arrangement: [CGRect] = []
-    private var lastKey: ContinuousClock.Instant?
-    /// The one used last comes last
-    private var used: [CGPoint] = []
-
-    func reset() { (entries, arrangement, lastKey, used) = ([], [], nil, []) }
-
-    /// A direction key. After ten seconds without one, or with other displays, the way back is forgotten.
-    func keyPressed() {
-        let now = ContinuousClock.now, displays = globalSortedMonitorInfos.map(\.rect.cgRect)
-        if displays != arrangement || lastKey.map({ now - $0 >= .seconds(10) }) ?? true { entries = [] }
-        (arrangement, lastKey) = (displays, now)
-    }
-
-    func wayBack(_ direction: CardinalDirection, _ from: Surroundings) -> Entry? {
-        guard from.hasFocus, let last = entries.last, last.direction == direction.opposite,
-              last.reached == from.display.corner, last.reachedWindow == from.window?.windowId
-        else { return nil }
-        return last
-    }
-
-    /// A command went from there to this display. Does nothing if the focus didn't go along.
-    func crossed(_ direction: CardinalDirection, _ from: Surroundings, to display: MonitorInfo, leaving window: Window?) {
-        let focus = globalFocus
-        guard from.hasFocus, from.displays.count > 1, display.corner != from.display.corner,
-              focus.workspace.nodeMonitorInfo?.corner == display.corner else { return }
-        if wayBack(direction, from) != nil {
-            entries.removeLast()
-        } else {
-            entries.append(Entry(direction: direction, left: from.display.corner, leftWindow: window?.windowId,
-                                 reached: display.corner, reachedWindow: focus.windowOrNil?.windowId))
-            if entries.count > 100 { entries.removeFirst() }
-        }
-        use(display)
-    }
-
-    func use(_ display: MonitorInfo) {
-        if used.last == display.corner { return }
-        used.removeAll { $0 == display.corner }
-        used.append(display.corner)
-        if used.count > 50 { used.removeFirst() }
-    }
-
-    /// Of those never used: the main one, then the upper, then the left one.
-    func usedLast(_ displays: [MonitorInfo]) -> MonitorInfo? {
-        if let last = used.last(where: { corner in displays.contains { $0.corner == corner } }) {
-            return displays.first { $0.corner == last }
-        }
-        return displays.first { $0.corner == .zero } ?? displays.min { ($0.corner.y, $0.corner.x) < ($1.corner.y, $1.corner.x) }
-    }
-}
-
-extension MonitorInfo {
-    var corner: CGPoint { CGPoint(x: rect.minX, y: rect.minY) }
 }

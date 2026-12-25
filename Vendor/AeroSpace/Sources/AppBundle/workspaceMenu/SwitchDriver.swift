@@ -745,13 +745,21 @@ final class SwitchDriver {
     }
 
     /// A native fullscreen window that is on screen has a Space of its own in front of the workspace.
-    private func displaysBehindFullscreen() -> Set<UInt32> {
-        let ids = windows.filter(\.value.inNativeSpace).keys.sorted()
-        if ids.isEmpty { return [] }
-        guard let seen = sight.look(at: ids).seenOrNil else { return [] }
-        return Set(displays.filter { display in
-            seen.windows.contains { ids.contains($0.id) && abs($0.frame.midX - display.frame.midX) <= 2 && $0.frame.width >= display.frame.width - 2 }
-        }.map(\.id))
+    private func displaysBehindFullscreen() -> Set<UInt32> { Set(windowsInFullscreenSpaces(windows.values.map { $0 }, displays).keys) }
+
+    /// The one whose Space is in front there. Looks at the window list.
+    func windowInFullscreenSpace(on display: MonitorInfo) -> Window? {
+        windowsInFullscreenSpaces(Workspace.all.flatMap { $0.macOsNativeFullscreenWindowsContainer.children.filterIsInstance(of: Window.self) },
+                                  [Display(id: display.displayID, frame: display.rect.cgRect, area: display.visibleRect.cgRect)])[display.displayID]
+    }
+
+    private func windowsInFullscreenSpaces(_ windows: [Window], _ displays: [Display]) -> [UInt32: Window] {
+        let away = Dictionary(windows.filter(\.inNativeSpace).map { ($0.number, $0) }, uniquingKeysWith: { old, _ in old })
+        if away.isEmpty { return [:] }
+        guard let seen = sight.look(at: away.keys.sorted()).seenOrNil else { return [:] }
+        return displays.reduce(into: [:]) { result, display in
+            result[display.id] = seen.windows.first { away[$0.id] != nil && abs($0.frame.midX - display.frame.midX) <= 2 && $0.frame.width >= display.frame.width - 2 }.flatMap { away[$0.id] }
+        }
     }
 
     // MARK: Displays, sleep and quit

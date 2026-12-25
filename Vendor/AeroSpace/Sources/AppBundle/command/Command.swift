@@ -46,6 +46,18 @@ extension Command {
             default: false
         }
     }
+    /// WorkspaceMenu: a direction key, also if there turns out to be nothing it could do.
+    var goesInDirection: Bool {
+        switch self {
+            case is MoveCommand, is JoinWithCommand: true
+            case let it as FocusCommand: if case .direction = it.args.target { true } else { false }
+            case let it as SwapCommand: if case .direction = it.args.target.val { true } else { false }
+            case let it as FocusMonitorCommand: it.args.target.val.directionOrNil != nil
+            case let it as MoveNodeToMonitorCommand: it.args.target.val.directionOrNil != nil
+            case let it as MoveWorkspaceToMonitorCommand: it.args.target.val.directionOrNil != nil
+            default: false
+        }
+    }
     /// WorkspaceMenu: it says where the focus goes.
     var picksFocus: Bool { self is FocusCommand || self is FocusMonitorCommand || self is FocusBackAndForthCommand }
     /// WorkspaceMenu: a wrong guess about the window in front would cost the user a window.
