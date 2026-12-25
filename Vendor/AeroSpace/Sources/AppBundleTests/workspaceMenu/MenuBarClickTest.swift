@@ -71,6 +71,27 @@ struct MenuPointerTest {
         #expect(globalFocus.workspace.name == "after")
     }
 
+    /// Issue 78. A configuration that lets the pointer follow the focus means the windows beside each other. A switch on the same display
+    /// leaves the pointer where the user has it, and it still comes along to another display.
+    @Test(arguments: [("2", true, true), ("2", false, false), ("9", true, false)]) func aSwitchOnTheSameDisplayLeavesThePointer(_ to: String, _ stays: Bool, _ isLeft: Bool) async {
+        setUpWorkspacesForTests()
+        let saved = workspaceMenuPointerStaysOnSwitch
+        defer { workspaceMenuPointerStaysOnSwitch = saved }
+        workspaceMenuPointerStaysOnSwitch = stays
+        unsafe testMonitorInfos = [makeTestMonitorInfo(id: 1, name: "Left", rect: Rect(topLeftX: 0, topLeftY: 0, width: 1920, height: 1080)),
+                                   makeTestMonitorInfo(id: 2, name: "Right", rect: Rect(topLeftX: 1920, topLeftY: 0, width: 1920, height: 1080))]
+        rearrangeMonitorsForTests()
+        config.workspaceToMonitorForceAssignment = ["9": [.pattern("Right")!], "1": [.pattern("Left")!], "2": [.pattern("Left")!], "after": [.pattern("Left")!]]
+        Workspace.forceAssignWorkspaces()
+        #expect(Workspace.get(byName: "1").focusWorkspace())
+        await checkOnFocusChangedCallbacks_nonCancellable()
+        // No window exists, so a pointer that would move fails and breaks the AND chain. It never really moves in a test
+        config.onFocusChanged = parseCommand("move-mouse window-lazy-center && workspace after").cmdOrDie
+        #expect(Workspace.get(byName: to).focusWorkspace())
+        await $refreshSessionEvent.withValue(.hotkeyBinding) { await checkOnFocusChangedCallbacks_nonCancellable() }
+        #expect(globalFocus.workspace.name == (isLeft ? "after" : to))
+    }
+
     @Test func thePointerStaysOnTheWindowInTheHand() {
         setUpWorkspacesForTests()
         let saved = workspaceMenuHandlingClick

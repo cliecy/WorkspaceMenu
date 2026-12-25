@@ -23,7 +23,7 @@ struct WorkspacesPage: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollView(.vertical) {
+            ScrollViewReader { scroll in ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
                     if model.showsFullscreenBar {
                         FullscreenEscapeBar(model: model, preferredScreen: displayId == nil ? nil : shownDisplays.first?.screen,
@@ -55,8 +55,18 @@ struct WorkspacesPage: View {
                 }
                 .padding(DS.Space.xl)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .coordinateSpace(name: Self.map)
+            }
+            // The rows break elsewhere when the Inspector opens or closes. The selected workspace stays in view
+            .onChange(of: proxy.size.width) { reveal(scroll) }
+            .onChange(of: model.selection) { reveal(scroll) }
             }
         }
+    }
+
+    private func reveal(_ scroll: ScrollViewProxy) {
+        guard let selection = model.selection else { return }
+        DispatchQueue.main.async { withDSAnimation(DS.Motion.reveal) { scroll.scrollTo(selection) } }
     }
 
     // MARK: Display cards
@@ -97,7 +107,7 @@ struct WorkspacesPage: View {
         let displays = shownDisplays
         let connected = displays.filter(\.connected)
         legend
-        if Self.sideBySide(displays: connected.count, width: width) {
+        if Self.sideBySide(displays: connected.count, width: width, inspector: model.inspectorVisible && model.selection != nil) {
             HStack(alignment: .top, spacing: DS.Space.l) {
                 ForEach(connected) { display in
                     DisplayCard(model: model, state: state, display: display, showEmpty: showEmpty)
@@ -156,16 +166,32 @@ struct WorkspacesPage: View {
 
     // MARK: Layout and keyboard helpers
 
-    /// Cards sit side by side with 2 or more displays when the content is at least 600 pt wide.
-    static func sideBySide(displays: Int, width: CGFloat) -> Bool {
-        displays >= 2 && width >= 600
+    static let map = "workspaces"
+
+    /// Cards sit side by side with 2 or more displays when the content is at least 600 pt wide beside the Inspector. That is asked
+    /// also while it is closed, so no display changes its place when it opens.
+    static func sideBySide(displays: Int, width: CGFloat, inspector: Bool) -> Bool {
+        displays >= 2 && width - (inspector ? 0 : DS.Width.inspector + DS.Space.gutter) >= 600
     }
 
-    /// Roughly how many tiles fit in a row, for ↑/↓.
-    static func columns(_ windowWidth: CGFloat, inspector: Bool) -> Int {
-        let content = windowWidth - DS.Width.sidebar - (inspector ? DS.Width.inspector + DS.Space.gutter : 0)
-            - DS.Space.gutter - 2 * DS.Space.xl - 2 * DS.Space.l
-        return max(1, Int((content + DS.Space.gutter) / (tileWidth + DS.Space.gutter)))
+    /// The workspace that the eye finds in this direction. Left and right go on in the page's order at the end of a row.
+    static func neighbour(of current: String, dx: Int, dy: Int, frames: [String: CGRect], order: [String]) -> String? {
+        guard let from = frames[current] else { return nil }
+        let others = frames.filter { $0.key != current && order.contains($0.key) }
+        func isBeside(_ frame: CGRect) -> Bool { min(frame.maxY, from.maxY) - max(frame.minY, from.minY) > min(frame.height, from.height) / 2 }
+        if dx != 0 {
+            let row = others.filter { isBeside($0.value) && ($0.value.midX - from.midX) * CGFloat(dx) > 0 }
+            return row.min { abs($0.value.midX - from.midX) < abs($1.value.midX - from.midX) }?.key ?? step(order, from: current, by: dx)
+        }
+        let beyond = others.filter { !isBeside($0.value) && ($0.value.midY - from.midY) * CGFloat(dy) > 0 }
+        func distance(_ frame: CGRect) -> CGFloat { dy > 0 ? frame.minY - from.maxY : from.minY - frame.maxY }
+        // Tiles under each other go before a nearer one at the side, such as the card of the other display
+        func aside(_ frame: CGRect) -> CGFloat { max(0, max(frame.minX - from.maxX, from.minX - frame.maxX)) }
+        let under = beyond.filter { aside($0.value) == 0 }
+        return (under.isEmpty ? beyond : under).min { a, b in
+            let (near, far) = (distance(a.value), distance(b.value))
+            return abs(near - far) > 1 ? near < far : abs(a.value.midX - from.midX) < abs(b.value.midX - from.midX)
+        }?.key
     }
 
     /// Which workspaces show as tiles on a display, and which go in its Empty row. Focused and shown
@@ -361,6 +387,13 @@ extension View {
         }
     }
 
+    /// Where it is, for the arrow keys and for scrolling to it.
+    fileprivate func onTheMap(_ name: String, _ state: WindowState) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspacesPage.map)) } action: { state.places[name] = $0 }
+            .onDisappear { state.places[name] = nil }
+            .id(name)
+    }
+
     /// Click selects (opening the Inspector); double-click goes to the workspace.
     fileprivate func workspaceClicks(_ name: String, model: AppModel) -> some View {
         onTapGesture(count: 2) { model.perform(.select(name)) }
@@ -438,7 +471,7 @@ private struct WorkspaceTileView: View {
             .accessibilityLabel(accessibilityText)
             .accessibilityAddTraits(traits)
             .accessibilityAction { model.perform(.select(space.name)) }
-            .id(space.name)
+            .onTheMap(space.name, state)
     }
 
     private var tileContent: some View {
@@ -527,6 +560,7 @@ private struct EmptyPill: View {
             .workspaceClicks(name, model: model)
             .windowWorkspaceDrag(name, state: state)
             .contextMenu { WorkspaceContextMenu(model: model, state: state, workspace: name) }
+            .onTheMap(name, state)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { model.perform(.select(name)) }
     }

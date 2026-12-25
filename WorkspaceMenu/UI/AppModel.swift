@@ -49,6 +49,10 @@ struct ScreenSnapshot: Equatable {
     let name: String
     let frame: CGRect
     let builtIn: Bool
+    /// The most a status item can get in this menu bar: what is right of the notch. Without a notch this is a guess, the right half:
+    /// it can get more while the app in front has few menus. The other status items take some of it as well.
+    var menuBarRoom: CGFloat { besideNotch ?? frame.width / 2 }
+    var besideNotch: CGFloat?
 }
 
 // MARK: - Pinning [R3]
@@ -209,6 +213,9 @@ final class AppModel: ObservableObject {
     @Published var refusedApps: [String] = []
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
+    /// The same for trackpad gestures, and that macOS doesn't let WorkspaceMenu listen for them.
+    @Published var trackpadActive = false
+    @Published var trackpadRefused = false
 
     @Published var stripMayBeHidden = false
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
@@ -298,6 +305,10 @@ final class AppModel: ObservableObject {
     var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
     /// Tells the engine.
     var switchStyleChanged: (SwitchStyle?) -> Void = { _ in }
+    var pointerStaysChanged: (Bool) -> Void = { _ in }
+    /// The configuration in use moves the pointer with the focus. Only then is there something to choose.
+    var pointerFollowsFocus: () -> Bool = { false }
+    var wallpaperClick: WallpaperClickSwitch = SystemWallpaperClick()
     /// The connected screens. Replaced in tests.
     var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
 
@@ -347,11 +358,21 @@ final class AppModel: ObservableObject {
         NSScreen.screens.enumerated().map { index, screen in
             let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             return ScreenSnapshot(number: number, index: index, name: screen.localizedName, frame: screen.frame,
-                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0)
+                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0,
+                                  besideNotch: screen.auxiliaryTopRightArea?.width)
         }
     }
 
     // MARK: Derived state
+
+    /// Why the strip can't be seen on some display, or not always, in words, or nil. It only says so: the strip never gets narrower by itself.
+    func stripTooWide(_ width: CGFloat) -> String? {
+        let small = screens().filter { $0.menuBarRoom < width }
+        if small.isEmpty { return nil }
+        return L.stripTooWide(Int(width.rounded(.up)), room: Int(small.compactMap(\.besideNotch).min() ?? 0),
+                              besideNotch: small.filter { $0.besideNotch != nil }.map(\.name), elsewhere: small.filter { $0.besideNotch == nil }.map(\.name))
+    }
+    var stripTooWide: String? { stripTooWide(MenuBarStrip(content: MenuBarStrip.content(self), appearance: NSAppearance.currentDrawing(), icons: icons).width) }
 
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }
@@ -1245,7 +1266,13 @@ final class AppModel: ObservableObject {
     var catalogue: ShortcutCatalogue {
         ShortcutCatalogue(bindings: config.config.bindings, otherModes: config.config.otherModes, notes: config.config.notes,
                           app: availableShortcuts, actions: ShortcutCatalogue.actions(integrated: integrated, workspaces: config.workspaces),
-                          unified: unified)
+                          layouts: layoutChoices, unified: unified)
+    }
+
+    /// Every layout by name, as the panel lists them.
+    private var layoutChoices: [(id: String, title: String)] {
+        guard integrated, let modes else { return [] }
+        return (LayoutFamily.allCases.map(\.id) + LayoutFamily.moreIds(modes.layouts)).map { ($0, modes.keptLayoutTitle($0)) }
     }
 
     /// Whether holding the chosen modifier would show anything, for lines that teach it. Watching the modifiers needs
@@ -1335,7 +1362,7 @@ final class AppModel: ObservableObject {
         hotkeys.reserved = { [weak self] in
             MainActor.assumeIsolated { self?.config.config.bindings.keys.compactMap(Shortcut.init(aerospace:)) ?? [] }
         }
-        config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.hotkeys.refresh() }
         }.store(in: &observers)
     }
@@ -1410,9 +1437,8 @@ final class AppModel: ObservableObject {
 
     /// As `changeMouse`.
     private func changeTrackpad(_ summary: String, _ change: (inout TrackpadBindings) -> Void) {
-        var bindings = trackpadBindings
-        change(&bindings)
-        guard bindings != trackpadBindings else { return }
+        let bindings = Self.changed(trackpadBindings, stored: customTrackpad, isOff: trackpadMode == .off, change)
+        guard let bindings else { return }
         let previous = (trackpadMode, customTrackpad)
         if bindings.mode == .custom { customTrackpad = bindings }
         trackpadMode = bindings.mode
@@ -1444,12 +1470,25 @@ final class AppModel: ObservableObject {
         changeMouse(tr("Removed: \(trigger.title)", "已移除：\(trigger.title)")) { $0.remove(trigger) }
     }
 
+    /// What a change leads to while a preset is selected: Custom, with everything that was set up there before. `Off` is only a pause
+    /// for it. Another preset goes before, and what it doesn't show stays. Nil if nothing changes.
+    static func changed<Bindings: CustomBindings>(_ shown: Bindings, stored: Bindings, isOff: Bool, _ change: (inout Bindings) -> Void) -> Bindings? {
+        var result = shown
+        change(&result)
+        guard result != shown else { return nil }
+        // A stored preset means that nobody has set anything up yet
+        guard stored.isCustom, shown != stored else { return result }
+        result = isOff ? stored : shown
+        if !isOff { result.addHidden(from: stored) }
+        change(&result)
+        return result
+    }
+
     /// Starts from what the buttons do now. Choices that equal a preset select that preset; anything else is Custom.
     /// One Undo restores both.
     private func changeMouse(_ summary: String, _ change: (inout MouseButtonBindings) -> Void) {
-        var bindings = mouseBindings
-        change(&bindings)
-        guard bindings != mouseBindings else { return }
+        let bindings = Self.changed(mouseBindings, stored: customMouseButtons, isOff: mouseSideButtons == .off, change)
+        guard let bindings else { return }
         let previous = (mouseSideButtons, customMouseButtons)
         if bindings.mode == .custom { customMouseButtons = bindings }
         mouseSideButtons = bindings.mode
@@ -1514,6 +1553,27 @@ final class AppModel: ObservableObject {
         switchStyleChanged(style)
     }
 
+    static let pointerStaysKey = "workspaceMenu.pointerStaysOnSwitch"
+    var pointerStaysOnSwitch: Bool { defaults.object(forKey: Self.pointerStaysKey) as? Bool ?? true }
+
+    func setPointerStaysOnSwitch(_ stays: Bool) {
+        guard pointerStaysOnSwitch != stays else { return }
+        objectWillChange.send()
+        defaults.set(stays, forKey: Self.pointerStaysKey)
+        pointerStaysChanged(stays)
+        feedback.post(L.settingNow(L.pointerStays, L.onOff(stays)), symbol: "cursorarrow", kind: .success,
+                      undo: { [weak self] in self?.setPointerStaysOnSwitch(!stays) })
+    }
+
+    /// A setting of macOS, and only the user changes it.
+    func setWallpaperClick(_ on: Bool) {
+        guard wallpaperClick.isOn != on else { return }
+        objectWillChange.send()
+        wallpaperClick.set(on)
+        feedback.post(L.settingNow(L.wallpaperClick, L.onOff(on)), symbol: "menubar.dock.rectangle", kind: .success,
+                      undo: { [weak self] in self?.setWallpaperClick(!on) })
+    }
+
     private func applyLanguage(_ value: AppLanguage) {
         value.save(defaults)
         AppLanguage.current = value
@@ -1551,7 +1611,8 @@ final class AppModel: ObservableObject {
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
                              mouseBindings: activeMouseBindings, mouseSummary: activeMouseBindings.summary(catalogue),
-                             trackpad: trackpadMode == .off ? nil : activeTrackpad.report, unified: unified)
+                             trackpad: trackpadMode == .off ? nil : activeTrackpad.report, trackpadSummary: activeTrackpad.summary(catalogue),
+                             trackpadActive: trackpadActive, trackpadRefused: trackpadRefused, unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.
@@ -1569,6 +1630,7 @@ final class AppModel: ObservableObject {
         case .openGuide: return .openURL(ArrangementWarning.guide)
         case .openGeneral: return .showWindow(.general)
         case .openShortcuts: return .showWindow(.shortcuts)
+        case .openInputMonitoring: return TrackpadSettings.listening.map(AppAction.openURL)
         case .bringWindowsBack: return nil // The page does it: it ends the app
         }
     }

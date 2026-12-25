@@ -492,7 +492,8 @@ private func testMouseSideButtons() {
 }
 
 do {
-    if CommandLine.arguments.count > 1 {
+    // `-AppleLanguages (en)` chooses the language of the interface, see scripts/test.sh
+    if CommandLine.arguments.count > 1, CommandLine.arguments[1] != "-AppleLanguages" {
         try mockCLI(Array(CommandLine.arguments.dropFirst()))
     } else {
         // The unified window mode is on by default. Most tests cover the three behaviours, which stay available
@@ -544,6 +545,7 @@ do {
                 try await testReviewFixes()
                 try await testUsabilityFixes()
                 try await testConfigReadOffMain()
+                try await testKeyMapping()
             } catch {
                 fail("Unexpected test error: \(error)")
             }
@@ -554,6 +556,10 @@ do {
             testHoldShortcuts()
             testCommandNames()
             await testMouseGestures()
+            testTrackpadSwipes()
+            testTrackpadChance()
+            await testTrackpadGestures()
+            testTrackpadSettings()
             testMainWindow()
             await testSnapAndFixes()
             await testWindowPlaces()

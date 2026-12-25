@@ -665,7 +665,10 @@ struct FocusBenchTest {
         await bench.pass(300)
         #expect(globalFocus.workspace.name == "5" && bench.mac.isDesktop, "\(bench.log.text)")
         if isInSettings { bench.mac.openSettings() }
+        // The answer takes real time, as on a busy Mac, and none of the bench's
+        PointerLookup.shared.look = { _, tell in DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { tell(true) } }
         unsafe mouseForTests = (false, end)
+        if !isInSettings { try await bench.until("the window has the keyboard") { bench.mac.front === there } }
         await bench.pass(200)
         try await bench.settle()
         #expect((bench.mac.front === there) == !isInSettings, "\(bench.log.text)")
@@ -721,6 +724,52 @@ struct FocusBenchTest {
         closing.benchApp.answers = .after(1)
         try await bench.settle()
         try await bench.finish()
+    }
+
+    /// tabs-1: something without a workspace has the keyboard, for example Quick Look, a quick terminal, or our own settings. That is what the
+    /// person sees in front, so it closes, or nothing does.
+    @Test(arguments: ["popup", "stubborn popup", "settings", "our question", "another app"]) func closeTakesNothingThatIsBehind(_ what: String) async throws {
+        let bench = try await bench(["1"])
+        let beside = bench.window("beside", on: "1")
+        bench.click(beside)
+        try await bench.settle()
+        await bench.pass(1500)
+        var popup: BenchWindow?, closed = 0
+        switch what {
+            case "settings": FocusOwner.shared.ownWindow = { .init { closed += 1 } }
+            case "our question": FocusOwner.shared.ownWindow = { .init() }
+            case "another app": FocusOwner.shared.appInFront = { 4711 }
+            default:
+                popup = bench.open("popup", popup: true)
+                popup!.refusesToClose = what != "popup"
+                try await bench.settle()
+                #expect(popup!.parent is MacosPopupWindowsContainer && bench.mac.front === popup)
+        }
+        for _ in 1 ... 2 {
+            bench.command("close")
+            await bench.pass(300)
+            #expect(!beside.isClosed && !bench.windows[0].isClosed, "\(bench.log.text)")
+            if what == "popup" { break } // The next one is meant for the window behind it
+        }
+        #expect(closed == (what == "settings" ? 2 : 0) && (popup?.isClosed ?? false) == (what == "popup"))
+        if what == "popup" {
+            bench.click(beside)
+            await bench.pass(1500)
+            bench.command("close")
+            await bench.pass(300)
+            #expect(beside.isClosed && !bench.windows[0].isClosed)
+        }
+    }
+
+    /// The window that a command has just asked for hasn't come yet. It is the one that is meant.
+    @Test func closeRightAfterTheSwitchTakesTheNewWindow() async throws {
+        let bench = try await bench(["2", "1"])
+        bench.windows[0].benchApp.answers = .after(30)
+        bench.command("workspace 2")
+        await bench.pass(5)
+        bench.command("close")
+        await bench.pass(1500)
+        #expect(bench.windows[0].isClosed && !bench.windows[1].isClosed, "\(bench.log.text)")
     }
 
     /// The question stays open, and the user goes on without an answer.
@@ -1311,6 +1360,37 @@ struct FocusBenchTest {
         mouseMoved(to: middle(beside)) { _ in true }
         try await bench.settle()
         #expect(globalFocus.windowOrNil === beside && bench.mac.front === beside, "\(bench.log.text)")
+        try await bench.finish()
+    }
+
+    /// mouse-3: keys that a button presses, such as the global shortcut of an app. What they call is followed.
+    @Test func anAppThatAButtonsKeysCallIsFollowed() async throws {
+        for (isTold, isCommand, end) in [(true, false, "5"), (true, true, "5"), (false, false, "3")] {
+            for pause in [0, 30, 300] {
+                let bench = try await bench(["5", "3", "1"])
+                bench.app("w3").comesToFrontAfter = 60
+                bench.command("workspace 3")
+                await bench.pass(pause)
+                if isTold { workspaceMenuPressesKeys(isCommand: isCommand) }
+                bench.mac.bringToFrontForTests(bench.windows[0])
+                try await bench.settle()
+                expectEnd(end, bench, "told \(isTold), ⌘ \(isCommand), \(pause) ms after the switch")
+                try await bench.finish()
+            }
+        }
+    }
+
+    /// But after ⌘W and ⌘H macOS picks the next app, and the user has not.
+    @Test(arguments: ["w", "h"], [5, 80]) func whatFollowsAButtonsCloseOrHideIsNotChosen(_ key: String, _ gap: Int) async throws {
+        let bench = try await bench(["2", "1"])
+        bench.refresh()
+        try await bench.settle()
+        workspaceMenuPressesKeys(isCommand: true)
+        if key == "w" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
+        await bench.pass(gap)
+        bench.mac.bringToFrontForTests(bench.windows[0])
+        try await bench.settle()
+        #expect(globalFocus.workspace.name == "1", "\(bench.log.text)")
         try await bench.finish()
     }
 

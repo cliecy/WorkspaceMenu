@@ -1164,6 +1164,7 @@ final class PassBench {
             list: server.source,
             writer: { ($0 as? BenchWindow)?.benchApp.writer },
             writers: { [unowned self] in apps.map(\.writer) },
+            strayWriter: { [unowned self] _, pid in apps.first { $0.pid == pid }?.writer },
             askSize: { window, answer in
                 guard let window = window as? BenchWindow else { return answer(nil) }
                 window.benchApp.send(RunLoopJob(.nonCancellable)) { _ in answer(window.benchApp.reply(orElse: nil) { window.isClosed ? nil : window.place.end.size }) }
@@ -1350,9 +1351,9 @@ final class PassBench {
     // MARK: What the engine does
 
     @discardableResult
-    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false,
+    func session(_ what: String, _ event: RefreshSessionEvent = .hotkeyBinding, picksWorkspace: WorkspacePick? = nil, picksFocus: Bool = false, closes: Bool = false,
                  _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
-        start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, body: body) }
+        start(what) { try await runLightSession(event, .forceRun, picksWorkspace: picksWorkspace, picksFocus: picksFocus, closes: closes, body: body) }
     }
 
     private func start(_ what: String, _ body: @escaping @MainActor () async throws -> Void) -> BenchSession {
@@ -1389,7 +1390,7 @@ final class PassBench {
         let number = wishes
         let command = parseCommand(raw).cmdOrDie
         FocusOwner.shared.usedShortcut()
-        return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { [self] in
+        return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus, closes: command.closes) { [self] in
             log.add(.runs(raw))
             let clicked = wish?.window, place = clicked?.nodeWorkspace
             let places = Dictionary(uniqueKeysWithValues: windows.map { (ObjectIdentifier($0), $0.nodeWorkspace) })
@@ -1928,6 +1929,6 @@ extension SwitchDriver.Outside {
     /// No apps and no screen.
     @MainActor static let none = SwitchDriver.Outside(
         list: WindowListSource(onScreen: { nil }, only: { _ in nil }, displays: { [] }, now: { EngineTime.current.now() }),
-        writer: { _ in nil }, writers: { [] }, askSize: { _, answer in answer(nil) },
+        writer: { _ in nil }, writers: { [] }, strayWriter: { _, _ in nil }, askSize: { _, answer in answer(nil) },
     )
 }

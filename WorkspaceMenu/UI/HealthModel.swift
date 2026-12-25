@@ -12,7 +12,7 @@ enum HealthStatus: Equatable {
 /// The one action a health row offers. The app model maps each to an AppAction.
 enum HealthFix: Equatable {
     case openAccessibility, restart, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
-    case openDisplays, openGuide, openGeneral, openShortcuts
+    case openDisplays, openGuide, openGeneral, openShortcuts, openInputMonitoring
     /// Quits, and starts the app once more only to bring windows back (StuckWindows).
     case bringWindowsBack
 }
@@ -64,6 +64,11 @@ struct HealthContext {
     var mouseSummary = ""
     /// Nil while the trackpad gestures are off.
     var trackpad: String?
+    /// The same in words, nil if no gesture does anything.
+    var trackpadSummary: String?
+    var trackpadActive = false
+    /// macOS doesn't let WorkspaceMenu listen.
+    var trackpadRefused = false
     var unified = false
 }
 
@@ -189,6 +194,7 @@ final class HealthModel: ObservableObject {
         }
 
         rows.append(Self.mouseCheck(context))
+        rows.append(Self.trackpadCheck(context))
         return rows
     }
 
@@ -290,6 +296,23 @@ final class HealthModel: ObservableObject {
         }
     }
 
+    nonisolated static func trackpadCheck(_ context: HealthContext) -> HealthCheck {
+        func row(_ status: HealthStatus, _ detail: String, _ fix: HealthFix = .openShortcuts, _ fixTitle: String = tr("Settings…", "设置…")) -> HealthCheck {
+            HealthCheck(id: "trackpad", status: status, title: tr("Trackpad gestures", "触控板手势"), detail: detail, fix: fix, fixTitle: fixTitle)
+        }
+        guard context.trackpad != nil, let summary = context.trackpadSummary else { return row(.idle, tr("Off", "已关闭")) }
+        if !context.accessibility {
+            return row(context.integrated ? .idle : .warn,
+                       context.accessProblem == .notAllowed ? tr("Needs \(L.permission) permission to notice gestures.", "需要\(L.permission)权限才能识别手势。")
+                           : L.accessSentence(context.accessProblem), accessFix(context).fix, accessFix(context).title)
+        }
+        if context.trackpadRefused { return row(.warn, TrackpadCard.refused, .openInputMonitoring, TrackpadCard.listeningTitle) }
+        if context.engine != .running {
+            return row(.idle, tr("Paused: gestures do nothing while tiling is paused or offline.", "已暂停：平铺暂停或未连接时，手势不起作用。"))
+        }
+        return context.trackpadActive ? row(.ok, summary) : row(.info, tr("Starting…", "正在启动…"))
+    }
+
     private func configCheck(_ context: HealthContext) -> HealthCheck {
         let title = tr("Config file", "配置文件")
         switch context.config {
@@ -374,6 +397,7 @@ final class HealthModel: ObservableObject {
             case "refused": summary = "Apps that refuse: \(context.refusedApps.count)"
             case "engine": summary = "Tiling engine: \(engine), \(connection)"
             case "mouse": summary = "Mouse side buttons: \(mouse), tap active: \(context.mouseButtonsActive)"
+            case "trackpad": summary = "Trackpad gestures: \(context.trackpad ?? "off"), tap active: \(context.trackpadActive), refused: \(context.trackpadRefused)"
             case "config": summary = "Config file: \(config)" + (context.configChangedOutside ? " (external changes)" : "")
             case "arrangement": summary = "Display arrangement: " + (check.status.isIssue ? "check display corners" : "clear")
             case "stageManager":

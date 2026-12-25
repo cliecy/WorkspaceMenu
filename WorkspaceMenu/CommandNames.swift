@@ -166,10 +166,10 @@ enum CommandName {
 extension TOMLDocument {
     /// The comment that names one binding: at the end of its own line, or on the line above when it belongs to that
     /// binding alone. The scanner found where the value ends, so a `#` inside a quoted command is never a comment.
-    func note(for entry: Entry) -> String? {
+    func note(for entry: Entry, keys: KeyNotation) -> String? {
         let key = entry.key.last ?? ""
         let tail = String(decoding: bytes[entry.valueEnd..<entry.lineEnd], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if tail.hasPrefix("#"), let note = BindingNote(tail, key: key) {
+        if tail.hasPrefix("#"), let note = BindingNote(tail, key: key, keys: keys) {
             // On its own line it is about this binding, even when it starts with another key (what the key stands for).
             let text = note.isOther ? note.full : note.text
             if !text.isEmpty { return text }
@@ -181,7 +181,7 @@ extension TOMLDocument {
         var lines = String(decoding: bytes[before..<entry.lineStart], as: UTF8.self).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         if lines.last == "" { lines.removeLast() } // After the last newline
-        let notes = lines.reversed().prefix { $0.hasPrefix("#") }.reversed().filter { !BindingNote.isHeading($0) }.compactMap { BindingNote($0, key: key) }
+        let notes = lines.reversed().prefix { $0.hasPrefix("#") }.reversed().filter { !BindingNote.isHeading($0) }.compactMap { BindingNote($0, key: key, keys: keys) }
         if let own = notes.last(where: \.isOwn), !own.text.isEmpty { return own.text }
         // Another binding on the very next line: the comment may be about all of them.
         guard !entries.contains(where: { $0.lineStart == entry.lineEnd }) else { return nil }
@@ -199,7 +199,7 @@ struct BindingNote: Equatable {
     var isOther = false
 
     /// nil for a binding that was commented out.
-    init?(_ comment: String, key notation: String) {
+    init?(_ comment: String, key notation: String, keys: KeyNotation) {
         full = comment.drop { $0 == "#" }.trimmingCharacters(in: .whitespacesAndNewlines)
         text = full
         if text.range(of: #"^["']?[A-Za-z0-9_-]+["']?\s*=\s*['"\[]"#, options: .regularExpression) != nil { return nil }
@@ -209,7 +209,7 @@ struct BindingNote: Equatable {
         let named = (Self.modifiers(String(text[modifiers])), text[key].lowercased())
         let parts = notation.lowercased().split(separator: "-").map(String.init)
         let own = (Self.modifiers(parts.dropLast().joined(separator: "+")), parts.last ?? "")
-        let label = Shortcut(aerospace: notation)?.keyDisplay.lowercased()
+        let label = Shortcut(aerospace: notation, keys: keys)?.keyDisplay.lowercased()
         isOwn = named.0 == own.0 && (named.1 == own.1 || named.1 == label)
         // Names such as "Enter" or 空格 have too many spellings to say they are another key.
         isOther = !isOwn && (named.0 != own.0 || (named.1.count == 1 && own.1.count == 1))

@@ -286,6 +286,16 @@ enum Ax {
         key: kAXWindowsAttribute,
         getter: { ($0 as? NSArray)?.compactMap { windowOrNil($0, orElse: kCGNullWindowID) }.map { ($0.windowId, $0.ax.cast) } ?? [] },
     )
+    // WorkspaceMenu
+    static let childrenAttr = ReadableAttrImpl<[AXUIElement]>(
+        key: kAXChildrenAttribute,
+        getter: { ($0 as? NSArray)?.compactMap { CFGetTypeID($0 as CFTypeRef) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil } ?? [] },
+    )
+    /// How many tabs a tab bar has. Anything else has no such attribute.
+    static let tabsAttr = ReadableAttrImpl<Int>(
+        key: kAXTabsAttribute,
+        getter: { ($0 as? NSArray)?.count },
+    )
     static let focusedWindowAttr = ReadableAttrImpl<WindowIdAndAxUiElementMock>(
         key: kAXFocusedWindowAttribute,
         getter: { windowOrNil($0) },
@@ -321,7 +331,7 @@ enum Ax {
 let kAXAeroSynthetic = "Aero.synthetic"
 
 private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
-    if isUnitTest {
+    if isUnitTest, CFGetTypeID(a) != AXUIElementGetTypeID() { // WorkspaceMenu: a real one is never a mock
         if let str = a as? String, let commaIndex = str.firstIndex(of: ",") {
             let windowId = UInt32.init(String(str.prefix(upTo: commaIndex)).removePrefix("AXUIElement(windowId_native="))
             if let windowId {

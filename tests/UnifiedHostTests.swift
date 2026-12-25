@@ -104,7 +104,7 @@ private func testModeActions() async {
         for action in StripAction.allCases {
             checkHost(ModeAction.parse(command: "arrange", action: action.rawValue) == .strip(action), "arrange \(action.rawValue)")
             checkHost(LayoutSpec.reserved.contains(action.rawValue), "\(action.rawValue) can't be a custom layout id")
-            checkHost(!ModeAction.bindable.contains(.strip(action)), "\(action.rawValue) isn't offered before scrolling is")
+            checkHost(ModeAction.bindable.contains(.strip(action)), "\(action.rawValue) can have a shortcut, a button or a gesture")
         }
         result = await modes.handle(command: "arrange", action: "width-next", workspace: "3")
         checkHost(!result.ok && engine.stripActions.isEmpty && announced.count == 1, "Elsewhere it says why not")

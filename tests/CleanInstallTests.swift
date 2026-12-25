@@ -271,11 +271,11 @@ private func testStoppedMouseTap(_ middle: CGEvent) async {
     precondition(taps.count == 1 && mouse.isRunning && questions.isEmpty)
     precondition(click(.otherMouseDown) && click(.otherMouseDragged) && click(.otherMouseUp), "A click of ours reaches no app")
 
-    // Stopped while a button is down. It comes up in the app. Whatever else changes meanwhile, nothing turns the listener on.
+    // Stopped while a button is down. If its release is heard after all, it is held back too: no app has seen the press. Whatever else changes meanwhile, nothing turns the listener on.
     for reason in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
         precondition(click(.otherMouseDown))
         taps[0].isEnabled = false
-        precondition(!click(reason) && !click(.otherMouseUp))
+        precondition(!click(reason) && click(.otherMouseUp) && !click(.otherMouseUp))
         sync()
         sync()
         await settle()

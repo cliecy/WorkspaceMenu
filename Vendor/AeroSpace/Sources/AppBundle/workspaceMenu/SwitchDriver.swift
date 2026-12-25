@@ -20,6 +20,8 @@ final class SwitchDriver {
         var writer: @MainActor (Window) -> AppWriter?
         /// All of them, also those of apps without a frame to write.
         var writers: @MainActor () -> [AppWriter]
+        /// For a window that the engine may not have met. Nil: it has nothing to do with its app.
+        var strayWriter: @MainActor (UInt32, Int32) -> AppWriter?
         /// Asks an app for the size of a window, off the main thread, and passes it on.
         var askSize: @MainActor (Window, @escaping @MainActor (CGSize?) -> Void) -> Void
         /// Hears of every frame that is asked for.
@@ -31,6 +33,7 @@ final class SwitchDriver {
             list: .live,
             writer: { ($0.app as? MacApp)?.writer },
             writers: { MacApp.allAppsMap.values.map(\.writer) },
+            strayWriter: { MacApp.allAppsMap[$1]?.strayWriter($0) },
             askSize: { window, answer in
                 Task.startUnstructured { @MainActor in answer(try? await (window.app as? MacApp)?.getAxSize(window.windowId, .nonCancellable)) }
             },
@@ -260,6 +263,37 @@ final class SwitchDriver {
             tell(.wish(translated(plan, known, hasFocus: false)))
         }
         tell(.pause)
+        // A slow app shows its next tab only a while after the one before has closed
+        strayLooks?.cancel()
+        strayLooks = Task.startUnstructured { @MainActor [weak self] in
+            for wait in [0, 300, 700, 1000, 2000] {
+                await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(wait))
+                guard let self, !Task.isCancelled, state.isPaused, !state.hasQuit else { return }
+                bringOutStrays([:])
+            }
+        }
+    }
+
+    private var strayLooks: Task<Void, Never>?
+
+    /// The engine lets go, and only what it knows of has been asked back. A window or tab that has closed a moment ago can have another one
+    /// behind it in the same corner. `asked` are the frames that go before what the owner wants.
+    private func bringOutStrays(_ asked: [UInt32: CGRect]) {
+        if state.isLocked || !(WindowPermission.shared.mayAsk || state.hasQuit) { return }
+        let onScreen = sight.onScreen(), shown = Set(onScreen.map(\.id)), frames = displays.map(\.frame)
+        for window in onScreen where window.layer == 0 && asked[window.id] == nil && WindowPlaces.isStuck(window.frame, screens: frames) {
+            // The owner asks for those itself, as often as it takes. And an app may keep something of its own out there
+            if case .at = state.windows[window.id]?.goal { continue }
+            guard min(window.frame.width, window.frame.height) >= 100, frames.contains(where: { $0.intersects(window.frame) }),
+                  Window.all.first(where: { $0.number == window.id })?.inNativeSpace != true,
+                  let writer = outside.strayWriter(window.id, window.pid) else { continue }
+            // Where the one goes that was in front of it
+            let gone = state.windows.filter { $0.value.app == window.pid && !shown.contains($0.key) }.sorted { $0.key < $1.key }
+            let places = gone.compactMap { id, it in asked[id] ?? { if case .at(let frame) = it.goal { frame } else { nil } }() }
+            let place = places.first { abs($0.width - window.frame.width) <= 3 && abs($0.height - window.frame.height) <= 12 }
+            guard let home = place ?? WindowPlaces.home(ofStuck: window.frame, recorded: nil, on: displays.map { ScreenArea(frame: $0.frame, visible: $0.area) }) else { continue }
+            writer.ask(window.id, WantedFrame(topLeft: Point(x: home.minX, y: home.minY), size: home.size))
+        }
     }
 
     /// Where a command or the host wants a window. The wish that carries it out comes at the end of the command, or at once.
@@ -802,6 +836,7 @@ final class SwitchDriver {
             outside.note(window, wanted)
             outside.writer(window)?.ask(id, wanted)
         }
+        bringOutStrays(frames)
     }
 
     // MARK: - What others ask
