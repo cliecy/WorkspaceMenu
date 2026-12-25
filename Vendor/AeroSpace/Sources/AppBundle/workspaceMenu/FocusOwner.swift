@@ -25,6 +25,14 @@ final class FocusOwner {
     var withdraw = realWithdraw
     static let realActivate: @MainActor (Int32) -> Void = { NSRunningApplication(processIdentifier: $0)?.comeToFront() }
     var activate = realActivate
+    /// macOS refuses `activate()` if the user has done nothing in the app that asks: after a command from the command line, a rule
+    /// or a callback, for example. It doesn't refuse this. Off the main thread, because our own app answers there.
+    static let realInsist: @MainActor (Int32) -> Void = { pid in
+        DispatchQueue.global(qos: .userInteractive).async {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+    var insist = realInsist
 
     func reset() {
         requests = FocusRequests()
@@ -33,6 +41,7 @@ final class FocusOwner {
         refresh = Self.realRefresh
         withdraw = Self.realWithdraw
         activate = Self.realActivate
+        insist = Self.realInsist
     }
 
     // MARK: Asking
@@ -126,6 +135,9 @@ final class FocusOwner {
         }
     }
 
+    /// Another tab shows in its place.
+    func replaced(_ old: OpaqueWindowId, by new: Window) { requests.replaced(old, by: target(new)) }
+
     // MARK: The user
 
     /// Nil is anything that isn't a window of ours, such as the Dock.
@@ -152,6 +164,7 @@ final class FocusOwner {
     private func holdDesktop() {
         guard !serverArgs.isReadOnly, workspaceMenuHoldDesktop?(globalFocus.workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) == true else { return }
         activate(FocusRequests.Target.desktop.pid)
+        insist(FocusRequests.Target.desktop.pid) // There is no second try
     }
 
     private func perform(_ actions: [FocusRequests.Action]) {
@@ -160,7 +173,10 @@ final class FocusOwner {
                 case .withdraw: withdraw()
                 case .activate(let pid): activate(pid)
                 case .send(FocusRequests.Target.desktop.window, _): holdDesktop()
-                case .send(let id, let raise): Window.get(byId: id)?.nativeFocus(raise: raise)
+                case .send(let id, let raise):
+                    guard let window = Window.get(byId: id) else { continue }
+                    window.nativeFocus(raise: raise)
+                    if requests.newest?.isRepeated == true, !serverArgs.isReadOnly { insist(window.app.pid) } // Perhaps macOS has refused the first
                 case .check(let number, let time):
                     Task.startUnstructured { @MainActor in
                         await EngineTime.current.sleep(time)

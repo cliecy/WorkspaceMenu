@@ -389,6 +389,7 @@ private func testControllerRules() async {
     engine.minWidth = 500
     modes.setOverride(.onDemand, for: "7")
     _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
+    for _ in 0 ..< 100 { await Task.yield() } // The windows are at rest, and then their frames are read
     let firstPass = engine.spaces["7"]!.windows
     let applied = engine.applied.count
     _ = await modes.trigger(.applyLayout("columns"), workspace: "7")

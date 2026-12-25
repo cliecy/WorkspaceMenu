@@ -133,15 +133,108 @@ struct AppWriterTest {
         #expect(world.app.frames[1]?.origin == parked.origin)
     }
 
+    /// It is asked for twice at most, because the first time can be too early (`aSizeCutAtTheOldDisplayIsSentAgainAtOnce`).
     @Test func aRefusedSizeIsReportedEachTimeAndLeftToWhoeverAsks() {
         let world = World(flag: false)
         world.app.smallestSize = CGSize(width: 820, height: 0)
         let took = CGRect(x: 3, y: 36, width: 820, height: 942)
         for _ in 0 ..< 3 {
             var number = 0
-            #expect(world.changes { number = world.writer.ask(1, half) } == ["position1", "size1"])
-            #expect(world.news.ends(number) == [.taken(frame: took)])
+            #expect(world.changes { number = world.writer.ask(1, half) } == ["position1", "size1", "size1"])
+            #expect(world.news.of(number) == [.placed, .ended(.taken(frame: took))])
         }
+    }
+
+    // MARK: - From one display to another
+
+    private static let large = CGRect(x: 0, y: 0, width: 1920, height: 1080), builtIn = CGRect(x: 190, y: 1080, width: 1512, height: 982)
+    /// As recorded: right half of the large display.
+    private static let slot = WantedFrame(topLeft: Point(x: 961, y: 33), size: CGSize(width: 955, height: 1043))
+
+    /// The window's old place, and the size it has then.
+    private func twoDisplays(from old: CGRect, cutFor time: Duration, count: UInt32 = 1) -> World {
+        let world = World(flag: true, windows: count, takes: .milliseconds(1))
+        world.app.displays = [Self.large, Self.builtIn]
+        world.app.staysOnOldDisplay = time
+        for window in 1 ... count { world.app.move(window, to: old) }
+        return world
+    }
+
+    /// In sight on the built-in display, or parked in its corner.
+    @Test(arguments: [CGRect(x: 193, y: 1113, width: 1506, height: 942), CGRect(x: 1701, y: 2030, width: 752, height: 942)])
+    func aSizeCutAtTheOldDisplayIsSentAgainAtOnce(_ old: CGRect) {
+        let world = twoDisplays(from: old, cutFor: .milliseconds(3))
+        var number = 0
+        let start = world.clock.now
+        #expect(world.requests { number = world.writer.ask(1, Self.slot) } ==
+            ["on?", "off", "on?", "position1", "on?", "size1", "frame1?", "on?", "size1", "frame1?"])
+        #expect(world.news.of(number) == [.placed, .ended(.taken(frame: rect(Self.slot)))])
+        #expect(world.app.handled.last.map { $0.at - start } == .milliseconds(10)) // No waiting in between
+        // At home on that display a new size needs no second request
+        let left = WantedFrame(topLeft: Point(x: 3, y: 33), size: CGSize(width: 800, height: 1043))
+        #expect(world.changes { world.writer.ask(1, left) } == ["position1", "size1"])
+    }
+
+    /// Still cut the second time: no third request, and the answer says what it really is. The next one gets it right.
+    @Test func aSizeIsNeverSentMoreThanTwice() {
+        let world = twoDisplays(from: CGRect(x: 1701, y: 2030, width: 752, height: 942), cutFor: .milliseconds(30))
+        var number = 0
+        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["off", "position1", "size1", "size1"])
+        #expect(world.news.ends(number) == [.taken(frame: CGRect(x: 961, y: 33, width: 741, height: 1043))])
+        #expect(world.changes { number = world.writer.ask(1, Self.slot) } == ["position1", "size1"])
+        #expect(world.news.ends(number) == [.taken(frame: rect(Self.slot))])
+    }
+
+    /// A switch on one display, sizes unchanged: nobody asks for a size, and nothing is read.
+    @Test func anUnchangedSizeCostsNoRequest() {
+        let world = twoDisplays(from: CGRect(x: 1919, y: 1048, width: 955, height: 1043), cutFor: .milliseconds(3))
+        #expect(world.requests { world.writer.ask(1, WantedFrame(topLeft: Self.slot.topLeft, size: nil)) } == ["on?", "off", "on?", "position1"])
+    }
+
+    /// The second request waits for the other windows' first ones, and a newer frame takes its place.
+    @Test func theSecondRequestIsNoSpecialCaseInTheQueue() {
+        let old = CGRect(x: 1701, y: 2030, width: 752, height: 942)
+        let world = twoDisplays(from: old, cutFor: .milliseconds(5), count: 2)
+        let sent = world.changes {
+            world.writer.ask(1, Self.slot)
+            world.writer.ask(2, Self.slot)
+        }
+        #expect(sent == ["off", "position1", "position2", "size1", "size2", "size1"] || sent == ["off", "position1", "position2", "size1", "size2", "size1", "size2"])
+        #expect(world.app.frames[1] == rect(Self.slot) && world.app.frames[2] == rect(Self.slot))
+
+        let other = twoDisplays(from: old, cutFor: .milliseconds(3)), newer = Box(0)
+        other.app.onRequest = { [app = other.app, writer = other.writer] name in
+            if name == "frame1?", newer.value == 0, app.requests.contains(where: { $0.name == "size1" }) { newer.value = writer.ask(1, corner) }
+        }
+        let first = other.writer.ask(1, Self.slot)
+        other.clock.pass(.milliseconds(200))
+        #expect(other.app.requests.count { $0.name == "size1" } == 1)
+        #expect(other.news.ends(first) == [.replaced] && other.news.ends(newer.value) == [.taken(frame: nil)])
+    }
+
+    /// Quitting right away, or in the middle of the write: before each of its requests.
+    @Test(arguments: 0 ..< 11) func aCutSizeIsMendedWhenQuitting(_ index: Int) {
+        let world = twoDisplays(from: CGRect(x: 1701, y: 2030, width: 752, height: 942), cutFor: .milliseconds(3))
+        let flagAtTheEnd = Box<Bool?>(nil)
+        world.writer.ask(1, Self.slot)
+        world.clock.after(.milliseconds(index)) { [writer = world.writer, app = world.app] in
+            writer.finish(within: .seconds(2)) { flagAtTheEnd.value = app.flag }
+        }
+        world.clock.pass(.seconds(3))
+        #expect(world.app.frames[1] == rect(Self.slot) && flagAtTheEnd.value == true)
+        #expect(world.app.requests.count { $0.name == "size1" } <= 3)
+    }
+
+    /// The app moves a window while it changes its size, right when WorkspaceMenu quits.
+    @Test(arguments: 0 ..< 8) func aWindowThatMovedWithItsSizeIsMendedWhenQuitting(_ index: Int) {
+        let world = World(flag: true, takes: .milliseconds(1)), hasMoved = Box(false)
+        world.app.onRequest = { [app = world.app] in
+            if $0 == "size1", !hasMoved.value { hasMoved.value = true; app.move(1, to: parked.offsetBy(dx: -1508, dy: -950)) }
+        }
+        world.writer.ask(1, half)
+        world.clock.after(.milliseconds(index)) { [writer = world.writer] in writer.finish(within: .seconds(2)) }
+        world.clock.pass(.seconds(3))
+        #expect(hasMoved.value && world.app.frames[1] == rect(half) && world.app.flag)
     }
 
     // MARK: - Answers
@@ -560,6 +653,9 @@ struct AppWriterTest {
             app.flagAfterActivation = { random.chance(50) ? .milliseconds(5 + random.next(76)) : nil }
             app.fault = { _ in random.chance(faults) ? FakeWriterApp.Fault.allCases[random.next(3)] : nil }
             app.onRequest = { _ in if random.chance(switches) { app.switchFlagOn() } }
+            app.displays = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: -100, width: 1920, height: 1080)]
+            app.staysOnOldDisplay = .milliseconds(random.next(40))
+            let elsewhere = WantedFrame(topLeft: Point(x: 1515, y: -64), size: CGSize(width: 955, height: 1000))
             if random.chance(20) { app.smallestSize = CGSize(width: 820, height: 0) }
 
             for _ in 0 ..< random.next(14) + 1 {
@@ -567,7 +663,7 @@ struct AppWriterTest {
                     let window = UInt32(random.next(3) + 1)
                     switch random.next(100) {
                         case ..<62:
-                            let wanted = [corner, home, half, otherHalf][random.next(4)]
+                            let wanted = [corner, home, half, otherHalf, elsewhere][random.next(5)]
                             last[window] = (writer.ask(window, wanted, isFocused: random.chance(30), wantsFrameBefore: random.chance(30)), wanted)
                             numbers.insert(last[window]!.number)
                         case ..<70: numbers.insert(writer.raise(window)); app.activate()
