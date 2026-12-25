@@ -129,7 +129,7 @@ final class SwitchDriver {
     /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
     private func sizeHiddenTiles() {
         if state.isPaused || state.isLocked || state.hasQuit { return }
-        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil {
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.goal == .hidden && window.ask == nil && window.seen != nil && window.opensUntil == nil {
             guard let corner = corners[id], let size = missingSize(id), sizedFor[id] != size else { continue }
             sizedFor[id] = size
             write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false)
@@ -235,7 +235,7 @@ final class SwitchDriver {
         }
 
         let request = FocusOwner.shared.requests.newest.flatMap { $0.state == .waiting ? $0 : nil }
-        tell(.wish(translated(plan, known, hasFocus: isCommand || request != nil)))
+        tell(.wish(translated(plan, known, hasFocus: isCommand || request != nil, isCommand: isCommand)))
         if let request, !request.waitsForFrame { sendFocus() }
     }
 
@@ -270,7 +270,7 @@ final class SwitchDriver {
         later { if $0.isWishDue { $0.wish(isCommand: false) } }
     }
 
-    private func translated(_ plan: FramePlan, _ known: FramePlan.Knowledge, hasFocus: Bool) -> SwitchOwner.Wish {
+    private func translated(_ plan: FramePlan, _ known: FramePlan.Knowledge, hasFocus: Bool, isCommand: Bool = false) -> SwitchOwner.Wish {
         let covered = displaysBehindFullscreen()
         var scenes: [UInt32: SwitchOwner.Scene] = [:]
         for display in plan.displays {
@@ -293,6 +293,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
+            isCommand: isCommand,
         )
     }
 
@@ -609,7 +610,7 @@ final class SwitchDriver {
         if ids.isEmpty { return tell(.looked([:])) }
         // Asked for a size and maybe not there yet
         let resizing = Set(requests.values.flatMap(\.values).map(\.window)).union(answeredAt.filter { now - $0.value < Self.echo }.keys)
-        let parked = state.windows.filter { $0.value.goal == .hidden && $0.value.ask == nil && $0.value.seen != nil }.keys.sorted()
+        let parked = state.windows.filter { $0.value.goal == .hidden && $0.value.ask == nil && $0.value.seen != nil && $0.value.opensUntil == nil }.keys.sorted()
         var reading = sight.look(at: ids, witnesses: parked, resizing: resizing)
         // It may be Mission Control, whose frames must not become a window's own place. The whole list tells
         if reading.seenOrNil?.isProven == false { reading = sight.lookAtAll(and: ids, resizing: resizing) }

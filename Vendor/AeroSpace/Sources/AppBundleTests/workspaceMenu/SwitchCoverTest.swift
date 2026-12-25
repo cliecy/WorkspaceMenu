@@ -693,6 +693,36 @@ struct SwitchCoverTest {
         #expect(mac.blur.log.isEmpty && mac.frames[3] == left && mac.frames[1]?.origin == SlidingMac.corner)
     }
 
+    /// It opens while the pictures are asked for, on their way, or landing. They go, and nothing waits for them.
+    @Test(arguments: ["asked", "up", "changing", "landing"]) func aWindowThatOpensEndsTheSlide(_ phase: String) async throws {
+        let mac = await strip()
+        if phase == "asked" { mac.host.mood = .waits }
+        mac.scroll("1", [1, 2, 3, 4, 5], to: 1)
+        mac.wish(.window(3))
+        if phase == "landing" { await mac.pass(200) } else if phase != "asked" { await mac.pass(10) }
+        if phase == "changing" {
+            mac.host.mood = .waits
+            mac.scroll("1", [1, 2, 3, 4, 5], to: 2)
+            mac.wish(.window(4))
+            await mac.turns()
+        }
+        mac.forget()
+        mac.frames[6] = CGRect(x: 160, y: 390, width: 420, height: 392)
+        mac.scroll("1", [1, 2, 3, 6, 4, 5], to: 2)
+        mac.wish()
+        #expect(mac.log.contains("1 cancel") && mac.log.contains("show 6") && mac.frames[6] == right, "\(mac.log)")
+        mac.host.goOn() // The answer comes too late
+        await mac.pass(300)
+        #expect(!mac.log.contains("hide 6") && !mac.log.contains("1 cover?") && mac.frames[3] == left)
+        #expect(!mac.host.isCovered(1) && mac.state.stages[0].cover == nil)
+        // The next step slides again
+        mac.host.mood = .agrees
+        mac.scroll("1", [1, 2, 3, 6, 4, 5], to: 3)
+        mac.wish(.window(4))
+        await mac.pass(30)
+        #expect(mac.log.contains("1 up") && mac.host.ways(1)[6]?.to == left)
+    }
+
     @Test func aSwitchWhileItScrollsIsASwitch() async throws {
         let mac = await strip()
         mac.scroll("1", [1, 2, 3, 4, 5], to: 1)
@@ -725,15 +755,21 @@ struct SwitchCoverTest {
         mac.forget()
         mac.blur.log = []
         var random = BenchRandom(seed: seed)
-        var steps: [String] = []
+        var steps: [String] = [], columns: [SwitchOwner.WindowId] = [10, 11, 12, 13, 14]
         for _ in 0 ..< 25 {
-            let step = random.pick(["show", "show", "show", "scroll", "scroll", "scroll", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
+            let step = random.pick(["open", "open", "show", "show", "show", "scroll", "scroll", "scroll", "show 2", "show 2", "wait", "go", "refuse", "lift", "pause", "lock", "drag", "standstill"])
             steps.append(step)
             switch step {
                 case "show": mac.show("\(random.number(1 ... 5))")
                 case "scroll":
-                    mac.scroll("1", [10, 11, 12, 13, 14], to: random.number(0 ... 3))
+                    mac.scroll("1", columns, to: random.number(0 ... 3))
                     mac.show(random.number(0 ... 3) == 0 ? mac.visible[1]! : "1")
+                case "open": // In view or not, and with or without the focus
+                    let new = SwitchOwner.WindowId(200 + columns.count)
+                    mac.frames[new] = CGRect(x: 160, y: 390, width: 420, height: 392)
+                    columns.insert(new, at: random.number(0 ... 4))
+                    mac.scroll("1", columns, to: random.number(0 ... 3))
+                    mac.wish(random.number(0 ... 1) == 0 ? mac.layout[mac.visible[1]!]?.keys.min().map { .window($0) } : nil)
                 case "show 2": mac.show("\(random.number(6 ... 9))", on: 2)
                 case "wait": mac.host.mood = .waits
                 case "go": mac.host.mood = .agrees; mac.host.goOn()
