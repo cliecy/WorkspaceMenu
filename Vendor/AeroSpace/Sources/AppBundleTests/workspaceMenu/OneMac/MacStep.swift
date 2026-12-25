@@ -177,7 +177,7 @@ final class MacRun {
     }
 
     private var isStill: Bool {
-        program.waiting.isEmpty && mac.main.openJobs.isEmpty && mac.apps.allSatisfy { $0.openRequests == 0 && $0.thread.openJobs == 0 && $0.activationsUnderWay == 0 }
+        program.waiting.isEmpty && mac.main.openJobs.isEmpty && mac.underWay == 0 && mac.apps.allSatisfy { $0.openRequests == 0 && $0.thread.openJobs == 0 }
             && mac.windows.values.allSatisfy { $0.settles <= mac.clock.now }
     }
 
@@ -240,6 +240,7 @@ final class MacRun {
                 }
                 await mac.pass(30.ms)
                 judge.moves(window.id)
+                if tree.windows[window.id]?.isFloating == true { judge.drops(window.id, on: mac.display(of: window)) }
                 mac.tell("button") { $0.buttonUp() }
             case .open(let number):
                 guard let app = app(number), !app.isHidden, mac.windows.values.count(where: { $0.place != .closed }) < 14 else { break }
@@ -300,7 +301,7 @@ final class MacRun {
                 judge.resumes()
                 mac.main.post("resume") { [program] in await program.resume() }
             case .quit:
-                judge.disturbs()
+                judge.quits()
                 hasQuit = true
                 mac.main.post("quit") { [program] in program.quit() }
             case .movesItself(let number):

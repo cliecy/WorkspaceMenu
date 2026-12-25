@@ -93,8 +93,6 @@ final class FakeApp: AbstractApp, @unchecked Sendable {
     var failures = 0
     /// This many requests to come to the front from now on have no effect.
     var ignoredActivations = 0
-    /// Activations it was asked for that have not brought it to the front yet.
-    fileprivate(set) var activationsUnderWay = 0
 
     private(set) var requests = 0
     /// Its main thread does something else until then.
@@ -134,6 +132,14 @@ final class FakeApp: AbstractApp, @unchecked Sendable {
             case .spiky(let time, let spike, let count): usual = random.number(1 ... count) == 1 ? spike : time
         }
         return usual == 0 ? 0 : usual * random.number(90 ... 110) / 100
+    }
+
+    /// The longest that this many requests take. One of them can be a slow one.
+    func need(_ requests: Int) -> Micro {
+        switch traits.cost {
+            case .steady(let time): requests * time * 11 / 10
+            case .spiky(let time, let spike, _): (requests * time + spike) * 11 / 10
+        }
     }
 
     /// Called on the app's thread, which waits for the answer, but only so long.
@@ -214,7 +220,7 @@ final class FakeApp: AbstractApp, @unchecked Sendable {
 
     fileprivate func isInFrontNow() {
         guard let delay = traits.flagInFront else { return }
-        mac.clock.after(pick(delay)) { [self] in othersSetFlag(true) }
+        mac.later(pick(delay)) { [self] in othersSetFlag(true) }
     }
 
     /// What becomes of a window that is asked for this frame, once everything has come to rest.
@@ -286,7 +292,7 @@ extension FakeApp: WriterApp {
         ask(limit) { [self] in
             if fails() { return .refused }
             flag = value
-            if !value, flagOfOthers, let delay = traits.flagAgainAfter { mac.clock.after(delay) { [self] in othersSetFlag(true) } }
+            if !value, flagOfOthers, let delay = traits.flagAgainAfter { mac.later(delay) { [self] in othersSetFlag(true) } }
             return traits.errsOnFlag ? .refused : .answer(())
         }
     }
@@ -397,7 +403,7 @@ extension FakeMac {
         // The app tells everybody who listens that its window has moved
         if window.isTold { return }
         window.isTold = true
-        clock.after(pick(500 ... 3.ms)) { [self] in
+        later(pick(500 ... 3.ms)) { [self] in
             window.isTold = false
             tell("moved") { $0.moved(window.id) }
         }
@@ -427,16 +433,12 @@ extension FakeMac {
     func activate(_ app: FakeApp) {
         if app.hasEnded { return }
         if app.ignoredActivations > 0 { return app.ignoredActivations -= 1 }
-        app.activationsUnderWay += 1
-        clock.after(app.pick(app.traits.comesAfter)) { [self] in
-            app.activationsUnderWay -= 1
-            comesToFront(app)
-        }
+        later(app.pick(app.traits.comesAfter)) { [self] in comesToFront(app) }
     }
 
     /// No window has the keyboard, only the desktop of this display.
     func activateDesktop(of display: UInt32) {
-        clock.after(pick(0 ... 2.ms)) { [self] in
+        later(pick(0 ... 2.ms)) { [self] in
             leavesSpace(of: display)
             comesToFront(nil)
         }
@@ -466,7 +468,7 @@ extension FakeMac {
 
     private func tellFront() {
         let app = front, delay = pick(500 ... 3.ms) + (app.map { $0.pick($0.traits.tellsAfter) } ?? 0)
-        clock.after(delay) { [self] in tell("front") { $0.cameToFront(app?.pid) } }
+        later(delay) { [self] in tell("front") { $0.cameToFront(app?.pid) } }
     }
 
     // MARK: Windows come and go
@@ -475,7 +477,7 @@ extension FakeMac {
     func open(_ app: FakeApp, _ frame: CGRect) -> FakeWindow {
         let window = makeWindow(app, frame)
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 5.ms)) { [self] in tell("opened") { $0.opened(window.id, app.pid) } }
+        later(pick(1.ms ... 5.ms)) { [self] in tell("opened") { $0.opened(window.id, app.pid) } }
         comesToFront(app, window)
         return window
     }
@@ -490,7 +492,7 @@ extension FakeMac {
     /// macOS slides back to the desktop.
     private func leavesSpace(of display: UInt32) {
         guard let space = spaces[display] else { return }
-        clock.after(300.ms) { [self] in
+        later(300.ms) { [self] in
             guard spaces[display] === space, keyWindow !== space else { return }
             spaces[display] = nil
             watcher?.screenChanged()
@@ -502,7 +504,7 @@ extension FakeMac {
         if app.hasEnded { return }
         for window in app.windows { close(window) }
         app.ends()
-        clock.after(pick(1.ms ... 10.ms)) { [self] in tell("ended") { $0.ended(app.pid) } }
+        later(pick(1.ms ... 10.ms)) { [self] in tell("ended") { $0.ended(app.pid) } }
     }
 
     /// Into the Dock, or into a Space of its own.
@@ -513,7 +515,7 @@ extension FakeMac {
         if place == .fullscreen {
             spaces[display] = window
             watcher?.screenChanged()
-            clock.after(pick(1.ms ... 20.ms)) { [self] in tell("left") { $0.left(window.id, window.app.pid) } }
+            later(pick(1.ms ... 20.ms)) { [self] in tell("left") { $0.left(window.id, window.app.pid) } }
         } else {
             leaves(window) { $0.left(window.id, window.app.pid) }
         }
@@ -526,7 +528,7 @@ extension FakeMac {
         window.place = .desktop
         if let frame { put(window, at: frame) }
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 5.ms)) { [self] in tell("back") { $0.back(window.id, window.app.pid) } }
+        later(pick(1.ms ... 5.ms)) { [self] in tell("back") { $0.back(window.id, window.app.pid) } }
         if !wasFullscreen || front === window.app { comesToFront(window.app, window) }
     }
 
@@ -534,7 +536,7 @@ extension FakeMac {
         if app.isHidden { return }
         app.isHidden = true
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 5.ms)) { [self] in tell("hidden") { $0.hidden(app.pid) } }
+        later(pick(1.ms ... 5.ms)) { [self] in tell("hidden") { $0.hidden(app.pid) } }
         if front === app { picksNext(after: app) }
     }
 
@@ -542,7 +544,7 @@ extension FakeMac {
         guard app.isHidden else { return }
         app.isHidden = false
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 5.ms)) { [self] in tell("unhidden") { $0.unhidden(app.pid) } }
+        later(pick(1.ms ... 5.ms)) { [self] in tell("unhidden") { $0.unhidden(app.pid) } }
         comesToFront(app)
     }
 
@@ -556,7 +558,7 @@ extension FakeMac {
         old.place = .behindTab
         if old.app.mainWindow === old { old.app.mainWindow = new }
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 10.ms)) { [self] in tell("tab") { $0.changedTab(old.id, new.id, old.app.pid) } }
+        later(pick(1.ms ... 10.ms)) { [self] in tell("tab") { $0.changedTab(old.id, new.id, old.app.pid) } }
         return new
     }
 
@@ -566,8 +568,8 @@ extension FakeMac {
         if app.mainWindow === window { app.mainWindow = nil }
         watcher?.screenChanged()
         if hadKeys { watcher?.keysChanged() }
-        clock.after(pick(1.ms ... 5.ms)) { [self] in tell("left", news) }
-        clock.after(pick(2.ms ... 50.ms)) { [self] in
+        later(pick(1.ms ... 5.ms)) { [self] in tell("left", news) }
+        later(pick(2.ms ... 50.ms)) { [self] in
             if app.mainWindow == nil { app.mainWindow = app.windows.first(where: \.isOnScreen) }
             guard hadKeys, front === app else { return }
             if app.mainWindow != nil { return comesToFront(app) }
@@ -577,7 +579,7 @@ extension FakeMac {
 
     /// macOS puts the app of the next window in front, also if that window waits in a corner.
     private func picksNext(after app: FakeApp) {
-        clock.after(pick(2.ms ... 30.ms)) { [self] in
+        later(pick(2.ms ... 30.ms)) { [self] in
             guard front === app else { return }
             guard let next = order.first(where: { $0.app !== app && $0.isOnScreen }) else { return comesToFront(nil) }
             next.app.mainWindow = next

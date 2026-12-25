@@ -8,10 +8,11 @@ enum Question: String, CaseIterable, Comparable {
     case bare = "bare desktop"
     case slides = "a window slides, or is seen in a second place"
     case sizes = "a window changes its size in view"
-    case oldOverNew = "an old window lies over a new one for long"
+    case flashes = "a window that nobody asked for comes into view"
+    case oldOverNew = "an old window still lies over the new ones"
     case oldStays = "an old window stays for more than half a second"
-    case keysLate = "the keys go to another window for more than 200 ms"
-    case keysTaken = "the right window loses the keys again"
+    case keysLate = "the keys come late"
+    case keysTaken = "the right window loses the keys for more than half a second"
     case writes = "more writes than needed"
     case cover = "a cover stays for more than 4.5 s"
     // At rest
@@ -37,7 +38,7 @@ struct Finding: CustomStringConvertible {
     /// When it began.
     let at: Micro
     let what: String
-    /// An app involved hangs, fails, or takes more than 125 ms for one call. What is seen then can't be helped.
+    /// An app involved hangs, fails, or is so slow that nobody can wait for it. What is seen then can't be helped.
     var isExcused = false
     var description: String { "\(at / 1000) ms: \(question.rawValue): \(what)\(isExcused ? " (an app hangs)" : "")" }
 }
@@ -45,6 +46,13 @@ struct Finding: CustomStringConvertible {
 /// Watches the fake screen and the keyboard at every moment, and knows what the person did. It knows nothing of the program
 /// but its tree, which says which window is on which workspace and which one a command chose.
 final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
+    /// What decision3.md allows, on top of what the apps themselves need.
+    private enum Limit {
+        static let keys = 100.ms, over = 100.ms, old = 500.ms
+        /// A look at the window list, and the main thread's own work.
+        static let slack = 60.ms
+    }
+
     private let mac: FakeMac
     private let program: any SwitchUnderTest
     private(set) var findings: [Finding] = []
@@ -54,7 +62,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         (self.mac, self.program) = (mac, program)
         screen = Self.look(at: mac)
         learn()
+        previous = prevFocusedWorkspace?.name
         mac.watcher = self
+        program.willRun = { [unowned self] in willRun($0) }
         program.hasRun = { [unowned self] in hasRun($0) }
         rests()
     }
@@ -79,70 +89,99 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var homes: [UInt32: String] = [:]
     private var shown: [UInt32: String] = [:]
     private var display: [String: UInt32] = [:]
-    private var current = "", previous = ""
+    private var current = ""
+    /// Nil: nobody can say.
+    private var previous: String?
     private var keys = Keys.open
     /// Displays have changed, so the program may have moved whole workspaces.
     private var isRearranged = false
+    /// While it was paused the program followed nobody. Now it begins where macOS is.
+    private var isJustResumed = false
     private var isPaused = false
+
+    private enum Act {
+        case command(String)
+        /// To this window. Nil: something that isn't managed.
+        case goes(UInt32?)
+    }
+
+    /// What the person did, in order. A command has its effect once its body has run, and what they did after it counts more.
+    private var acts: [(act: Act, at: Micro)] = []
     private var lastCommand: Micro = .min / 2
-    private var pressed: [(raw: String, at: Micro)] = []
 
     /// Takes everything as it is.
     @MainActor private func learn() {
         homes = [:]
         display = [:]
         for workspace in Workspace.all {
-            display[workspace.name] = UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId)
+            display[workspace.name] = Self.display(of: workspace)
             for window in workspace.allLeafWindowsRecursive { homes[window.number] = workspace.name }
         }
         shown = Dictionary(globalUnsortedMonitorInfos.map { (UInt32($0.monitorAppKitNsScreenScreensId), $0.visibleWorkspace.name) }) { $1 }
         current = globalFocus.workspace.name
         keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop
         isRearranged = false
+        isJustResumed = false
     }
 
-    private func goes(to workspace: String) {
+    @MainActor private static func display(of workspace: Workspace) -> UInt32 { UInt32(workspace.workspaceMonitorInfo.monitorAppKitNsScreenScreensId) }
+
+    @MainActor private func goes(to workspace: String) {
         if workspace != current { (previous, current) = (current, workspace) }
+        // One that is empty opens where the focus is. The tree knows
+        if let known = Workspace.all.first(where: { $0.name == workspace }) { display[workspace] = Self.display(of: known) }
         if let display = display[workspace] { shown[display] = workspace }
-        noteWorkspace(workspace)
+        piece?.workspaces.insert(workspace)
     }
 
-    private func wants(_ keys: Keys) {
+    private func wants(_ keys: Keys, since: Micro) {
+        let isNew = keys != self.keys
         self.keys = keys
-        wantedSince = mac.clock.now
-        hadKeys = false
+        if isNew || isRight == false {
+            wantedSince = since
+            hadKeys = false
+            takenAt = nil
+        }
         keysChanged()
     }
 
     /// A key of ours goes down.
-    func presses(_ raw: String) {
+    @MainActor func presses(_ raw: String) {
         if isPaused { return }
         begins(isPlain: true)
-        lastCommand = mac.clock.now
-        pressed.append((raw, mac.clock.now))
+        acts.append((.command(raw), mac.clock.now))
         if raw.hasPrefix("list-") { return }
-        // From now on the window before is no longer wanted
+        lastCommand = mac.clock.now
         piece?.commands += 1
-        if !raw.hasPrefix("workspace"), !raw.hasPrefix("focus") { piece?.arranges += 1 }
+        // Some layouts and a maximized window follow the focus
+        let isFocus = raw.hasPrefix("workspace") || raw.hasPrefix("focus")
+        if !isFocus || Workspace.all.contains(where: { $0.allLeafWindowsRecursive.contains(where: \.isFullscreen) }) { piece?.arranges += 1 }
     }
 
-    /// Its body has run, in the order in which the keys were pressed.
+    /// Which window has the focus, if the judge can't say it, is what the engine takes it to be.
+    @MainActor private func willRun(_ raw: String) {
+        guard keys == .open else { return }
+        if isRearranged || isJustResumed { current = globalFocus.workspace.name }
+        if globalFocus.workspace.name == current { keys = globalFocus.windowOrNil.map { .window($0.number) } ?? .desktop }
+    }
+
+    /// The body of a command has run. They run in the order in which the keys were pressed.
     @MainActor private func hasRun(_ raw: String) {
-        guard let command = pressed.first, command.raw == raw else { return }
-        pressed.removeFirst()
+        guard let (act, time) = acts.first, case .command(raw) = act else { return }
+        acts.removeFirst()
         let words = raw.split(separator: " ").map(String.init), window: UInt32? = if case .window(let id) = keys { id } else { nil }
+        var keys = keys
         switch words[0] {
             case "workspace":
                 goes(to: words[1])
                 keys = .some
             case "workspace-back-and-forth":
-                if !previous.isEmpty { goes(to: previous) }
+                goes(to: previous ?? globalFocus.workspace.name)
                 keys = .some
             case "move-node-to-workspace":
                 guard let window, let target = words.last else { break }
                 homes[window] = target
                 piece?.moved.insert(window)
-                if display[target] == nil { display[target] = display[current] }
                 if words.contains("--focus-follows-window") { goes(to: target) } else if target != current { keys = .some }
             case "focus-monitor":
                 if let other = shown.first(where: { $0.value != current })?.value { goes(to: other); keys = .some }
@@ -152,39 +191,56 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 homes[window] = nil
                 piece?.isPlain = false
                 keys = .some
-            case let word where word.hasPrefix("list"): return
             default: break
         }
         let focus = globalFocus
-        if keys == .some { keys = focus.workspace.name == current ? focus.windowOrNil.map { .window($0.number) } ?? .desktop : .open }
-        if focus.workspace.name != current { find(.shown, at: command.at, "after \(raw) the engine is on workspace \(focus.workspace.name), not \(current)") }
-        if !pressed.isEmpty { return } // The next one counts
-        wantedSince = command.at
-        hadKeys = false
-        keysChanged()
+        // They went elsewhere before it could run. Then it may still change windows, but not where they are
+        let isOverruled = acts.contains { if case .goes = $0.act { true } else { false } }
+        if isOverruled {
+            if keys == .some { keys = .open }
+            previous = nil
+        } else {
+            if focus.workspace.name != current { find(.shown, at: time, "after \(raw) the engine is on workspace \(focus.workspace.name), not \(current)") }
+            if keys == .some { keys = focus.workspace.name == current ? focus.windowOrNil.map { .window($0.number) } ?? .desktop : .open }
+        }
+        if acts.isEmpty { return wants(keys, since: time) }
+        self.keys = keys
+        goOn()
+    }
+
+    /// What the person did after a command waits until its body has run.
+    @MainActor private func goOn() {
+        while let (act, time) = acts.first, case .goes(let window) = act {
+            acts.removeFirst()
+            guard let window, let home = homes[window] else { wants(.open, since: time); continue }
+            goes(to: home)
+            wants(.window(window), since: time)
+        }
     }
 
     /// The person clicks this window, or picks its app in the Dock or with Cmd-Tab. Nil: something that isn't managed.
-    func picks(_ window: UInt32?) {
+    @MainActor func picks(_ window: UInt32?) {
         begins(isPlain: true)
-        guard let window, let home = homes[window] else { return wants(.open) }
-        goes(to: home)
-        wants(.window(window))
+        piece?.picks += 1
+        acts.append((.goes(window), mac.clock.now))
+        goOn()
     }
 
     /// An app comes to the front without the person.
-    func comesByItself(_ window: UInt32?) {
-        begins(isPlain: true)
-        // For a second after a command nobody is followed
-        if mac.clock.now - lastCommand < 1000.ms { return keysChanged() }
-        picks(window)
+    @MainActor func comesByItself(_ window: UInt32?) {
+        // For a second after a command only one that is in view already is followed
+        let isShown = window.flatMap { homes[$0] }.map { shown.values.contains($0) } ?? false
+        if isShown || mac.clock.now - lastCommand >= 1000.ms { picks(window) } else { begins(isPlain: true) }
     }
+
+    /// Around a second after a command, it is a matter of milliseconds whether an app that comes by itself is followed.
+    var canSayWhoFollows: Bool { acts.isEmpty && !(800.ms ... 1300.ms).contains(mac.clock.now - lastCommand) }
 
     /// A window opens, or comes back from the Dock.
     func opens(_ window: UInt32) {
         begins(isPlain: false)
         homes[window] = nil
-        wants(.window(window))
+        wants(.window(window), since: mac.clock.now)
     }
 
     /// Windows close, or go to the Dock. The workspace stays.
@@ -196,7 +252,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Their app is hidden.
     func hides(_ windows: [UInt32]) {
         begins(isPlain: false)
-        if case .window(let window) = keys, windows.contains(window) { wants(.open) }
+        if case .window(let window) = keys, windows.contains(window) { wants(.open, since: mac.clock.now) }
     }
 
     /// The person clicks a window that is on its way out. They are somewhere else already.
@@ -211,14 +267,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         piece?.isHard = true
     }
 
-    /// Around a second after a command, it is a matter of milliseconds whether an app that comes by itself is followed.
-    var canSayWhoFollows: Bool { !(800.ms ... 1300.ms).contains(mac.clock.now - lastCommand) }
-
     func changesTab(_ old: UInt32, _ new: UInt32) {
         begins(isPlain: false)
         homes[new] = homes.removeValue(forKey: old)
         places[new] = places.removeValue(forKey: old)
-        if keys == .window(old) { wants(.window(new)) }
+        if keys == .window(old) { wants(.window(new), since: mac.clock.now) }
     }
 
     /// The person drags it, or its app moves it. From now on that is its place.
@@ -226,6 +279,13 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         places[window] = nil
         piece?.moved.insert(window)
+    }
+
+    /// A free window was let go on this display. It belongs to the workspace there.
+    @MainActor func drops(_ window: UInt32, on display: UInt32) {
+        guard let workspace = shown[display], homes[window] != workspace else { return }
+        homes[window] = workspace
+        goes(to: workspace)
     }
 
     func displaysChange() {
@@ -237,8 +297,28 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// Anything else that windows may answer to.
     func disturbs() { begins(isPlain: false) }
 
-    func pauses() { begins(isPlain: false); isPaused = true; pressed = [] }
-    func resumes() { begins(isPlain: false); isPaused = false }
+    func pauses() {
+        begins(isPlain: false)
+        isPaused = true
+        acts = []
+    }
+
+    func resumes() {
+        begins(isPlain: false)
+        isPaused = false
+        isJustResumed = true
+        previous = nil
+        wants(.open, since: mac.clock.now)
+    }
+
+    /// The last thing it does may take a second.
+    func quits() {
+        begins(isPlain: false)
+        acts = []
+        longest = mac.main.longest
+    }
+
+    private var longest: (time: Micro, what: String, at: Micro)?
 
     // MARK: - One piece, from rest to rest
 
@@ -247,16 +327,17 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let since: Micro
         /// Only keys and clicks. Otherwise a hole can be nobody's fault.
         var isPlain: Bool
-        var commands = 0
+        var commands = 0, picks = 0
         /// Commands that change the frames of windows in view.
         var arranges = 0
+        /// Those that were shown, or that somebody asked for.
         var workspaces: Set<String> = []
         var moved: Set<UInt32> = []
         var moments: [(from: Micro, to: Micro, screen: Screen)] = []
         var writes: [UInt32: (positions: Int, sizes: Int, useless: Int)] = [:]
         var isHard = false
         var isClickedLate = false
-        var lastWish: Micro
+        var lastAct: Micro
     }
 
     private var piece: Piece?
@@ -269,39 +350,40 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         let now = mac.clock.now
         if piece == nil {
             screenBefore = screen
-            piece = Piece(since: now, isPlain: isPlain, lastWish: now)
+            piece = Piece(since: now, isPlain: isPlain, lastAct: now)
             piece!.workspaces.formUnion(shown.values)
             screenSince = now
         }
         piece!.isPlain = piece!.isPlain && isPlain
-        piece!.lastWish = now
+        piece!.lastAct = now
         if hardUntilRest || mac.apps.contains(where: isHard) { piece!.isHard = true }
     }
 
-    private func noteWorkspace(_ name: String) { piece?.workspaces.insert(name) }
+    /// Nobody can wait for it.
+    private func isHard(_ app: FakeApp) -> Bool { app.isHung || app.failures > 0 || app.ignoredActivations > 0 || app.need(1) > 140.ms }
 
-    private func isHard(_ app: FakeApp) -> Bool {
-        let cost = switch app.traits.cost {
-            case .steady(let cost): cost
-            case .spiky(_, let spike, _): spike
-        }
-        return app.isHung || app.failures > 0 || cost > 125.ms || app.ignoredActivations > 0
+    /// What the app itself may take until its windows are where they were sent: is the flag on, off with it, and for each
+    /// window a place and a size.
+    private func need(_ app: FakeApp) -> Micro {
+        app.need(2 + 2 * app.windows.count) + app.traits.draws * app.windows.count + app.traits.showsAfter.upperBound
     }
+
+    private func need(_ window: UInt32) -> Micro { mac.windows[window].map { need($0.app) } ?? 0 }
 
     /// Nothing moves, nothing waits.
     @MainActor var isAtRest: Bool {
-        mac.main.openJobs.isEmpty && program.waiting.isEmpty && pressed.isEmpty && !mac.isLocked && !mac.isInMissionControl
-            && mac.windows.values.allSatisfy { $0.settles <= mac.clock.now }
-            && mac.apps.allSatisfy { !$0.isHung && $0.openRequests == 0 && $0.activationsUnderWay == 0 && $0.thread.openJobs == 0 }
+        mac.underWay == 0 && mac.main.openJobs.isEmpty && program.waiting.isEmpty && acts.isEmpty && !mac.isLocked && !mac.isInMissionControl
+            && mac.windows.values.allSatisfy { $0.settles < mac.clock.now }
+            && mac.apps.allSatisfy { !$0.isHung && $0.openRequests == 0 && $0.thread.openJobs == 0 }
     }
 
     /// Between two steps. If everything is at rest, the piece is over.
     @MainActor func looksAround() { if piece != nil, isAtRest { rests() } }
 
     /// Everything is at rest, or at the end of a run should be.
-    @MainActor func rests() {
+    @MainActor private func rests() {
         endMoment()
-        if let piece { judge(piece) }
+        if let piece, piece.isPlain, !isPaused { judge(piece) }
         piece = nil
         hardUntilRest = false
         judgeRest()
@@ -405,11 +487,11 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     func keysChanged() {
-        guard let isRight, !isPaused, pressed.isEmpty else { return }
+        guard let isRight, !isPaused, acts.isEmpty else { return }
         let now = mac.clock.now
         if isRight {
             if !hadKeys { late(until: now) }
-            if let takenAt, now > takenAt, piece?.isClickedLate != true { taken(from: takenAt, to: now) }
+            if let takenAt, now > takenAt { taken(from: takenAt, to: now) }
             hadKeys = true
             takenAt = nil
         } else if hadKeys, takenAt == nil {
@@ -417,14 +499,22 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
-    private func late(until now: Micro) {
-        let time = now - wantedSince
-        if piece?.commands == 1, piece?.isHard == false { times.keys.append(time) }
-        if time > 200.ms { find(.keysLate, at: wantedSince, "\(time / 1000) ms, \(name(keys))", isExcused: piece?.isHard ?? false) }
+    /// What the app may take to come to the front: its window is raised behind everything else it was asked for.
+    private var needForKeys: Micro {
+        guard case .window(let window) = keys, let app = mac.windows[window]?.app else { return 0 }
+        return app.need(2 + 2 * app.windows.count) + app.traits.draws * app.windows.count + app.traits.comesAfter.upperBound
     }
 
-    private func taken(from: Micro, to: Micro?) {
-        find(.keysTaken, at: from, "\(name(keys)), \(to.map { "back after \(($0 - from) / 1000) ms" } ?? "for good")", isExcused: piece?.isHard ?? false)
+    private func late(until now: Micro) {
+        let time = now - wantedSince, limit = Limit.keys + needForKeys
+        if let piece, piece.commands == 1, piece.picks == 0, !piece.isHard { times.keys.append(time) }
+        if time > limit { find(.keysLate, at: wantedSince, "\(name(keys)) after \(time / 1000) ms, and \(limit / 1000) would do", isExcused: piece?.isHard ?? false) }
+    }
+
+    private func taken(from: Micro, to: Micro) {
+        if piece?.isClickedLate == true { return } // The person did that
+        if piece?.isHard == false { times.taken.append(to - from) }
+        if to - from > Limit.old + Limit.slack + needForKeys { find(.keysTaken, at: from, "\(name(keys)), back after \((to - from) / 1000) ms", isExcused: piece?.isHard ?? false) }
     }
 
     private func name(_ keys: Keys) -> String {
@@ -439,18 +529,22 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     // MARK: - Judging a piece
 
     private func judge(_ piece: Piece) {
-        let now = mac.clock.now
-        if !piece.isPlain || isPaused { return }
-        judgeBare(piece)
+        let end = Dictionary(screen.rows.map { ($0.window, $0.frame) }) { $1 }
+        let atStart = Set(screenBefore?.rows.filter { !mac.isOutOfSight($0.frame) }.map(\.window) ?? [])
+        // Windows that were not in view, and now should be
+        let new = end.filter { isWanted($0.key) && !atStart.contains($0.key) && !mac.isOutOfSight($0.value) }
+        judgeBare(piece, isExcused: piece.isHard || new.keys.contains { need($0) > Limit.old })
         judgeTracks(piece)
-        for (window, writes) in piece.writes where writes.useless > 1 + piece.commands {
+        judgeChange(piece, new)
+        for (window, writes) in piece.writes.sorted(by: { $0.key < $1.key }) where writes.useless > 1 + piece.commands + piece.picks {
             find(.writes, at: piece.since, "window \(window): \(writes.positions) positions and \(writes.sizes) sizes, \(writes.useless) of them for nothing", isExcused: piece.isHard)
         }
-        _ = now
     }
 
-    private func judgeBare(_ piece: Piece) {
-        for (display, state) in screen.displays {
+    private func isWanted(_ window: UInt32) -> Bool { homes[window].map { shown.values.contains($0) } ?? false }
+
+    private func judgeBare(_ piece: Piece, isExcused: Bool) {
+        for (display, state) in screen.displays.sorted(by: { $0.key < $1.key }) {
             guard let before = screenBefore?.displays[display], !before.isCovered, !state.isCovered else { continue }
             var must = before.grid & state.grid
             for name in piece.workspaces where self.display[name] == display {
@@ -470,21 +564,21 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if bare.share > worst.share { worst = bare }
             }
             times.bare += total
-            if longest > 2.ms { find(.bare, at: began, "\(longest / 1000) ms, \(worst.share) % of display \(display), \(worst.part)", isExcused: piece.isHard) }
+            if longest > 2.ms { find(.bare, at: began, "\(longest / 1000) ms, \(worst.share) % of display \(display), \(worst.part)", isExcused: isExcused) }
         }
     }
 
     /// Follows every window through the piece: each time it comes into view it has to be at its place at once.
     private func judgeTracks(_ piece: Piece) {
         struct Track { var isInView: Bool; var frame: CGRect; var origins = 0; var sizes = 0; var since: Micro }
-        var tracks: [UInt32: Track] = [:]
-        let end = Dictionary(screen.rows.map { ($0.window, $0.frame) }) { $1 }
-        var firstNew: Micro?, lastNew: Micro?, oldGone: Micro?, overlap = 0, worstOver = (time: 0, old: UInt32(0), new: UInt32(0), at: 0)
-        let atStart = Set(screenBefore?.rows.filter { !mac.isOutOfSight($0.frame) }.map(\.window) ?? [])
-
+        var tracks: [UInt32: Track] = [:], flashes: [UInt32: (since: Micro, time: Micro)] = [:]
         for moment in piece.moments {
             for row in moment.screen.rows where !piece.moved.contains(row.window) {
                 let isInView = !mac.isOutOfSight(row.frame) && !isUnderCover(row.frame, moment.screen)
+                if isInView, let home = homes[row.window], !piece.workspaces.contains(home) {
+                    let known = flashes[row.window]
+                    flashes[row.window] = (known?.since ?? moment.from, (known?.time ?? 0) + moment.to - moment.from)
+                }
                 guard let old = tracks[row.window] else {
                     tracks[row.window] = Track(isInView: isInView, frame: row.frame, since: moment.from)
                     continue
@@ -497,41 +591,52 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 (track.isInView, track.frame, track.since) = (isInView, row.frame, moment.from)
                 tracks[row.window] = track
             }
-            // An old window over a new one that is there already
-            let wanted = moment.screen.rows.filter { row in homes[row.window].map { shown.values.contains($0) } ?? false && end[row.window] == row.frame && !atStart.contains(row.window) }
-            var isOver = false
-            for new in wanted {
-                guard !mac.isOutOfSight(new.frame), let index = moment.screen.rows.firstIndex(where: { $0.window == new.window }) else { continue }
-                firstNew = firstNew ?? moment.from
-                for old in moment.screen.rows[..<index] where homes[old.window].map({ !shown.values.contains($0) }) ?? false {
-                    let part = old.frame.intersection(new.frame)
-                    if part.isNull || part.width <= 20 || part.height <= 20 || mac.isOutOfSight(part) { continue }
-                    isOver = true
-                    if overlap >= worstOver.time { worstOver = (overlap + moment.to - moment.from, old.window, new.window, moment.from) }
-                }
-            }
-            overlap = isOver ? overlap + moment.to - moment.from : 0
-            if !wanted.isEmpty { lastNew = lastNew ?? (wanted.count == wantedAtEnd(end, atStart) ? moment.from : nil) }
-            let old = moment.screen.rows.filter { row in homes[row.window].map { !shown.values.contains($0) } ?? false && !mac.isOutOfSight(row.frame) && !isUnderCover(row.frame, moment.screen) && atStart.contains(row.window) }
-            if !old.isEmpty { oldGone = moment.to }
         }
-
         for (window, track) in tracks.sorted(by: { $0.key < $1.key }) {
-            let isExcused = piece.isHard
-            if track.origins > piece.arranges { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: isExcused) }
-            if track.sizes > piece.arranges { find(.sizes, at: piece.since, "window \(window) with \(track.sizes + 1) sizes", isExcused: isExcused) }
+            if track.origins > piece.arranges { find(.slides, at: piece.since, "window \(window) at \(track.origins + 1) places", isExcused: piece.isHard) }
+            if track.sizes > piece.arranges { find(.sizes, at: piece.since, "window \(window) with \(track.sizes + 1) sizes", isExcused: piece.isHard) }
         }
-        if worstOver.time > 100.ms { find(.oldOverNew, at: worstOver.at, "\(worstOver.time / 1000) ms, window \(worstOver.old) over window \(worstOver.new)", isExcused: piece.isHard) }
-        if let oldGone, oldGone > piece.lastWish + 560.ms { find(.oldStays, at: piece.lastWish, "\((oldGone - piece.lastWish) / 1000) ms", isExcused: piece.isHard) }
-        if piece.commands == 1, !piece.isHard, let firstNew {
-            times.firstNew.append(firstNew - piece.since)
-            if let lastNew { times.lastNew.append(lastNew - firstNew) }
-            if let oldGone { times.oldGone.append(max(0, oldGone - firstNew)) }
+        for (window, flash) in flashes.sorted(by: { $0.key < $1.key }) {
+            find(.flashes, at: flash.since, "window \(window) of workspace \(homes[window] ?? ""), \(flash.time / 1000) ms", isExcused: piece.isHard)
         }
     }
 
-    private func wantedAtEnd(_ end: [UInt32: CGRect], _ atStart: Set<UInt32>) -> Int {
-        end.count { window, _ in homes[window].map { shown.values.contains($0) } ?? false && !atStart.contains(window) }
+    /// From the old windows to the new ones.
+    private func judgeChange(_ piece: Piece, _ new: [UInt32: CGRect]) {
+        var firstNew: Micro?, allNew: Micro?, whole: Micro?, oldGone: Micro?
+        var over = 0, worst = (time: 0, limit: 0, old: UInt32(0), new: UInt32(0)), stays: (window: UInt32, until: Micro, limit: Micro)?
+        for moment in piece.moments {
+            let rows = moment.screen.rows.filter { !mac.isOutOfSight($0.frame) && !isUnderCover($0.frame, moment.screen) }
+            let there = rows.indices.filter { new[rows[$0].window]?.origin == rows[$0].frame.origin }
+            if !there.isEmpty { firstNew = firstNew ?? moment.from }
+            if there.count == new.count { allNew = allNew ?? moment.from } else { (allNew, whole) = (nil, nil) }
+            let old = rows.indices.filter { homes[rows[$0].window] != nil && !isWanted(rows[$0].window) }
+            if !old.isEmpty { oldGone = moment.to }
+            // Anything of it is over a new window
+            var pair: (old: UInt32, new: UInt32)?
+            for index in there {
+                let above = old.first { $0 < index && rows[$0].frame.intersection(rows[index].frame).insetBy(dx: 10, dy: 10).isEmpty == false }
+                if let above { pair = (rows[above].window, rows[index].window); break }
+            }
+            if let pair, there.count == new.count {
+                over += moment.to - moment.from
+                if over > worst.time { worst = (over, Limit.over + need(pair.old), pair.old, pair.new) }
+            } else {
+                over = 0
+            }
+            if pair == nil, there.count == new.count { whole = whole ?? moment.from } else { whole = nil }
+            for index in old {
+                let window = rows[index].window, limit = Limit.old + Limit.slack + need(window)
+                if moment.to > piece.lastAct + limit, moment.to > stays?.until ?? 0 { stays = (window, moment.to, limit) }
+            }
+        }
+        if worst.time > worst.limit { find(.oldOverNew, at: allNew, "window \(worst.old) over window \(worst.new) for \(worst.time / 1000) ms, and \(worst.limit / 1000) would do", isExcused: piece.isHard) }
+        if let stays { find(.oldStays, at: piece.lastAct, "window \(stays.window) for \((stays.until - piece.lastAct) / 1000) ms, and \(stays.limit / 1000) would do", isExcused: piece.isHard) }
+        guard piece.commands == 1, piece.picks == 0, !piece.isHard, let firstNew else { return }
+        times.firstNew.append(firstNew - piece.since)
+        if let allNew { times.lastNew.append(allNew - firstNew) }
+        if let whole { times.whole.append(whole - piece.since) }
+        if let oldGone { times.oldGone.append(max(0, oldGone - firstNew)) }
     }
 
     private func isUnderCover(_ frame: CGRect, _ screen: Screen) -> Bool {
@@ -546,7 +651,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor private func judgeRest() {
         for app in mac.apps where !app.hasEnded && app.flag != app.flagOfOthers { find(.flag, app.name ?? "") }
         if program.hasQuit || isPaused {
-            for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && homes[window.id] != nil && isAway(window) { find(.corner, "window \(window.id)") }
+            for window in mac.windows.values.sorted(by: { $0.id < $1.id }) where window.isOnScreen && homes[window.id] != nil && isAway(window) {
+                find(.corner, "window \(window.id) at \(Self.text(window.shown)), and the program has let go of it")
+            }
             return
         }
         if isRearranged || keys == .open { adopt() }
@@ -556,9 +663,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The person can't have known what the program makes of it. But the workspace they are on stays shown.
     @MainActor private func adopt() {
-        let before = current
+        let before = current, mayBeAnywhere = isJustResumed, why = isRearranged ? ", after the displays changed" : ""
         learn()
-        if current != before { find(.shown, "workspace \(current) has the focus instead of \(before)\(isRearranged ? ", after the displays changed" : "")") }
+        if current != before, !mayBeAnywhere { find(.shown, "workspace \(current) has the focus instead of \(before)\(why)") }
     }
 
     /// Only a sliver of it is left.
@@ -584,7 +691,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             }
             if isAway { find(.corner, "window \(window.id) of workspace \(workspace.name) at \(Self.text(window.shown))"); continue }
             if let slot = slots[window.id] {
-                if window.app.failures == 0, !window.shown.isAbout(window.app.outcome(of: slot, for: window)) { find(.place, "window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(window.app.outcome(of: slot, for: window)))") }
+                let place = window.app.outcome(of: slot, for: window)
+                if !window.shown.isAbout(place) { find(.place, "window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))") }
             } else {
                 if let place = places[window.id], !window.shown.isAbout(place) { find(.place, "free window \(window.id) is at \(Self.text(window.shown)), not \(Self.text(place))") }
                 places[window.id] = window.shown
@@ -603,7 +711,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     }
 
     @MainActor private func judgeFocus() {
-        for (display, name) in shown {
+        for (display, name) in shown.sorted(by: { $0.key < $1.key }) {
             guard let info = globalUnsortedMonitorInfos.first(where: { $0.monitorAppKitNsScreenScreensId == Int(display) }) else { continue }
             if info.visibleWorkspace.name != name { find(.shown, "display \(display) shows \(info.visibleWorkspace.name), not \(name)") }
         }
@@ -616,19 +724,25 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             find(.model, "the engine says window \(focused.number), macOS the desktop")
         }
         if !globalFocus.workspace.isVisible { find(.shown, "workspace \(globalFocus.workspace.name) has the focus and is not shown") }
-        takenAt = nil
         // Later pieces begin from what is, so that one fault is found once
+        let workspace = current
         learn()
+        if current != workspace { previous = nil }
+        takenAt = nil
+        hadKeys = isRight ?? false
     }
 
     /// At the end of a run, long after the last step.
     @MainActor func ends() {
         if !isAtRest {
-            let open = program.waiting + mac.main.openJobs.map { "job \($0)" } + mac.apps.filter { $0.thread.openJobs > 0 }.map { "thread of \($0.name ?? "")" }
+            var open = program.waiting + mac.main.openJobs.map { "job \($0)" } + mac.apps.filter { $0.thread.openJobs > 0 }.map { "thread of \($0.name ?? "")" }
+            if mac.underWay > 0 { open.append("macOS has something to say") }
             find(.waiting, open.isEmpty ? "windows are still moving" : open.joined(separator: ", "))
         }
         rests()
-        if mac.main.longest.time > 100.ms { find(.blocked, at: mac.main.longest.at, "\(mac.main.longest.time / 1000) ms, \(mac.main.longest.what)") }
+        let longest = longest ?? mac.main.longest
+        if longest.time > 100.ms { find(.blocked, at: longest.at, "\(longest.time / 1000) ms, \(longest.what)") }
+        if mac.main.longest.time > 1160.ms { find(.blocked, at: mac.main.longest.at, "\(mac.main.longest.time / 1000) ms, \(mac.main.longest.what)") }
     }
 
     private static func text(_ frame: CGRect) -> String { FakeMac.text(frame) }
@@ -636,17 +750,23 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
 /// How long good switches take, in microseconds: one key, no app that hangs.
 struct SwitchTimes {
-    /// From the key to the first new window at its place, from there to the last one, and to the old ones being gone.
+    /// From the key to the first new window at its place, and from there to the last one, and to the old ones being gone.
     var firstNew: [Micro] = [], lastNew: [Micro] = [], oldGone: [Micro] = []
+    /// From the key until all new windows are there and no old one lies over them.
+    var whole: [Micro] = []
     /// From the key until the right window has the keyboard.
     var keys: [Micro] = []
+    /// It had them and they went elsewhere, for this long.
+    var taken: [Micro] = []
     var bare: Micro = 0
 
     static func += (a: inout SwitchTimes, b: SwitchTimes) {
         a.firstNew += b.firstNew
         a.lastNew += b.lastNew
         a.oldGone += b.oldGone
+        a.whole += b.whole
         a.keys += b.keys
+        a.taken += b.taken
         a.bare += b.bare
     }
 }

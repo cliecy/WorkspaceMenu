@@ -30,7 +30,7 @@ extension Duration {
     }
 }
 
-final class FakeClock: @unchecked Sendable {
+final class MacClock: @unchecked Sendable {
     final class Event {
         let at: Micro
         fileprivate let order: Int
@@ -160,7 +160,7 @@ final class FakeMain: @unchecked Sendable {
         let body: @MainActor () async -> Void
     }
 
-    private let clock: FakeClock
+    private let clock: MacClock
     private var jobs: [Job] = []
     private(set) var isBusy = false
     /// How long the longest job held up all others, and which it was.
@@ -168,7 +168,7 @@ final class FakeMain: @unchecked Sendable {
     /// Each job takes at least this long.
     var least: Micro = 50
 
-    init(_ clock: FakeClock) { self.clock = clock }
+    init(_ clock: MacClock) { self.clock = clock }
 
     var wantsTurn: Bool { !isBusy && !jobs.isEmpty }
     var openJobs: [String] { jobs.map(\.what) }
@@ -199,7 +199,7 @@ final class FakeMain: @unchecked Sendable {
 
 /// The thread on which the engine talks to one app: one job after another.
 final class FakeAppThread: WriterThread, @unchecked Sendable {
-    private let clock: FakeClock, main: FakeMain
+    private let clock: MacClock, main: FakeMain
     private var thread: FakeThread!
     private var jobs: [() -> Void] = []
     private var isRunning = false
@@ -207,7 +207,7 @@ final class FakeAppThread: WriterThread, @unchecked Sendable {
     /// The run is over: calls take no time any more, and nothing new starts.
     private(set) var isOver = false
 
-    init(_ clock: FakeClock, _ main: FakeMain) {
+    init(_ clock: MacClock, _ main: FakeMain) {
         (self.clock, self.main) = (clock, main)
         thread = .take { [unowned self] in
             while !jobs.isEmpty { jobs.removeFirst()() }

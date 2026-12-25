@@ -8,7 +8,8 @@ import Foundation
 protocol SwitchUnderTest: FakeMacProgram {
     var name: String { get }
     var tree: EngineTree { get }
-    /// Called right after the body of a command, when the tree says what the user wants.
+    /// Called right before and after the body of a command. Afterwards the tree says what the user wants.
+    var willRun: ((String) -> Void)? { get set }
     var hasRun: ((String) -> Void)? { get set }
     func start() async
     func pause()
@@ -33,7 +34,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     let mac: FakeMac
     let tree: EngineTree
     let brain: any SwitchBrain
-    var hasRun: ((String) -> Void)?
+    var willRun: ((String) -> Void)?, hasRun: ((String) -> Void)?
     private(set) var hasQuit = false
     private(set) var plan: FramePlan?
 
@@ -79,7 +80,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         }
     }
 
-    private var timer: FakeClock.Event?
+    private var timer: MacClock.Event?
 
     private func carryOut(_ order: SwitchOrder) {
         switch order {
@@ -209,7 +210,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     // MARK: Looking
 
     private var toLook: (isAll: Bool, windows: Set<UInt32>)?
-    private var lookAt: FakeClock.Event?
+    private var lookAt: MacClock.Event?
 
     private func look(at windows: Set<UInt32>?) {
         toLook = (toLook?.isAll ?? false || windows == nil, (toLook?.windows ?? []).union(windows ?? []))
@@ -334,16 +335,24 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     // MARK: - Commands
 
     private final class Command: @unchecked Sendable {
-        let raw: String
+        let raw: String, number: Int
         var isReady = false
-        init(_ raw: String) { self.raw = raw }
+        init(_ raw: String, _ number: Int) { (self.raw, self.number) = (raw, number) }
     }
 
     private var commands: [Command] = []
+    /// Everything the user does counts on, so that it is clear what came first.
+    private var lastNumber = 0, newestCommand = 0
+
+    private func nextNumber() -> Int {
+        lastNumber += 1
+        return lastNumber
+    }
 
     func pressed(_ raw: String) async {
         guard isOn else { return }
-        let command = Command(raw)
+        let command = Command(raw, nextNumber())
+        if !raw.hasPrefix("list-") { newestCommand = command.number }
         commands.append(command)
         guard let app = mac.front else {
             command.isReady = true
@@ -368,16 +377,19 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         while let command = commands.first, command.isReady {
             commands.removeFirst()
             guard isOn else { continue }
-            await run(command.raw)
+            await run(command)
         }
     }
 
-    private func run(_ raw: String) async {
-        act = nil
+    private func run(_ command: Command) async {
+        let before = globalFocus, isOverruled = act.map { $0.number > command.number } ?? false
         cutRefresh()
-        await tree.run(raw)
-        hasRun?(raw)
-        await makeWish(isCommand: !raw.hasPrefix("list-"))
+        willRun?(command.raw)
+        await tree.run(command.raw)
+        // The user has gone elsewhere since. The command may still change windows, but not where they are
+        if isOverruled { _ = setFocus(to: before.windowOrNil?.toLiveFocusOrNil() ?? before.workspace.toLiveFocus()) }
+        hasRun?(command.raw)
+        await makeWish(isCommand: !command.raw.hasPrefix("list-") && !isOverruled)
         cutRefresh()
         goOn()
     }
@@ -416,11 +428,14 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     private var asked: [Int32: Micro] = [:]
     private var answers: [Int32: [UInt32: State]] = [:]
     private var wantsPass = false, isPassPosted = false
-    private var alarm: FakeClock.Event?
+    private var alarm: MacClock.Event?
     /// Questions from before a command are cut short. The apps' threads look here too, which is safe because only one
     /// thread of the fake Mac runs at a time.
     private final class Round: @unchecked Sendable { var number = 0 }
     private let round = Round()
+
+    /// Of this wire itself. The owner says of its own.
+    private var openTimers = 0
 
     private func refresh(_ apps: Set<Int32>? = nil) {
         guard isOn else { return }
@@ -526,17 +541,18 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         case click(Int32?), key
     }
 
-    /// What the user did last, since the last command.
-    private var act: Act?
+    /// What the user did last, other than a command.
+    private var act: (what: Act, number: Int)?
     private var pressedWindow: UInt32?
     /// The window in front, as far as is known.
     private var frontWindow: UInt32?
     private var frontNumber = 0
     private var isLocked = false
 
+    /// They went to this app after the newest command.
     private func isByUser(_ app: Int32?) -> Bool {
-        switch act {
-            case nil: false
+        guard let act, act.number > newestCommand else { return false }
+        return switch act.what {
             case .key: true
             case .click(let clicked): clicked == nil || clicked == app
         }
@@ -544,7 +560,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
 
     func pressedCommandKey() {
         guard isOn else { return }
-        act = .key
+        act = (.key, nextNumber())
         tell(.commandKey)
     }
 
@@ -553,7 +569,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         // A press on a window that is on its way out was meant for the workspace before (F2)
         let isLate = window.map { id in plan?.hidden.contains { $0.window.number == id } ?? false } ?? false
         pressedWindow = window
-        if !isLate { act = .click(app) }
+        if !isLate { act = (.click(app), nextNumber()) }
         tell(.button(isDown: true))
         tell(.pressed(window: window, app: app, isLate: isLate))
     }
@@ -615,7 +631,11 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         if let time = answeredAt[window], now - time < 300.ms { return }
         look(at: [window])
         guard let app = mac.windows[window]?.app.pid else { return }
-        mac.clock.after(100.ms) { [self] in mac.main.post("moves") { [self] in refresh([app]) } }
+        openTimers += 1
+        mac.clock.after(100.ms) { [self] in
+            openTimers -= 1
+            mac.main.post("moves") { [self] in refresh([app]) }
+        }
     }
 
     func opened(_ window: UInt32, _ app: Int32) {
@@ -697,8 +717,10 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     /// `DisplayChanges`: 300 ms after the last notice.
     private func settle() {
         settled += 1
+        openTimers += 1
         let number = settled
         mac.clock.after(300.ms) { [self] in
+            openTimers -= 1
             mac.main.post("settled") { [self] in
                 guard settled == number else { return }
                 refresh()
@@ -729,8 +751,18 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
     func resume() async {
         guard !isOn, !hasQuit else { return }
         TrayMenuModel.shared.isEnabled = true
-        act = nil
         tell(.resume)
+        // Nobody was followed meanwhile. The user is where macOS says
+        guard let app = mac.front else { return await goOnAfterPause(nil) }
+        app.thread.run { [weak self, mac] in
+            let window: UInt32? = if case .answer(let id) = app.readMainWindow(limit: .seconds(1)) { id } else { nil }
+            mac.main.post("resume") { await self?.goOnAfterPause(window) }
+        }
+    }
+
+    private func goOnAfterPause(_ window: UInt32?) async {
+        guard isOn else { return }
+        if let window { _ = tree.windows[window]?.focusWindow() }
         await makeWish(isCommand: true)
         cutRefresh()
         goOn()
@@ -758,6 +790,7 @@ final class NewSwitch: SwitchUnderTest, TreeKeeper {
         for (pid, writer) in writers.sorted(by: { $0.key < $1.key }) where writer.owesFlag { open.append("app \(pid) has not got its flag back") }
         if raise != nil { open.append("a raise") }
         if toLook != nil { open.append("a look") }
+        if openTimers > 0 { open.append("a timer") }
         if isOn, wantsPass { open.append("a refresh") }
         for command in commands { open.append("command \(command.raw)") }
         return open

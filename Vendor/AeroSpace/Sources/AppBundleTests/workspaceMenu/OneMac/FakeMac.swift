@@ -45,9 +45,9 @@ protocol FakeMacWatcher: AnyObject {
 final class MacTrace: @unchecked Sendable {
     var isOn = false
     private var lines: [String] = []
-    fileprivate unowned let clock: FakeClock
+    fileprivate unowned let clock: MacClock
 
-    fileprivate init(_ clock: FakeClock) { self.clock = clock }
+    fileprivate init(_ clock: MacClock) { self.clock = clock }
 
     func add(_ line: @autoclosure () -> String) {
         if isOn { lines.append("\(clock.now / 1000).\(clock.now / 100 % 10) ms  \(line())") }
@@ -96,7 +96,7 @@ final class FakeMac: @unchecked Sendable {
 
     enum Covers { case none, works, saysPlain, neverAnswers }
 
-    let clock = FakeClock()
+    let clock = MacClock()
     let trace: MacTrace
     let main: FakeMain
     var habits = Habits()
@@ -136,6 +136,17 @@ final class FakeMac: @unchecked Sendable {
 
     func tell(_ what: String, _ news: @escaping @MainActor (any FakeMacProgram) -> Void) {
         main.post(what) { [weak self] in if let program = self?.program { news(program) } }
+    }
+
+    /// What macOS, the apps and the person are about to do or say. The Mac isn't at rest before.
+    private(set) var underWay = 0
+
+    func later(_ delay: Micro, _ body: @escaping () -> Void) {
+        underWay += 1
+        clock.after(delay) { [self] in
+            underWay -= 1
+            body()
+        }
     }
 
     // MARK: Time
@@ -207,18 +218,18 @@ final class FakeMac: @unchecked Sendable {
                     // It keeps its place on its display. If the display became smaller it is pushed back into view
                     var frame = window.own.offsetBy(dx: same.frame.minX - home.frame.minX, dy: same.frame.minY - home.frame.minY)
                     if !same.frame.contains(frame.origin) { frame.origin = CGPoint(x: same.area.maxX - min(frame.width, same.area.width), y: same.area.minY + 40) }
-                    clock.after(same.frame.size == home.frame.size ? 0 : pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
+                    later(same.frame.size == home.frame.size ? 0 : pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
                 } else {
                     let first = new[0].area
                     let frame = CGRect(x: max(first.minX, min(first.minX + window.own.minX - home.frame.minX, first.maxX - window.own.width)),
                                        y: max(first.minY, min(first.minY + window.own.minY - home.frame.minY, first.maxY - 40)), width: window.own.width, height: window.own.height)
-                    clock.after(pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
+                    later(pick(0 ... 300.ms)) { [self] in put(window, at: frame) }
                 }
             }
         }
         for id in covers.keys where !new.contains(where: { $0.id == id }) { covers[id] = nil }
         watcher?.screenChanged()
-        clock.after(pick(habits.tellsDisplaysAfter)) { [self] in
+        later(pick(habits.tellsDisplaysAfter)) { [self] in
             toldDisplays = new
             tell("displays") { $0.displaysChanged() }
         }
@@ -238,10 +249,10 @@ final class FakeMac: @unchecked Sendable {
         guard isLocked else { return }
         isLocked = false
         for window in order where window.isOnScreen && isOutOfSight(window.own) && pick(1 ... 100) <= habits.pullsAfterWaking {
-            clock.after(pick(0 ... 1500.ms)) { [self] in pullBack(window) }
+            later(pick(0 ... 1500.ms)) { [self] in pullBack(window) }
         }
         watcher?.screenChanged()
-        clock.after(pick(1.ms ... 30.ms)) { [self] in tell("woke") { $0.woke() } }
+        later(pick(1.ms ... 30.ms)) { [self] in tell("woke") { $0.woke() } }
     }
 
     func pullBack(_ window: FakeWindow) {
@@ -273,7 +284,7 @@ final class FakeMac: @unchecked Sendable {
     func endsMissionControl() {
         guard let since = missionControl, since.endedAt == nil else { return }
         missionControl = (since.beganAt, clock.now)
-        clock.after(Self.grows.last!.at.ms + 1) { [self] in
+        later(Self.grows.last!.at.ms + 1) { [self] in
             guard missionControl?.endedAt != nil else { return }
             missionControl = nil
             watcher?.screenChanged()
@@ -361,7 +372,7 @@ final class FakeMac: @unchecked Sendable {
     /// `answer` comes once for every request, unless the host hangs.
     func cover(_ display: UInt32, _ answer: @escaping @MainActor (CoverAnswer) -> Void) {
         guard habits.covers != .neverAnswers else { return }
-        clock.after(pick(habits.coversAfter)) { [self] in
+        later(pick(habits.coversAfter)) { [self] in
             let isUp = habits.covers == .works && displays.contains { $0.id == display }
             if isUp {
                 covers[display] = Cover(since: covers[display]?.since ?? clock.now, stillAt: clock.now + Self.coverSlide)
