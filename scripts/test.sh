@@ -10,7 +10,9 @@ xcrun swiftc -D TESTING -module-cache-path "$PWD/build/modules" \
     $(find WorkspaceMenu -name '*.swift') tests/*.swift \
     Vendor/AeroSpace/Sources/Common/workspaceMenu/*.swift \
     -o build/test-menu
-build/test-menu
+# In both languages, whatever this Mac speaks: some cases read the English words, others the Chinese ones.
+build/test-menu -AppleLanguages '(en)'
+build/test-menu -AppleLanguages '(zh-Hans)'
 # The engine needs the Swift toolchain from .swift-version (see CONTRIBUTING.md)
 "${SWIFT_EXECUTABLE:-swift}" test --scratch-path build/swiftpm-test
 sh tests/handoff/check.sh

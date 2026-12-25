@@ -59,6 +59,16 @@ struct GuidePage: View, SettingsPageInfo {
 
     // MARK: 1. Interactive checklist
 
+    static func snapStatus(drag: Bool, auto: Bool, unified: Bool) -> (isOn: Bool, title: String, detail: String) {
+        // With Keep layout, new windows take their place or stay where their app puts them. There is no switch for it.
+        if unified {
+            return (drag, tr("Drag-to-snap", "拖动吸附"), tr("Snap windows while dragging: \(L.onOff(drag))", "拖动窗口时自动吸附：\(L.onOff(drag))"))
+        }
+        return (drag || auto, tr("Drag-to-snap & Auto-snap", "拖动吸附与新窗口自动吸附"),
+         tr("Drag snap: \(L.onOff(drag)) · Auto-snap new windows: \(L.onOff(auto))",
+            "拖动吸附：\(L.onOff(drag)) · 新窗口自动吸附：\(L.onOff(auto))"))
+    }
+
     private var checklistCard: some View {
         let hasConflicts = !model.hotkeys.conflicts.isEmpty || !model.hotkeys.failed.isEmpty
         let dragSnapOn = model.modes?.settings.dragSnap ?? true
@@ -103,11 +113,11 @@ struct GuidePage: View, SettingsPageInfo {
                 )
                 if model.integrated {
                     DSDivider()
+                    let snap = Self.snapStatus(drag: dragSnapOn, auto: autoSnapOn, unified: model.unified)
                     checklistRow(
-                        status: dragSnapOn || autoSnapOn ? .ok : .idle,
-                        title: tr("Drag-to-snap & Auto-snap", "拖动吸附与新窗口自动吸附"),
-                        detail: tr("Drag snap: \(L.onOff(dragSnapOn)) · Auto-snap new windows: \(L.onOff(autoSnapOn))",
-                                   "拖动吸附：\(L.onOff(dragSnapOn)) · 新窗口自动吸附：\(L.onOff(autoSnapOn))"),
+                        status: snap.isOn ? .ok : .idle,
+                        title: snap.title,
+                        detail: snap.detail,
                         button: (L.settings, { model.perform(.showWindow(.behaviour)) })
                     )
                 }
@@ -593,7 +603,7 @@ struct GuidePage: View, SettingsPageInfo {
             .filter { windowRowIds.contains($0.id) }
         let windowSection = CheatsheetSection(
             id: "window",
-            title: tr("Window control (adapts to every mode)", "窗口控制（自动适配三种模式）"),
+            title: unified ? tr("Window control", "窗口控制") : tr("Window control (adapts to every mode)", "窗口控制（自动适配三种模式）"),
             items: adapted.map { CheatsheetItem(id: $0.id, label: $0.action, keys: $0.keys) }
         )
 
