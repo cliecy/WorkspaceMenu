@@ -133,7 +133,11 @@ final class RowFill {
             taking.remove(id)
             guard up[id] != nil || soon.contains(id) else { return }
             if isTaken {
-                if refused.removeValue(forKey: id) != nil { RefreshOwner.shared.request(.layout, .globalObserver("a picture after all")) }
+                if refused[id] != nil {
+                    // Whatever was in the way is gone, so the others may come, too. The row counts on pictures only if none is refused
+                    refused = [:]
+                    RefreshOwner.shared.request(.layout, .globalObserver("a picture after all"))
+                }
                 let size = SwitchDriver.shared.state.windows[id]?.seen?.size, isNew = taken[id] == nil
                 let isOther = size.map { !$0.isAbout(up[id]?.frame.size ?? $0) } ?? false
                 taken[id] = size ?? up[id]?.frame.size ?? CGSize(width: 1, height: 1)
