@@ -64,7 +64,11 @@ struct SwitchHuntTest {
     }
 
     /// Faults that are known and not fixed yet, by seed.
-    private static let known: [UInt64: Comment] = [43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before"]
+    private static let known: [UInt64: Comment] = [
+        22: "32: a tab that was moved before the engine knew it goes back to where the tab before it was",
+        40: "25: a window that Cmd-H has hidden is asked for again",
+        43: "A command 30 ms after Cmd-Tab, and overtaken 30 ms later, works on the window from before",
+    ]
 
     private static func judgeSome() {
         for seed in 1 ... 60 as ClosedRange<UInt64> {

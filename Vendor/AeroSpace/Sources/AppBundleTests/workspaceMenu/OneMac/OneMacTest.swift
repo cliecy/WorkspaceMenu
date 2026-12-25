@@ -18,6 +18,23 @@ import Testing
         app.thread.finish()
     }
 
+    /// The window still slides to where it was asked to go first.
+    @Test(arguments: [0, 100, 230, 300]) func theLastPlaceStays(_ pause: Int) {
+        let mac = FakeMac([.wide], seed: 1)
+        let app = mac.makeApp("a", FakeApp.Traits(cost: .steady(1.ms), showsAfter: 5.ms ... 5.ms), flag: true)
+        let window = mac.makeWindow(app, CGRect(x: 100, y: 100, width: 600, height: 400)), id = window.id
+        mac.pass(10.ms)
+        app.thread.run { _ = app.setTopLeft(id, Point(x: 900, y: 100), limit: .seconds(1)) }
+        mac.pass(pause.ms)
+        app.thread.run {
+            _ = app.setFlag(false, limit: .seconds(1))
+            _ = app.setTopLeft(id, Point(x: 100, y: 100), limit: .seconds(1))
+        }
+        mac.pass(1000.ms)
+        #expect(window.shown.minX == 100 && window.own == window.shown)
+        app.thread.finish()
+    }
+
     @Test func aPlainSwitch() {
         let sequence = MacSequence(world: .perfect(), steps: [.key("workspace 2"), .wait(1000), .key("workspace 3"), .wait(40), .key("workspace 1"), .wait(1000)])
         let outcome = sequence.run(isTraced: true)

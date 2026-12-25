@@ -367,13 +367,14 @@ final class MacRun {
                 mac.bringBack(window)
             case .hide(let number):
                 guard let app = app(number), !app.isHidden, mac.apps.count(where: { !$0.isHidden && !$0.hasEnded }) > 2 else { break }
-                judge.hides(app.windows.map(\.id))
+                judge.hides(app)
                 mac.hide(app)
             case .unhide(let number):
                 let hidden = mac.apps.filter { $0.isHidden && !$0.hasEnded }
                 guard !hidden.isEmpty else { break }
                 let app = hidden[number % hidden.count]
                 judge.disturbs()
+                judge.wants(app)
                 judge.picks(app.mainWindow?.id)
                 mac.tell("person") { $0.pressedCommandKey() }
                 mac.pass(mac.pick(5.ms ... 30.ms))
@@ -447,7 +448,9 @@ final class MacRun {
                 guard let first = mac.displays.first else { break }
                 judge.displaysChange()
                 let isSmall = first.frame.width < 1700, wide = FakeMac.Display.wide
-                mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + mac.displays.dropFirst())
+                // The other one makes room
+                let others = mac.displays.dropFirst().map { isSmall && $0.frame.minX < wide.frame.maxX ? $0.moved(by: wide.frame.maxX - $0.frame.minX) : $0 }
+                mac.setDisplays([isSmall ? wide : FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1512, height: 982))] + others)
             case .noDisplay(let time):
                 let before = mac.displays
                 judge.displaysChange()
