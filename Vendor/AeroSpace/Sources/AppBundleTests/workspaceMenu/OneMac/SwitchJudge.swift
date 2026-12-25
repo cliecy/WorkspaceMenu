@@ -133,7 +133,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var display: [String: UInt32] = [:]
     private var current = "" {
         didSet {
-            if current != oldValue { tellWish() }
+            if current != oldValue { tellWish(); isPutThere = true }
             if isRearranged { hadFocus.insert(current) }
         }
     }
@@ -277,6 +277,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     /// A key of ours goes down.
     @MainActor func presses(_ raw: String) {
         if isPaused || !mac.isPermitted { return } // Without the permission the program refuses it
+        if !raw.hasPrefix("list-") { isPutThere = true }
         begins(isPlain: true)
         overtakesPick()
         let need = raw.hasPrefix("workspace") ? 0 : (acts.last { !$0.isOver }?.need ?? 0) + (mac.front.map(need) ?? 0)
@@ -712,6 +713,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         piece?.arranges += 1
         isOrderOpen = true
+        isPutThere = true
         for (window, home) in homes where home == workspace {
             places[window] = nil
             directions.touches(window)
@@ -898,6 +900,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         begins(isPlain: false)
         isPaused = false
         isJustResumed = true
+        isPutThere = true
         previous = nil
         wants(.open, since: mac.clock.now)
     }
@@ -1024,7 +1027,34 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     private var puts: [CGPoint] = []
     private var restedOn: (display: UInt32?, window: UInt32?) = (nil, nil)
 
-    func pointerWasPut(at point: CGPoint) { puts.append(point) }
+    func pointerWasPut(at point: CGPoint) {
+        puts.append(point)
+        isPutThere = true
+    }
+
+    /// The window that the pointer has moved into, for a focus that follows it.
+    private var entered: UInt32?
+    /// Since then a command has run, a button was let go, a row has passed below it, or the program itself has moved it. What is below it now was
+    /// put there, and nobody has chosen that. So a small movement in it changes nothing.
+    private(set) var isPutThere = true
+    func putsBelowPointer() { isPutThere = true }
+
+    /// Everything is at rest, and the person moves the pointer to this point. How long it takes until the program can have followed it.
+    @MainActor func pointerMoves(to point: CGPoint) -> Micro {
+        guard mac.habits.focusFollowsPointer, !isPaused, mac.isPermitted, !mac.isLocked, !mac.isInMissionControl else { return 0 }
+        if isPutThere { entered = mac.window(at: mac.hand.at)?.id }
+        isPutThere = false
+        guard let window = mac.window(at: point) else { return 100.ms }
+        // It asks the app whose window is there, every free window in front of it for its frame, and the app in front
+        let free = Workspace.all.filter(\.isVisible).flatMap(\.floatingWindows).compactMap { mac.windows[$0.number]?.app.need(2) }.reduce(0, +)
+        let need = 60.ms + window.app.need(2) + free + (mac.front?.need(3) ?? 0)
+        if window.id != entered.map(tab) {
+            entered = window.id
+            picks(window.id)
+            needBefore += need
+        }
+        return 300.ms + need
+    }
 
     /// After keys. A click has the pointer where it is right already. With another key right behind it, the window may have gone on.
     @MainActor private func judgePointer(_ piece: Piece) {
@@ -1181,6 +1211,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         touched = display
         mustTake = isAtRest && !isPaused && display.map { mac.covers[$0] == nil && mac.spaces[$0] == nil && PanJudge.strip(on: $0) != nil } ?? false
         begins(isPlain: false, isHeard: false)
+        isPutThere = true
     }
 
     private var touched: UInt32?

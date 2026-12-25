@@ -245,10 +245,24 @@ extension MacSequence {
         return MacSequence(world: world, steps: steps + [.wait(1500)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(1500)] })
     }
 
+    /// The seeds above this have the desks and the people of the last two kinds, and their focus follows the pointer.
+    static let pointerDesks: UInt64 = 80_000
+
+    private static func pointerDesk(_ number: UInt64) -> MacSequence {
+        var sequence = number % 2 == 0 ? fullDesk(5000 + number) : rowDesk(5000 + number), random = BenchRandom(seed: ~(number &* 15_485_863))
+        sequence.world.habits.focusFollowsPointer = true
+        sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
+            guard case .wait = step, random.number(0 ... 4) == 0 else { return [step] }
+            return [step, random.number(0 ... 9) < 6 ? .hover(random.number(0 ... 11)) : .nudge, .wait(random.pick([5, 40, 300, 1500]))]
+        }
+        return sequence
+    }
+
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > pointerDesks { return pointerDesk(seed - pointerDesks) }
         if seed > rowDesks { return rowDesk(seed - rowDesks) }
         if seed > fullDesks { return fullDesk(seed - fullDesks) }
         if seed > arrangedDesks { return arrangedDesk(seed - arrangedDesks) }

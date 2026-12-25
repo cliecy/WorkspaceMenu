@@ -94,7 +94,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
 
-        mac.handMoves = { unsafe mouseForTests = ($0, Point(x: $1.x, y: $1.y)) }
+        config.focusFollowsMouse.enabled = mac.habits.focusFollowsPointer
+        resetHoverForTests()
+        PointerLookup.shared.look = { [mac] point, tell in
+            guard let app = mac.window(at: CGPoint(x: point.x, y: point.y))?.app else { return mac.main.post("pointer") { tell(false) } }
+            app.thread.run {
+                let isWindow: Bool? = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { true } else { nil }
+                mac.main.post("pointer") { tell(isWindow) }
+            }
+        }
+        mac.handMoves = { [unowned self] in handMoves($0, $1) }
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
@@ -149,13 +158,22 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         }
     }
 
+    /// The monitor for `.mouseMoved` hears nothing while a button is down, and nothing that goes to our own app.
+    private func handMoves(_ isDown: Bool, _ at: CGPoint) {
+        let before = unsafe mouseForTests, point = Point(x: at.x, y: at.y)
+        unsafe mouseForTests = (isDown, point)
+        if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
+        mac.main.post("pointer") { mouseMoved(to: point, isOverWindow: PointerLookup.shared.isOverWindow) }
+    }
+
     /// The app's own.
     private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
 
     /// Nothing of this run may reach the next one.
     func finish() {
         workspaceMenuMovePointer = movesPointer
-        (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
+        (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
+        resetHoverForTests() // Before the sleepers wake: it looks again and again
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()
