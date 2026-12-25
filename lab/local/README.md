@@ -11,7 +11,7 @@ It uses the WorkspaceMenu that is running; it never installs or starts one. **It
 
 | Part | What | Time (estimate) |
 |---|---|---|
-| start | opens 6 test apps on up to 4 empty workspaces, two per display if there are, then looks at every workspace once | 25 s |
+| start | opens 6 test apps on up to 4 empty workspaces, two per display if there are, then looks at every workspace once | 20 s |
 | `switch` | 64 switches to the test apps with the real shortcuts, 42 to the owner's workspaces by command; with two displays 12 more from one to the other between workspaces that are visible already | 90 s |
 | `burst` | 50 quick bursts with the real shortcuts, each judged 2.5 s after its last key | 150 s |
 | `keys` | F20, which types nothing, every 15 ms during 20 switches: which test window gets it; 5 times on an empty workspace | 30 s |
@@ -35,7 +35,9 @@ With two displays every row says which one it is about, each is judged by its ow
 ## Reading the table
 
 - Numbers are the checks of the switching plan. Two numbers are the median and the value 95 of 100 stay under.
-- "too few" passed, but with fewer switches than the check asks for. "not measured" is never a pass.
+- What passed stands in one line per group; `table-full.md` has every row.
+- "a to b" is a range. Under load the recorder is sometimes held up, and what it sees next happened somewhere in that pause. A check fails only if even the lower end is over the limit, and is "not measured" if the limit lies inside the range. A switch is left out only if one pause hides all of it. Where only a pause shorter than one picture leaves room for a bare desktop, the check passes.
+- "too few" or "(few)" passed, but with fewer switches than the check asks for. "not measured" is never a pass.
 - Expected places are what each workspace showed on its first visit, so a window that is already wrong then is only mentioned below the table.
 - With a cover over the display, checks 1, 2 and 4 are judged as somebody in front of it sees them: what happens under the cover counts when it goes. Check 3 is then the time under the cover.
 - The test apps are plain AppKit apps. A pass on them says nothing certain about Slack, Chrome, QQ or WeChat; the rows about the owner's windows do.

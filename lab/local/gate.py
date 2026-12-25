@@ -41,31 +41,50 @@ class Tool:
 
     def __init__(self):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
-        self.armed, self.count, self.watched, self.front, self.top = True, 0, set(), None, None
-        self.process = subprocess.Popen([str(TOOL), "record"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
-        threading.Thread(target=self._read, daemon=True).start()
-        self.pid = self.process.pid
+        self.armed, self.count, self.front, self.top = True, 0, None, None
+        self.tracked, self.lock = set(), threading.Lock()
+        start = lambda mode: subprocess.Popen([str(TOOL), mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.process, self.second = start("record"), start("order")
+        for process in (self.process, self.second):
+            threading.Thread(target=self._read, args=(process,), daemon=True).start()
 
-    def _read(self):
-        for line in self.process.stdout:
-            e = json.loads(line)
-            self.events.append(e)
-            kind = e["e"]
-            if kind == "win":
-                if not self.watched or self.watched & {int(w) for w in [*e["w"], *e["gone"]]}:
-                    self.changed = e["t"]
-                for w in e["gone"]:
-                    self.rects.pop(w, None)
-                    self.on.pop(w, None)
-                for w, v in e["w"].items():
-                    self.owners[int(w)], self.rects[int(w)], self.on[int(w)] = v[0], v[1:5], v[5]
-            elif kind in ("front", "top", "cover"):
-                self.changed = e["t"]
-                self.front, self.top = e.get("pid", self.front), e.get("w", self.top)
-            elif kind in ("person", "locked", "wm gone", "refused") and not self.stopped:
-                self.stopped = {"person": "somebody touched the Mac", "locked": "the screen is locked", "wm gone": "WorkspaceMenu ended",
-                                "refused": f"an input was refused: {e.get('why')}"}[kind]
+    def _read(self, process):
+        for line in process.stdout:
+            with self.lock:
+                self.take(json.loads(line))
         self.stopped = self.stopped or "the recorder ended"
+
+    def take(self, e):
+        kind = e["e"]
+        if kind == "win":
+            for w, v in e["w"].items():
+                v[5] = self.on.get(int(w), 1)
+        elif kind == "on":  # From the other process: which of the tracked windows are on screen
+            self.on |= {int(w): v for w, v in e["w"].items()}
+            e = {**e, "e": "win", "gone": [], "w": {w: [0, *self.rects[int(w)], v] for w, v in e["w"].items() if int(w) in self.rects}}
+        self.events.append(e)
+        if e["e"] == "win":
+            self.changed = e["t"]
+            for w in e["gone"]:
+                self.rects.pop(w, None)
+            for w, v in e["w"].items():
+                self.rects[int(w)] = v[1:5]
+        elif kind in ("front", "top", "cover"):
+            self.changed = e["t"]
+            self.front, self.top = e.get("pid", self.front), e.get("w", self.top)
+        elif kind in ("person", "locked", "wm gone", "refused") and not self.stopped:
+            self.stopped = {"person": "somebody touched the Mac", "locked": "the screen is locked", "wm gone": "WorkspaceMenu ended",
+                            "refused": f"an input was refused: {e.get('why')}"}[kind]
+
+    def track(self, windows):
+        """Only these are looked at, so nobody else's changing window keeps a step from ending."""
+        self.tracked = set(windows)
+        self.tell("track " + " ".join(map(str, sorted(self.tracked))))
+
+    def both(self, line):
+        for process in (self.process, self.second):
+            process.stdin.write(line + "\n")
+            process.stdin.flush()
 
     def check(self):
         if self.armed and self.stopped:
@@ -80,6 +99,8 @@ class Tool:
 
     def tell(self, line):
         self.check()
+        if line.split(None, 1)[0] in ("track", "wm", "own", "display", "rest", "eyes", "blind", "points"):
+            return self.both(line)
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
 
@@ -207,9 +228,11 @@ class Gate:
         self.tool.tell(f"wm {self.wm}")
         for d in self.displays:
             self.tool.tell("display " + " ".join(map(str, d["screen"])))
-        self.tool.sleep(0.6)
-        if not any(e["e"] == "up" for e in self.tool.events):
-            raise Stop("the recorder did not start")
+        end = clock() + 5
+        while sum(e["e"] == "up" for e in self.tool.events) < 2:
+            self.tool.sleep(0.02)
+            if clock() > end:
+                raise Stop("the recorder did not start")
         self.start_apps()
 
     def choose(self, free):
@@ -229,7 +252,6 @@ class Gate:
         for ws, names in plan.items():
             for name in names:
                 self.start_app(name, ws)
-            self.tool.sleep(0.2)
         self.tool.tell("own " + " ".join(map(str, self.pids.values())))
         for name, (k, _) in APPS.items():
             if k.get("assist") and name in self.pids:
@@ -248,13 +270,16 @@ class Gate:
             for i, d in enumerate(self.displays):
                 x, y, _, _ = d["screen"]
                 self.tool.tell(f"points {i} " + " ".join(f"{px - x:.0f},{py - y:.0f}" for px, py in analyse.grid(d["area"])))
+        self.tool.track(self.listed())
         for ws in [*self.own_ws, *self.owner_ws]:
             self.learn(ws)
+        self.known = {w for p in self.places.values() for w in p["windows"]}
+        self.tool.track(self.known)
 
     def start_app(self, name, ws):
         # New windows go to the workspace in front, so an empty one has to be there first: nobody else's window may move.
         self.cli("workspace", ws)
-        self.tool.sleep(0.25)
+        self.tool.quiet(clock(), 0.1, 0.08, 1)
         there = [a for w, (at, pid, a) in self.listed().items() if at == ws and pid not in self.pids.values()]
         if self.current() != ws or there:
             raise Stop(f"workspace {ws} did not come up empty")
@@ -277,7 +302,7 @@ class Gate:
                     self.cli("move-node-to-workspace", "--window-id", window, ws)
                 self.windows[name] = window
                 return
-            self.tool.sleep(0.3)
+            self.tool.sleep(0.05)
         raise Stop(f"WorkspaceMenu did not take the window of {name}")
 
     def read(self, name):
@@ -288,16 +313,16 @@ class Gate:
         """Goes there once and remembers what it shows. Every later visit has to look the same."""
         t = self.tool
         self.cli("workspace", ws)
-        t.quiet(clock(), 0.7, 0.4, 3)
+        t.quiet(clock(), 0.5, 0.25, 3)
         if ws in self.own_ws:
             self.cli("focus", "--window-id", self.windows[self.where[ws][0]])
-            t.quiet(clock(), 0.4, 0.3, 2)
+            t.quiet(clock(), 0.15, 0.12, 2)
         if self.current() != ws:
             raise Stop(f"workspace {ws} did not stay in front")
         screen, shown = self.displays[self.display_of[ws]]["screen"], {}
         for w, (at, pid, app) in self.listed().items():
             r = t.rects.get(w)
-            if at == ws and r and t.on.get(w):
+            if at == ws and r and t.on.get(w, 1):
                 if analyse.parked(r, screen):
                     self.notes.append(f"Before the first check: a window of {app} was already in a corner of workspace {ws}.")
                 else:
@@ -332,8 +357,7 @@ class Gate:
         for helper in self.helpers:
             helper.kill()
         try:
-            t.process.stdin.write("blind\n")
-            t.process.stdin.flush()
+            t.both("blind")
         except OSError:
             pass
         # The window manager itself comes first, also for somebody who just came back.
@@ -370,11 +394,14 @@ class Gate:
         except Stop as e:
             print(f"NOTE: the workspace from before could not be restored: {e}")
         try:
-            t.process.stdin.write("quit\n")
-            t.process.stdin.flush()
-            t.process.wait(3)
-        except (OSError, subprocess.TimeoutExpired):
-            t.process.kill()
+            t.both("quit")
+        except OSError:
+            pass
+        for process in (t.process, t.second):
+            try:
+                process.wait(3)
+            except subprocess.TimeoutExpired:
+                process.kill()
         (RESULTS / "last-input").write_text(str(clock()) if not person else "0")
 
     def is_ours(self, pid, name):
@@ -476,7 +503,7 @@ class Gate:
             self.answers()  # Right before keys are pressed over the owner's windows
             w = self.go(path, "key", "burst", "burst", gap, least=2.5, still=0, burst=name)
             w["model"] = self.current()
-            if w["model"] != path[-1] or any(self.hidden(self.tool.rects.get(i, [0, 0, 0, 0])) for i in self.places[path[-1]]["windows"]):
+            if w["model"] != path[-1] or any(self.hidden(self.tool.rects.get(i, [0, 0, 0, 0])) for ws in self.shown.values() if ws in self.places for i in self.places[ws]["windows"]):
                 for ws in [*(ws for ws in self.shown.values() if ws != path[-1]), path[-1]]:
                     self.visit(ws)
 
@@ -633,6 +660,7 @@ class Gate:
         for _ in range(3):
             self.start_app("extra", a)
             t.tell("own " + " ".join(map(str, self.pids.values())))
+            t.track(self.known | {w["extra"]})
             self.settle()
             t.tell(f"end {self.pids['extra']}")
             self.settle(1.0)
@@ -640,6 +668,7 @@ class Gate:
             self.windows.pop("extra")
             if not self.is_ours(self.pids["extra"], "extra"):
                 self.pids.pop("extra")
+        t.track(self.known)
         self.tally("8 A window is closed, the other takes its place", closed, 3)
         # Late, wanted and clicked
         late, wanted, clicked = [], [], []
@@ -733,8 +762,7 @@ class Gate:
             if self.cli("list-workspaces", "--focused", fail=False):
                 info = json.loads(subprocess.run([str(TOOL), "idle"], capture_output=True, text=True, timeout=20).stdout)
                 self.wm, self.down = info["wm"][0], False
-                self.tool.process.stdin.write(f"wm {self.wm}\n")
-                self.tool.process.stdin.flush()
+                self.tool.both(f"wm {self.wm}")
                 return
         raise Stop("WorkspaceMenu did not answer 40 s after its start")
 
@@ -811,7 +839,7 @@ class Gate:
     def finish(self, stopped):
         if not self.scenes:
             return
-        raw = {"label": self.label, "parts": self.done, "stopped": stopped, "info": self.info, "scenes": self.scenes, "events": self.tool.events,
+        raw = {"label": self.label, "parts": self.done, "stopped": stopped, "info": self.info, "scenes": self.scenes, "events": sorted(self.tool.events, key=lambda e: e["t"]),
                "apps": sorted((e for name in self.pids for e in self.read(name)), key=lambda e: e["t"]), "switches": self.switches, "rows": self.rows, "notes": self.notes}
         (self.out / "raw.json").write_text(json.dumps(raw))
         report(self.out)
@@ -843,24 +871,27 @@ def report(folder):
     text = [f"# {raw['label']}, {raw['info']['macOS']}, {folder.name}", ""]
     if raw["stopped"]:
         text += [f"**Stopped early: {raw['stopped']}.** What was measured until then:", ""]
+    (folder / "table-full.md").write_text(judge.table(raw["label"], rows, other, then, short=False) + "\n")
     text += [judge.table(raw["label"], rows, other, then), ""]
     text += [f"- Display {i + 1}: {d['name']}, {d['screen'][2]:.0f}x{d['screen'][3]:.0f}, {d['hz']} Hz" for i, d in enumerate(raw["info"]["displays"])]
     text += [f"- {n}" for n in raw["notes"]]
-    rate = [e for e in raw["events"] if e["e"] == "rate"]
-    if rate:
-        text.append(f"- Recorder: one look every {analyse.middle([e['median'] for e in rate])} ms, longest pause {max(e['max'] for e in rate)} ms.")
+    for of, what in (("places", "where the windows are"), ("order", "their order and covers"), (None, "everything")):
+        rate = [e for e in raw["events"] if e["e"] == "rate" and e.get("of") == of]
+        if rate:
+            text.append(f"- Recorder, {what}: one look every {analyse.middle([e['median'] for e in rate])} ms, 99 of 100 within {analyse.middle([e['p99'] for e in rate])} ms, longest pause {max(e['max'] for e in rate)} ms.")
+    text.append("- 'a to b': the recorder paused in between, so the value lies in that range. FAIL only if even the lower end is over the limit, 'not measured' if the limit lies inside the range.")
     bad = [judge.why(w) for w in judged if not w["ok"]]
     if bad:
         text += ["", f"Wrong at the end ({len(bad)}):", *[f"- {b}" for b in bad[:25]]]
     touched = [w for w in judged if w["other"] and w["kind"] == "switch" and w["group"] != "burst"]
     if touched:
         text += ["", f"Changes on the other display ({len(touched)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}: {'; '.join(w['other'][:4])}" for w in touched[:25]]]
-    shown = [w for w in judged if w["measured"] and (w["partly_bare"] or 0) > 0 or w["slides"]]
+    shown = [w for w in judged if w["group"] != "burst" and w["measured"] and (w["bare_span"] and w["bare_span"][0] or w["slides"])]
     if shown:
-        text += ["", f"Bare or sliding ({len(shown)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}: bare {w['partly_bare']} ms, "
-                 + ", ".join(f"{w['names'].get(r, r)} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1) for w in shown[:25]]]
+        text += ["", f"Bare or sliding ({len(shown)}):", *[f"- {'-'.join(w['path'])} at {w['go']:.3f}, display {w['display'] + 1}: bare {judge.text(*w['bare_span'] or (0, 0))} ms"
+                 + "".join(f", {w['names'].get(r, r)} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1) for w in shown[:25]]]
     (folder / "table.md").write_text("\n".join(text) + "\n")
-    print("\n".join(text) + f"\n\nRaw data: {folder}")
+    print("\n".join(text) + f"\n\nAll rows: {folder}/table-full.md")
 
 
 def main():

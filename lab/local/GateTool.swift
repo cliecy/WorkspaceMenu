@@ -1,8 +1,9 @@
 // Eyes and hands of lab/local/gate.sh, for a Mac in use. Never started by hand.
 //   gatetool idle          seconds since a key, click or scroll, whether the screen is locked, displays, permissions
 //   gatetool record        prints one JSON line per change; takes the commands below on standard input
+//   gatetool order         the same for what is slow to read: the order of the windows, a cover, colours
 //   gatetool burn <pid>    keeps one core busy until that process ends
-// Commands: "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
+// Commands: "track <window> ..." the windows to look at, "wm <pid>" the window manager, "own <pid> ..." the lab's own apps (nothing else is ever ended or clicked),
 // "display x y w h" one line per display, "key <code> <tag>" Option and that key, "probe <tag>" the test key F20 while an own
 // app is in front, "probe <tag> empty" while no window should have the keys, "click <x> <y> <tag>" on an own window,
 // "rest on|off" looks only 4 times a second, "run <tag> <program> <arguments>", "end <pid>" asks an own app to quit, "leave" asks the window manager to quit,
@@ -25,9 +26,10 @@ func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
 
 final class Shared: @unchecked Sendable {
     private let lock = NSLock()
-    private var _rest = false, _wm: pid_t = 0, _own: Set<pid_t> = [], _displays: [CGRect] = [], _lastPost = 0.0
+    private var _rest = false, _wm: pid_t = 0, _own: Set<pid_t> = [], _tracked: Set<Int> = [], _displays: [CGRect] = [], _lastPost = 0.0
     var wm: pid_t { get { lock.withLock { _wm } } set { lock.withLock { _wm = newValue } } }
     var rest: Bool { get { lock.withLock { _rest } } set { lock.withLock { _rest = newValue } } }
+    var tracked: Set<Int> { get { lock.withLock { _tracked } } set { lock.withLock { _tracked = newValue } } }
     var own: Set<pid_t> { get { lock.withLock { _own } } set { lock.withLock { _own = newValue } } }
     var displays: [CGRect] { get { lock.withLock { _displays } } set { lock.withLock { _displays = newValue } } }
     var lastPost: Double { get { lock.withLock { _lastPost } } set { lock.withLock { _lastPost = newValue } } }
@@ -101,9 +103,6 @@ func list(_ options: CGWindowListOption) -> [Seen] {
                     on: (w["kCGWindowIsOnscreen"] as? Bool) ?? false)
     }
 }
-func row(_ s: Seen) -> [Int] {
-    [s.pid, Int(s.rect.minX.rounded()), Int(s.rect.minY.rounded()), Int(s.rect.width.rounded()), Int(s.rect.height.rounded()), s.on && s.alpha > 0 ? 1 : 0]
-}
 func ordinary(_ s: Seen) -> Bool { s.layer == 0 && s.rect.width > 80 && s.rect.height > 80 }
 
 let perSecond: Double = {
@@ -122,58 +121,68 @@ func beRegular() {
     }
 }
 
-/// Every 3 ms where the known windows are, every 9 ms which are on screen, their order and the cover, 5 times a second all.
-func sample() {
+/// Calls `look` in a fixed rhythm with the time of the look before, and says how even the rhythm was.
+func regularly(_ every: Double, _ name: String, _ look: (Double, Double) -> Void) {
     beRegular()
-    var before: [Int: [Int]] = [:], front: pid_t = -1, top = -1, cover: Set<Int> = [], last = now(), nextAll = 0.0, look = 0
-    var gaps: [Double] = [], nextReport = last + 5
+    var last = now(), gaps: [Double] = [], nextReport = last + 5
     while true {
         let t = now()
+        look(t, last)
         gaps.append((t - last) * 1000)
-        if t - last > 0.008 { emit(["t": t, "e": "blind", "ms": r1((t - last) * 1000)]) }
+        if t - last > every + 0.005 { emit(["t": t, "e": "blind", "of": name, "ms": r1((t - last) * 1000)]) }
         last = t
-        look += 1
-        var live = before
-        if t > nextAll || boundsCall == nil {
-            nextAll = t + 0.2
-            live = Dictionary(list(.optionAll).filter(ordinary).map { ($0.id, row($0)) }, uniquingKeysWith: { a, _ in a })
-        } else if let connection, let boundsCall {
-            for (id, old) in before {
-                var r = CGRect.zero
-                guard boundsCall(connection, UInt32(id), &r) == 0 else { nextAll = 0; continue }
-                live[id] = [old[0], Int(r.minX.rounded()), Int(r.minY.rounded()), Int(r.width.rounded()), Int(r.height.rounded()), old[5]]
-            }
-        }
-        let pid = frontPid()
-        if look % 3 == 0 {
-            let shown = list(.optionOnScreenOnly)
-            let ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
-            for (id, old) in live { live[id]![5] = ids.contains(id) ? 1 : 0; if old[5] != live[id]![5], !ids.contains(id) { nextAll = 0 } }
-            for s in shown where ordinary(s) && live[s.id] == nil { live[s.id] = row(s) }
-            let wm = Int(shared.wm), own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
-            for (d, display) in shared.displays.enumerated() {
-                let covered = own.contains { let part = $0.rect.intersection(display); return !part.isNull && part.width * part.height > 0.6 * display.width * display.height }
-                if covered != cover.contains(d) {
-                    if covered { cover.insert(d) } else { cover.remove(d) }
-                    emit(["t": t, "e": "cover", "d": d, "on": covered])
-                }
-            }
-            if let pid, let w = shown.first(where: { ordinary($0) && $0.pid == Int(pid) })?.id, w != top { top = w; emit(["t": t, "e": "top", "w": w]) }
-        }
-        let changed = live.filter { before[$0.key] != $0.value }, gone = before.keys.filter { live[$0] == nil }
-        if !changed.isEmpty || !gone.isEmpty {
-            emit(["t": t, "e": "win", "w": Dictionary(uniqueKeysWithValues: changed.map { (String($0.key), $0.value) }), "gone": gone])
-            before = live
-        }
-        if let pid, pid != front { front = pid; emit(["t": t, "e": "front", "pid": Int(pid)]) }
         if t > nextReport {
             gaps.sort()
-            emit(["t": t, "e": "rate", "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!)])
+            emit(["t": t, "e": "rate", "of": name, "median": r1(gaps[gaps.count / 2]), "p99": r1(gaps[gaps.count * 99 / 100]), "max": r1(gaps.last!)])
             gaps = []; nextReport = t + 5
         }
         if shared.rest { usleep(250_000); last = now(); continue }  // Looking costs processor time, also in the window server
-        let left = 0.003 - (now() - t)
+        let left = every - (now() - t)
         if left > 0 { mach_wait_until(mach_absolute_time() + UInt64(left * perSecond)) }
+    }
+}
+
+/// Where the tracked windows are and which app is in front. In every event `p` is the look before: it happened after that.
+func watchPlaces() {
+    var before: [Int: [Int]] = [:], front: pid_t = -1
+    regularly(0.003, "places") { t, p in
+        var changed: [String: [Int]] = [:], gone: [Int] = []
+        let tracked = shared.tracked
+        for id in tracked {
+            var r = CGRect.zero
+            guard let connection, let boundsCall, boundsCall(connection, UInt32(id), &r) == 0 else {
+                if before.removeValue(forKey: id) != nil { gone.append(id) }
+                continue
+            }
+            let place = [0, Int(r.minX.rounded()), Int(r.minY.rounded()), Int(r.width.rounded()), Int(r.height.rounded()), 1]
+            if before[id] != place { before[id] = place; changed[String(id)] = place }
+        }
+        for id in before.keys where !tracked.contains(id) { before[id] = nil; gone.append(id) }
+        if !changed.isEmpty || !gone.isEmpty { emit(["t": t, "p": p, "e": "win", "w": changed, "gone": gone]) }
+        if let pid = frontPid(), pid != front { front = pid; emit(["t": t, "p": p, "e": "front", "pid": Int(pid)]) }
+    }
+}
+
+/// What only the whole list of windows says: which are on screen, which one is on top, whether a cover is up. It takes
+/// several ms, so a process of its own does it and the places are never late because of it.
+func watchOrder() {
+    var top = -1, cover: Set<Int> = [], off: Set<Int> = []
+    regularly(0.008, "order") { t, p in
+        let shown = list(.optionOnScreenOnly), ids = Set(shown.filter { ordinary($0) && $0.alpha > 0 }.map(\.id))
+        let away = shared.tracked.subtracting(ids)
+        if away != off {
+            emit(["t": t, "p": p, "e": "on", "w": Dictionary(uniqueKeysWithValues: away.symmetricDifference(off).map { (String($0), away.contains($0) ? 0 : 1) })])
+            off = away
+        }
+        let wm = Int(shared.wm), own = shown.filter { $0.pid == wm && $0.layer > 0 && $0.alpha > 0.05 }
+        for (d, display) in shared.displays.enumerated() {
+            let covered = own.contains { let part = $0.rect.intersection(display); return !part.isNull && part.width * part.height > 0.6 * display.width * display.height }
+            if covered != cover.contains(d) {
+                if covered { cover.insert(d) } else { cover.remove(d) }
+                emit(["t": t, "p": p, "e": "cover", "d": d, "on": covered])
+            }
+        }
+        if let pid = frontPid(), let w = shown.first(where: { ordinary($0) && $0.pid == Int(pid) })?.id, w != top { top = w; emit(["t": t, "p": p, "e": "top", "w": w]) }
     }
 }
 
@@ -262,12 +271,13 @@ func setFlag(_ pid: pid_t) {
     AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
 }
 
-func record() {
+func record(hands: Bool) {
     let waits = [5, 8, 12, 20, 35, 55, 80]
     var assisted: [pid_t: Int] = [:], eyes: [Eyes] = []
     let assistLock = NSLock()
-    watchPerson()
-    let sampler = Thread { sample() }
+    if hands { watchPerson() }
+    let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "measuring")
+    let sampler = Thread { if hands { watchPlaces() } else { watchOrder() } }
     sampler.qualityOfService = .userInteractive
     sampler.start()
     Thread {
@@ -276,6 +286,7 @@ func record() {
             switch p.first {
             case "rest": shared.rest = p[1] == "on"
             case "wm": shared.wm = pid_t(p[1])!
+            case "track": shared.tracked = Set(p.dropFirst().compactMap { Int($0) })
             case "own": shared.own = Set(p.dropFirst().compactMap { pid_t($0) })
             case "display":
                 eyes.append(Eyes(eyes.count))
@@ -324,12 +335,13 @@ func record() {
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(waits[turn % waits.count])) { setFlag(pid) }
     }
     emit(["t": now(), "e": "up", "tap": tap != nil])
-    RunLoop.main.run()
+    withExtendedLifetime(activity) { RunLoop.main.run() }
 }
 
 let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
-case "record": record()
+case "record": record(hands: true)
+case "order": record(hands: false)
 case "burn":
     let parent = pid_t(arguments[2])!
     var x = 1.0, next = 0.0

@@ -40,10 +40,40 @@ class Judging(unittest.TestCase):
     def test_a_good_switch_passes(self):
         r = judged(recording(GOOD))
         self.assertTrue(r["ok"])
-        self.assertEqual((r["partly_bare"], r["slides"], r["first"], r["old_after"], r["window_front"]), (0, 0, 20, 40, 30))
+        self.assertEqual((r["partly_bare"], r["slides"], r["first"], r["old_after"], r["window_front"]), (0, 0, (12, 20), (32, 48), (18, 30)))
 
     def test_bare_desktop_is_seen(self):
         self.assertEqual(judged(recording([(0.02, A, OUT), (0.06, B, IN)]))["partly_bare"], 40)
+
+    def test_a_pause_gives_bounds(self):
+        look = lambda t, w, r, p: {**win(10 + t, w, r), "p": 10 + p}
+        rest = recording([])
+        # The old one was seen leaving at 20 ms, the new one at 54 ms after a pause of 34
+        r = judged(rest + [look(0.02, A, OUT, 0.017), look(0.054, B, IN, 0.02)])
+        self.assertEqual((r["bare_span"], r["first"], r["measured"]), ((0, 37), (20, 54), True))
+        # Longer than the pause: bare for sure
+        r = judged(rest + [look(0.02, A, OUT, 0.017), look(0.1, B, IN, 0.066)])
+        self.assertEqual(r["bare_span"], (46, 83))
+        # Both in one pause
+        r = judged(rest + [{**look(0.054, A, OUT, 0.02), "w": {"1": [11, *OUT, 1], "2": [12, *IN, 1]}}])
+        self.assertEqual((r["bare_span"], r["measured"]), ((0, 34), True))
+        # The whole switch in one pause
+        r = judged(rest + [{**look(0.054, A, OUT, -0.01), "w": {"1": [11, *OUT, 1], "2": [12, *IN, 1]}}])
+        self.assertFalse(r["measured"])
+        # The new one came first and the old one left later: never bare, however long the pause
+        self.assertEqual(judged(rest + [look(0.02, B, IN, 0.017), look(0.09, A, OUT, 0.02)])["bare_span"], (0, 0))
+
+    def test_only_what_is_sure_fails(self):
+        verdict = lambda *values: judge.times("x", list(values), 60, 100, 1)[3]
+        self.assertEqual([verdict((61, 80)), verdict((50, 80)), verdict((50, 59))], ["FAIL", "not measured", "pass"])
+        self.assertEqual([judge.count("x", "0", b, 9, 1, maybe=m)[1:4:2] for b, m in ((1, 2), (0, 2), (0, 0))], [["1 to 3 of 9", "FAIL"], ["0 to 2 of 9", "not measured"], ["0 of 9", "pass"]])
+
+    def test_the_short_table_keeps_what_failed(self):
+        now = [["a, g", "0 of 9", "0", "pass", "g"], ["b, g", "1 of 9", "0", "FAIL", "g"], ["c, g", "–", "0", "not measured", "g"]]
+        text = judge.table("new", now, "old", [["a, g", "3 of 9", "0", "FAIL", "g"]])
+        self.assertIn("| b, g | 1 of 9 | 0 | **FAIL** |", text)
+        self.assertIn("| c, g | – | 0 | not measured |", text)
+        self.assertIn("| g: 1 more | a 0 of 9 | | pass | failed there: a | |", text)
 
     def test_a_slide_is_seen(self):
         self.assertEqual(judged(recording([(0.02 + i / 100, B, [900 - 100 * i, 30, 1000, 770]) for i in range(10)] + [(0.2, A, OUT)]))["slides"], 1)
@@ -53,7 +83,7 @@ class Judging(unittest.TestCase):
         self.assertGreater(judged(bad)["partly_bare"], 0)
         cover = [{"t": 10.01, "e": "cover", "d": 0, "on": True}, {"t": 10.3, "e": "cover", "d": 0, "on": False}, {"t": 10.1, "e": "seen", "d": 0, "c": [[90, 90, 90]]}]
         r = judged(sorted(bad + cover, key=lambda e: e["t"]))
-        self.assertEqual((r["partly_bare"], r["slides"], r["old_after"], r["first"]), (0, 0, 0, 60))
+        self.assertEqual((r["bare_span"], r["slides"], r["first"]), ((0, 0), 0, (52, 60)))
         self.assertEqual(r["cover"], {"longest": 290, "count": 1, "in_time": True, "drawn": True})
 
     def test_a_cover_that_comes_late_or_draws_nothing_fails(self):
@@ -88,12 +118,14 @@ class Judging(unittest.TestCase):
         right = [win(10.01, 4, FAR), win(10.02, 3, FAR_OUT)]
         self.assertTrue(judged(recording(GOOD) + BOTH + right, TWO, **path)["ok"])
         self.assertFalse(judged(recording(GOOD) + BOTH, TWO, **path)["ok"])  # The other display never followed
+        # Nor is the next burst blamed for that
+        self.assertEqual(judged(recording(GOOD) + BOTH, TWO, before={"0": "1", "1": "4"}, after={"0": "2", "1": "4"})["other_end"], [])
 
     def test_only_the_focus_moves(self):
         events = [win(1, A, OUT), win(1, B, IN), *BOTH, {"t": 1, "e": "front", "pid": 13}, {"t": 1, "e": "top", "w": 3}, {"t": 10.03, "e": "front", "pid": 12}, {"t": 10.03, "e": "top", "w": B}]
         same = {"kind": "focus", "before": {"0": "2", "1": "3"}}
         r = judged(events, TWO, **same)
-        self.assertEqual((r["ok"], r["moved"], r["window_front"]), (True, False, 30))
+        self.assertEqual((r["ok"], r["moved"], r["window_front"]), (True, False, (18, 30)))
         self.assertTrue(judged(events + [win(10.1, 3, [1001, 30, 800, 570])], TWO, **same)["moved"])
 
     def test_nothing_measured_is_never_a_pass(self):
@@ -108,8 +140,8 @@ class FakeTool(gate.Tool):
 
     def __init__(self, mac):
         self.events, self.rects, self.on, self.owners, self.changed, self.stopped = [], {}, {}, {}, 0, None
-        self.armed, self.count, self.watched, self.mac, self.pid, self.front, self.top = True, 0, set(), mac, 0, None, None
-        self.process = self
+        self.armed, self.count, self.mac, self.pid, self.front, self.top = True, 0, mac, 0, None, None
+        self.process = self.second = self
         self.stdin = self
         self.show()
 
@@ -118,6 +150,7 @@ class FakeTool(gate.Tool):
     flush = lambda self: None
     wait = lambda self, seconds=0: 0
     kill = lambda self: None
+    both = lambda self, line: None
     sleep = lambda self, seconds: gate.Tool.sleep(self, seconds * 0.01)
     quiet = lambda self, start, least, still, most=4, arrived=lambda: True: gate.Tool.quiet(self, start, least * 0.01, still * 0.01, 0.3, arrived)
 
@@ -185,6 +218,45 @@ class FakeTool(gate.Tool):
 analyse_covers = judge.analyse.covers
 ONE = [{"name": "Main", "screen": SCREEN, "area": AREA, "hz": 60}]
 PAIR = [*ONE, {"name": "Built-in", "screen": [1000, 0, 800, 600], "area": [1000, 30, 800, 570], "hz": 120}]
+
+
+class TwoProcesses(unittest.TestCase):
+    """gate.Tool with a script in place of the real recorder: what both processes say becomes one state."""
+
+    def test_both_are_heard_and_told(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = pathlib.Path(folder) / "recorder"
+            script.write_text('''#!/bin/bash
+echo "{\\"t\\": 1, \\"e\\": \\"up\\"}"
+while read -r line; do case "$line" in
+  track*) if [ $1 = record ]; then echo '{"t": 2, "p": 1.9, "e": "win", "w": {"7": [0, 1, 2, 3, 4, 1]}, "gone": []}'; else sleep 0.2; echo '{"t": 3, "p": 2.9, "e": "on", "w": {"7": 0}}'; fi ;;
+  key*) [ $1 = record ] && echo '{"t": 4, "e": "go", "tag": "1"}' || echo '{"t": 4, "e": "go", "tag": "wrong"}' ;;
+  quit) exit 0 ;;
+esac; done
+''')
+            script.chmod(0o755)
+            kept, gate.TOOL = gate.TOOL, script
+            try:
+                tool = gate.Tool()
+                tool.track([7])
+                end = gate.clock() + 5
+                while tool.on.get(7) != 0 and gate.clock() < end:
+                    gate.time.sleep(0.01)
+                self.assertEqual((tool.rects[7], tool.on[7]), ([1, 2, 3, 4], 0))
+                self.assertEqual([e["w"]["7"][5] for e in tool.events if e["e"] == "win"], [1, 0])
+                tool.tell("key 18 1")
+                self.assertEqual(tool.when("go", "1")["t"], 4)
+                self.assertFalse(any(e.get("tag") == "wrong" for e in tool.events))
+                tool.armed = False
+                tool.both("quit")
+                self.assertEqual((tool.process.wait(3), tool.second.wait(3)), (0, 0))
+            finally:
+                gate.TOOL = kept
+                for p in (tool.process, tool.second):
+                    p.kill()
+                    p.wait()
+                    p.stdin.close()
+                    p.stdout.close()
 
 
 class Mac:
@@ -306,8 +378,9 @@ class Flow(unittest.TestCase):
             self.assertEqual(sum(w["group"] == "own" for w in real), 64)
             self.assertGreaterEqual(sum(w["group"] == "owner" for w in real), 42)
             self.assertEqual(sum(w["group"] == "burst" for w in g.switches), 50)
+            said += (g.out / "table-full.md").read_text()
             self.assertIn("6 Last key wins, all | 0 of 50 | 0 wrong | pass", said)
-            self.assertNotIn("FAIL", said, said)
+            self.assertNotIn("**FAIL**", said, said)
             self.assertNotIn("Wrong at the end", said)
             for line in ("8 Started again: every window in its place", "7 A click on the other window counts", "5 On an empty workspace nobody gets the key"):
                 self.assertIn(line, said)
@@ -337,7 +410,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(stopped, "somebody touched the Mac")
         self.assertEqual(mac.switched, 30)
         self.assertIn("Stopped early", said)
-        self.assertIn("too few", said)
+        self.assertIn("(few)", said)
         self.assertEqual(mac.at, "6")  # It was on one of the test workspaces
 
     def test_the_last_other_label_stands_beside_it(self):
