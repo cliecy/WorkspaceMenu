@@ -247,6 +247,7 @@ enum NewWindowOrigin {
         // Corner unhiding clamps with lastFloatingSize, so record the size the user currently sees.
         window.lastFloatingSize = CGSize(width: rect.width, height: rect.height)
     }
+    leavesStrip(window, in: workspace)
     window.bindAsFloatingWindow(to: workspace)
     if byMode { modeFloatedWindows.insert(window.windowId) }
 }
@@ -393,7 +394,7 @@ enum NewWindowOrigin {
     hotkey: Bool = false,
     _ body: @MainActor () async -> T,
 ) async -> T? {
-    guard workspaceMenuEngineReady || isUnitTest, let token: RunSessionGuard = .isServerEnabled else { return nil }
+    guard workspaceMenuEngineReady, let token: RunSessionGuard = .isServerEnabled else { return nil }
     return try? await runLightSession(hotkey ? .hotkeyBinding : .menuBarButton, token) { await body() }
 }
 

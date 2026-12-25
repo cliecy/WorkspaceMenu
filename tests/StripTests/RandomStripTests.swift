@@ -324,7 +324,7 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                     }
                     start = .some(nil)
                 case 21, 22: // Windows float, are minimised or go to native fullscreen
-                    let leaving = model.here.filter { _ in Int.random(in: 0 ..< 4, using: &random) == 0 }
+                    let leaving = Set(model.here.sorted().filter { _ in Int.random(in: 0 ..< 4, using: &random) == 0 })
                     log.append("\(leaving.sorted()) leave")
                     if model.away.isEmpty { whole = strip }
                     disturbs = false
@@ -332,11 +332,11 @@ func randomCommandSequencesKeepEveryRule(batch: Int) throws {
                     _ = model.sync(model.here.subtracting(leaving).sorted(), away: model.away.union(leaving), focused: nil)
                     if !leaving.isDisjoint(with: old.here), model.focused != old.focused { start = .some(nil) }
                 case 24, 25, 35: // Some of them come back
-                    let back = Bool.random(using: &random) ? model.away : model.away.filter { _ in Bool.random(using: &random) }
+                    let back = Bool.random(using: &random) ? model.away : Set(model.away.sorted().filter { _ in Bool.random(using: &random) })
                     let focus = Bool.random(using: &random) ? back.min() : nil
                     log.append("\(back.sorted()) come back, focused \(focus as Any)")
                     let now = model.here.union(back)
-                    strip.sync(windows: now.shuffled(using: &random), away: model.away.subtracting(back), focused: focus, portrait: isPortrait)
+                    strip.sync(windows: now.sorted().shuffled(using: &random), away: model.away.subtracting(back), focused: focus, portrait: isPortrait)
                     if model.sync(now.sorted(), away: model.away.subtracting(back), focused: focus) {
                         disturbs = false
                     } else {
