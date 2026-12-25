@@ -55,6 +55,7 @@ jobs:
       features_args: ${{ steps.plan.outputs.features_args }}
       starts: ${{ steps.plan.outputs.starts }}
       starts_candidate: ${{ steps.plan.outputs.starts_candidate }}
+      starts_before: ${{ steps.plan.outputs.starts_before }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -176,7 +177,7 @@ jobs:
       matrix:
         runner: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -211,12 +212,13 @@ jobs:
         env:
           CANDIDATE: ${{ needs.plan.outputs.starts_candidate }}
           OLD: ${{ needs.plan.outputs.starts }}
+          BEFORE: ${{ needs.plan.outputs.starts_before }}
         run: |
           zip="WorkspaceMenu-$OLD-macOS-universal.zip"
           mkdir -p /tmp/lab/old
           for file in "$zip" "$zip.sha256"; do curl -fsSL --retry 3 -o "/tmp/lab/old/$file" "https://github.com/cliecy/WorkspaceMenu/releases/download/v$OLD/$file"; done
           (cd /tmp/lab/old && shasum -a 256 -c "$zip.sha256" && ditto -x -k "$zip" .)
-          python3 -B lab/starts.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" --old "$OLD=/tmp/lab/old/WorkspaceMenu.app" --out out
+          python3 -B lab/starts.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" --old "$OLD=/tmp/lab/old/WorkspaceMenu.app" ${BEFORE:+--before "$BEFORE=/tmp/lab/builds/$BEFORE/WorkspaceMenu.app"} --out out
       - if: always()
         run: |
           for file in features starts; do if [[ -f out/$file.md ]]; then cat "out/$file.md" >> "$GITHUB_STEP_SUMMARY"; fi; done

@@ -1,11 +1,11 @@
 """First start on a clean Mac, the update from the released version with its settings and config, and a crash with hidden windows.
 Only on a hosted Mac.
 
-starts.py --candidate <label>=<app bundle> --old <label>=<app bundle> [--tries 3] --out <folder>"""
-import argparse, json, pathlib, plistlib, shutil, subprocess, sys, time, traceback
+starts.py --candidate <label>=<app bundle> --old <label>=<app bundle> [--before <label>=<app bundle>] [--tries 3] --out <folder>"""
+import argparse, hashlib, json, pathlib, platform, plistlib, shutil, subprocess, sys, time, traceback
 
 import features
-from features import App, Lab, WORK, here
+from features import App, KEY, Lab, Lines, WORK, here
 from managers import WorkspaceMenu, home, run
 
 CONFIG = home / ".config/aerospace/aerospace.toml"
@@ -20,12 +20,40 @@ OLD_SETTINGS = {
 }
 LAYOUTS = {"1": ["arrange", "main-left"], "2": ["window-mode", "keep-layout-off"], "3": ["arrange", "grid"], "4": ["arrange", "free"]}
 HOMES = {"a": "1", "b": "1", "c": "2", "d": "3", "e": "3", "f": "4"}
+AROUND = {"a": "1", "b": "1", "e1": "2", "e2": "4", "d": "4", "f": "3"}  # For replace and quitting; e1 and e2 are Electron's
+ELECTRON = "45.8.2"
+SUMS = {"arm64": "4b70082b29acbb746d1a0d4f20290ca7f988f2c07a29a2082b2b3b88bac79b1e", "x64": "5f24b6b10fdc4c40ca1ff4927cc4f7f29a3743f63230a4970d10c282f5b8ab2f"}
+
+
+def electron():
+    """The real one, fetched on the hosted Mac"""
+    folder = WORK / "electron"
+    program = folder / "Electron.app/Contents/MacOS/Electron"
+    if not program.exists():
+        arch = "arm64" if platform.machine() == "arm64" else "x64"
+        folder.mkdir(parents=True, exist_ok=True)
+        archive = folder / "electron.zip"
+        run("curl", "-fsSL", "--retry", "3", "-o", archive, f"https://github.com/electron/electron/releases/download/v{ELECTRON}/electron-v{ELECTRON}-darwin-{arch}.zip", check=True, timeout=300)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != SUMS[arch]:
+            raise RuntimeError("the Electron archive is not the expected one")
+        run("ditto", "-x", "-k", archive, folder, check=True, timeout=120)
+    return program
+
+
+class Electron(Lines):
+    def __init__(self, name, color, hides):
+        super().__init__(electron(), here / "electron.js", name, ",".join(map(str, color)), "hides" if hides else "closes")
+        self.name = name
+        self.ready = self.wait(lambda e: e["e"] == "ready", most=60)
+        self.pid, self.ids = self.ready["pid"], {int(n): w for n, w in self.ready["windows"].items()}
+
+    look = App.look
 
 
 class Starts(Lab):
-    def __init__(self, m, tries, out, new, old):
+    def __init__(self, m, tries, out, new, old, before=None):
         super().__init__(m, tries, out)
-        self.new, self.old, self.crashes = new, old, self.reports()
+        self.new, self.old, self.before, self.crashes = new, old, before or new, self.reports()
 
     def reports(self):
         return {p.name for p in REPORTS.glob("WorkspaceMenu*")} if REPORTS.exists() else set()
@@ -74,16 +102,16 @@ class Starts(Lab):
             self.apps.append(App(name, features.COLORS[name], **options))
             time.sleep(0.3)
 
-    def settle(self):
+    def settle(self, homes=HOMES):
         """Every app on its workspace, also when it takes its time."""
         for app in self.apps:
             self.until(lambda: self.m.knows(app.ids[1]), 15)
         for _ in range(4):
-            if (now := self.workspaces()) == HOMES:
+            if (now := self.workspaces()) == homes:
                 return
             for app in self.apps:
-                if now.get(app.name) != HOMES[app.name]:
-                    self.m.place(app.ids[1], HOMES[app.name])
+                if now.get(app.name) != homes[app.name]:
+                    self.m.place(app.ids[1], homes[app.name])
             time.sleep(2)
         raise RuntimeError(f"the windows did not go to their workspaces: {self.workspaces()}")
 
@@ -275,12 +303,157 @@ class Starts(Lab):
             self.row(f"crash{slow}: --bring-windows-back brings all back and ends", back)
             self.row(f"crash{slow}: started again after that, every window on its workspace", after)
 
+    # ---- the app is replaced, and it quits while a close is on its way
+
+    def around(self, **options):
+        """Windows in view and out of view, two of them of a real Electron app"""
+        for name in ("a", "b", "d", "f"):
+            self.apps.append(App(name, features.COLORS[name], **(options if name == "a" else {})))
+            time.sleep(0.3)
+        self.apps += [Electron("e1", (150, 60, 200), False), Electron("e2", (230, 120, 30), True)]
+        if len(self.apps[0].ids) > 1:  # Tabs: the window manager knows the one in front
+            self.apps[0].ids = {1: self.apps[0].ids[len(self.apps[0].ids)]}
+        self.settle(AROUND)
+        self.cli("workspace", "1")
+        time.sleep(1.5)
+        for app in self.apps:
+            app.mark = len(app.events)
+
+    def touched(self, but=()):
+        """What happened to the windows since the last time: one that closed, was asked to, was hidden, went into the Dock, or is no longer there"""
+        out = []
+        for app in self.apps:
+            if app.name in but:
+                continue
+            what = [f"{e['e']} {e.get('at', '')}".strip() for e in app.events[app.mark:] if e["e"] in ("asked", "closed", "hide", "minimize", "quits", "key")]
+            app.mark = len(app.events)
+            if app.process.poll() is not None:
+                out.append(f"{app.name} has ended")
+                continue
+            now = app.look()
+            if not now["windows"] or not now.get("visible", True) or now.get("minimized"):
+                what.append("its window is gone" if not now["windows"] else "its window cannot be seen")
+            if what:
+                out.append(f"{app.name}: {', '.join(what)}")
+        return out
+
+    def in_sight(self, but=()):
+        return {n: self.seen(f) for n, f in self.frames_there().items() if n not in but}
+
+    def frames_there(self):
+        return {app.name: f["1"] for app in self.apps if "1" in (f := app.look()["frames"])}
+
+    def clock(self):
+        return time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
+
+    def fresh_config(self, build):
+        self.wipe()
+        self.m.install(build)
+        CONFIG.write_text((here / "hosted.toml").read_text() + features.MORE)
+        self.m._launch()
+
+    def start_again(self):
+        """Faults of a start with everything open: windows lost, on another workspace, not in sight there, or on top where they should not be"""
+        faults = []
+        run("open", self.m.app, check=True)
+        if self.until(lambda: self.m.current(), 40) is None:
+            return ["it did not answer within 40 s"]
+        time.sleep(4)
+        if (at := self.m.current()) != "1":
+            faults.append(f"workspace {at} in front, not 1")
+        wanted = {app.name: AROUND[app.name] for app in self.apps}
+        if (places := self.workspaces()) != wanted:
+            faults.append(f"windows on {places}")
+        for ws in ("2", "3", "4", "1"):
+            self.cli("workspace", ws)
+            time.sleep(0.8)
+            for n, part in self.in_sight().items():
+                if wanted[n] == ws and part < 0.6:
+                    faults.append(f"{n} not in sight on workspace {ws}")
+                elif wanted[n] != ws and part > 0.1:
+                    faults.append(f"{n} in sight on workspace {ws}")
+        return faults
+
+    def replace(self):
+        """As a new build is put in: the old one ends, the bundle is another, the new one starts. The apps go on all the time."""
+        rounds = max(10, self.tries)
+        for how in ("quit", "ended with SIGTERM", "killed"):
+            self.fresh_config(self.before)
+            self.around()
+            tries = {"the old one ends: every window there and in sight": [], "the new one starts: every window there, in its workspace, in sight": []}
+            for i in range(rounds):
+                time.sleep(3.5)  # What a restart needs is written down 3 s after a change
+                self.touched()
+                at, faults = self.clock(), []
+                if how == "quit":
+                    took = self.quit()
+                else:
+                    subprocess.run(["kill", "-TERM" if how != "killed" else "-KILL", *self.pid().split()])
+                    took = self.until(lambda: not self.pid(), 12)
+                if took is None:
+                    faults.append("it did not end within 12 s")
+                    self.m.stop()
+                time.sleep(1)
+                if how != "killed":
+                    faults += [f"{n} out of sight" for n, part in self.in_sight().items() if part < 0.3]
+                faults += self.touched() + self.fresh_crash()
+                first, second = tries.values()
+                first.append((f"round {i + 1}, {at}: " + "; ".join(faults) if faults else None, took and took * 1000))
+                at = self.clock()
+                self.bundle(self.new if i % 2 == 0 else self.before)
+                self.allow()
+                faults = self.start_again() + self.touched() + self.fresh_crash()
+                second.append((f"round {i + 1}, {at}: " + "; ".join(faults) if faults else None, None))
+                if faults:  # Every round begins with all windows where they belong
+                    self.clear()
+                    self.fresh_config(self.new if i % 2 == 0 else self.before)
+                    self.around()
+            for what, some in tries.items():
+                self.row(f"replaced, the old one {how}: {what}", some)
+            self.clear()
+
+    def quitting(self):
+        """Close is pressed, the app takes its time to close the window or to answer, and WorkspaceMenu quits meanwhile."""
+        self.fresh_config(self.new)
+        for what, options in (("an app that needs 1.5 s to close", {"closing": 1500}), ("an app that needs 100 ms per answer and 1.5 s to close", {"closing": 1500, "delay": 100}), ("tabs that need 1.5 s to close", {"closing": 1500, "tabs": 3})):
+            for wait in (0, 0.3, 1):
+                rows = []
+                for _ in range(max(5, self.tries)):
+                    self.around(**options)
+                    a = self.apps[0]
+                    ids, faults = list(a.ids.values()), []
+                    self.cli("focus", "--window-id", ids[-1])
+                    if self.until(lambda: self.focused() in ids and a.look()["active"], 6) is None:
+                        faults.append("not begun: the app did not get the focus")
+                    time.sleep(0.6)
+                    at = self.clock()
+                    self.key(KEY["w"], "alt")
+                    time.sleep(wait)
+                    took = self.quit()
+                    if took is None:
+                        faults.append("it did not quit within 12 s")
+                        self.m.stop()
+                    time.sleep(2)
+                    closed = [e["n"] for e in a.of("closed")]
+                    if len(closed) > 1:
+                        faults.append(f"closed {closed}")
+                    faults += self.touched(but=("a",))
+                    faults += [f"{n} out of sight" for n, part in self.in_sight(but=("a",)).items() if part < 0.3]
+                    faults += self.fresh_crash()
+                    a.stop()
+                    self.apps.remove(a)
+                    faults += [f"after the next start: {x}" for x in self.start_again() + self.touched() + self.fresh_crash()]
+                    rows.append((f"key at {at}: " + "; ".join(faults) if faults else None, took and took * 1000))
+                    self.clear()
+                self.row(f"quit {wait * 1000:.0f} ms after close, {what}", rows)
+
 
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--candidate", required=True)
     a.add_argument("--old", required=True)
-    a.add_argument("--parts", nargs="+", default=["first", "crash", "update"])
+    a.add_argument("--before", help="The build that is replaced in the part replace; without it the candidate itself")
+    a.add_argument("--parts", nargs="+", default=["first", "crash", "update", "replace", "quitting"])
     a.add_argument("--tries", type=int, default=3)
     a.add_argument("--out", type=pathlib.Path, required=True)
     a = a.parse_args()
@@ -289,7 +462,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     features.compile_all()
     (label, new), (old_label, old) = a.candidate.split("=", 1), a.old.split("=", 1)
-    lab = Starts(m, a.tries, out, new, old)
+    lab = Starts(m, a.tries, out, new, old, a.before and a.before.split("=", 1)[1])
     lab.main_size()
     for part in a.parts:
         print(f"\n== {part}", flush=True)
