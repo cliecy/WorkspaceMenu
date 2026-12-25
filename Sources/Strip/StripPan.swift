@@ -215,7 +215,7 @@ extension ColumnStrip {
     /// screen shows something, and halfway between two such places it goes from one to the other.
     /// `home`: a row that fills less than that anyway doesn't have to fill more.
     func filledOffset(_ offset: Double, home: Double) -> Double {
-        guard let limits, limits.sharesEdge else { return offset }
+        guard let limits, limits.sharesEdge, !limits.showsPictures else { return offset }
         let edges = panEdges, least = min(shares(edges, at: home, limits).reduce(0, +), 0.5) - 1e-6
         func isFilled(_ offset: Double) -> Bool { shares(edges, at: offset, limits).reduce(0, +) >= least }
         if isFilled(offset) { return offset }
