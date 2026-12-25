@@ -176,7 +176,7 @@ final class SwitchCover {
             // Under a cover the real windows are anywhere, and only the pictures count.
             let isThere = running == nil ? isInView : wasDrawn != nil
             // Some apps keep a piece of a hidden window in view. That is not where it comes from.
-            let wasHidden = before.windows[id]?.wanted == .hidden || rows[id].map { window.restedAway?.at.isSame($0) ?? false } ?? false
+            let wasHidden = before.windows[id]?.wanted == .hidden
 
             let role: MotionWindow.Role
             if window.isWanted, window.display == display {
