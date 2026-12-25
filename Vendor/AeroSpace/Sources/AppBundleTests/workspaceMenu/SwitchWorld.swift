@@ -109,6 +109,8 @@ final class SwitchWorld {
         var sliver: CGFloat = 0
         /// For this long after it has come to another display, its size is cut at the edge of the old one.
         var cutsFor = 0
+        /// The list has it at the old place for so long after it has come to another display, and nobody tells of it then.
+        var showsAfter = 0
         /// It only says that it is done, whatever it made of the size. Else it says which size it has.
         var claimsItsSize = true
         /// So many sizes it says yes to and forgets.
@@ -139,6 +141,7 @@ final class SwitchWorld {
         fileprivate var target: CGRect?
         /// It still counts as being there.
         fileprivate var old: (display: CGRect, until: Int)?
+        fileprivate var shown: (frame: CGRect, until: Int)?
     }
 
     private(set) var windows: [WindowId: Window] = [:]
@@ -234,7 +237,7 @@ final class SwitchWorld {
                     strayed.remove(id)
                     let left = displays.max { shared($0, id) < shared($1, id) }?.area
                     if !isRefused { move(id, CGRect(origin: ask.frame.map { CGPoint(x: $0.minX + app.shift, y: $0.minY + app.drop) } ?? corner(size, ask.display, app), size: size), slide: app.slide) }
-                    if let left, left != displays.max(by: { shared($0, id) < shared($1, id) })?.area { windows[id]!.old = (left, now + app.cutsFor) }
+                    if let left, left != displays.max(by: { shared($0, id) < shared($1, id) })?.area { (windows[id]!.old, windows[id]!.shown) = ((left, now + app.cutsFor), (before, now + app.showsAfter)) }
                     note(.moved(id))
                     feed(.answered(ask.number, .moved))
                     if app.sizeErrors > 0 {
@@ -318,11 +321,11 @@ final class SwitchWorld {
     private func look() {
         guard !hasQuit else { return }
         if isBlind || isScaled { return feed(.looked(nil)) }
-        moved = []
+        moved = moved.filter { id in windows[id]?.shown.map { now < $0.until } ?? false } // The list doesn't have those yet
         var frames: [WindowId: CGRect?] = [:]
         for (id, window) in windows {
             if window.isAway { frames[id] = .some(nil); continue }
-            let frame = frame(id)
+            let frame = window.shown.flatMap { now < $0.until ? $0.frame : nil } ?? frame(id)
             frames[id] = frame
             if let target = window.target, isNear(frame, target) { windows[id]!.target = nil; note(.seen(id)) }
         }
@@ -783,6 +786,7 @@ final class SwitchWorld {
         if lastTarget == id { lastTarget = new }
         if front == id { front = new }
         if strayed.remove(id) != nil { strayed.insert(new) }
+        if moved.remove(id) != nil { moved.insert(new) }
         feed(.tab(from: id, to: new))
         if !isPaused { wish(isCommand: false) }
         return new

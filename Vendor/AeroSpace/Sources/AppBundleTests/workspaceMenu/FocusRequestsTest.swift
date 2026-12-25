@@ -90,6 +90,19 @@ struct FocusRequestsTest {
         #expect(follows(report(nine, 3000)) == 9 && requests.isOverruled(key) == isChosen)
     }
 
+    /// Cmd-Tab, and the app that comes was also on its way by itself. Then a shortcut, and only after that another app (seed 3264).
+    @Test(arguments: [true, false]) func aShortcutEndsTheWaitForTheAppOfCommandTab(hasShortcut: Bool) {
+        arrive(one, 0)
+        _ = go(two, 100)
+        _ = go(one, 101)
+        requests.pressed(isCommand: true)
+        _ = comes(2, 150)
+        let key = requests.nextNumber()
+        if hasShortcut { requests.usedShortcut() }
+        _ = comes(9, 200)
+        #expect(requests.isOverruled(key) != hasShortcut)
+    }
+
     /// Judge 11, seed 246: a burst, then Cmd-Tab. An app from the burst comes before the one that was chosen.
     @Test(arguments: [true, false]) func aLateAppDoesNotUseUpCommandTab(saysItsWindow: Bool) {
         arrive(one, 0)

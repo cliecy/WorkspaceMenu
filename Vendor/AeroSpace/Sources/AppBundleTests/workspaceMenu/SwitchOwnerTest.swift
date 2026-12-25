@@ -568,6 +568,20 @@ struct SwitchOwnerTest {
         #expect(world.lastTime(.asked(moves))! < start + (claims ? SwitchOwner.Limit.late : 0) + 40, "\(world.text)")
     }
 
+    /// As recorded in the gate: both sizes cut, the app says 741, and the list has the window at its new place that long
+    /// after the position. A look before that says nothing, and the size would still be cut.
+    @Test(arguments: [0, 2], [23, 31, 42, 78]) func aCutSizeIsMendedWhenTheWindowIsThere(way: Int, showsAfter: Int) {
+        let (world, moves) = crossing(way, cutFor: showsAfter, claims: false)
+        world.app(of: moves).showsAfter = showsAfter
+        let before = world.looks
+        world.moveWindow(to: Self.ways[way].to, follow: true)
+        while world.count(.moved(moves)) == 0 { world.pass(1) }
+        let moved = world.now
+        end(world)
+        #expect(world.count(.asked(moves)) == 2 && world.lastTime(.asked(moves))! <= moved + 2 * showsAfter, "\(world.text)")
+        #expect(world.looks - before <= 7, "\(world.looks - before) looks")
+    }
+
     /// Cut that time too. After the rest it is asked for again as ever, and is right.
     @Test(arguments: [false, true]) func aSizeThatIsCutTwiceIsMendedAtRest(claims: Bool) {
         let (world, moves) = crossing(0, cutFor: 100, claims: claims)

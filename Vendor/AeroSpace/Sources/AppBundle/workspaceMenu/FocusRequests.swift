@@ -627,6 +627,7 @@ struct FocusRequests {
 
     /// The keys belong to a shortcut of ours.
     mutating func usedShortcut() {
+        commandSince = nil
         if case .key = choice { choice = nil }
     }
 }
