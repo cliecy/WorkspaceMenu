@@ -4,7 +4,7 @@
 
 This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
 
-[Install WorkspaceMenu](install.md) on macOS 14 or later. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+[Install WorkspaceMenu](install.md) on macOS 15.4 or later with Apple silicon. On an older macOS or an Intel Mac, use [version 2](https://github.com/cliecy/WorkspaceMenu/releases?q=v2), the last one for these Macs. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
 ---
 
@@ -241,7 +241,7 @@ Side buttons cycle only occupied numbered desktop workspaces on the pointer’s 
 
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. When an update is out, the panel shows it in its top row. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
-When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** downloads the ZIP for your Mac or opens the release page if the ZIP is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ### Diagnostics
 

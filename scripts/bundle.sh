@@ -4,14 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 input=${1:?Expected a directory of linked executables}
 swift=${2:-$(command -v swift)}
+source_version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+version=${3:-$source_version}
 stage=$(mktemp -d "$PWD/build/bundle.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/WorkspaceMenu.app"
 contents="$app/Contents"
 res="$contents/Resources"
 mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res"/{AeroSpace,Defi}
-cp WorkspaceMenu/Info.plist "$contents/"
+# Only a test version differs from Info.plist, and only in this line. scripts/sign-package.sh checks that.
+sed "s|<string>$source_version</string>|<string>$version</string>|" WorkspaceMenu/Info.plist > "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
+[[ $(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist") == "$version" ]]
 cp LICENSE "$res/"
 cp WorkspaceMenu/default-config.toml "$res/"
 cp Vendor/AeroSpace/{LICENSE.txt,UPSTREAM.md} "$res/AeroSpace/"

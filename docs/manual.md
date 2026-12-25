@@ -6,7 +6,7 @@ The complete handbook for **WorkspaceMenu** — covering Keep layout, the layout
 
 > **Tip inside the app:** Press **`⌘/`** anytime in WorkspaceMenu's main window (or open **Settings → Quick guide** from the menu bar panel) to open the interactive **Quick guide** with a live status checklist, drag-to-snap diagram, and your personal shortcut cheatsheet.
 
-[Install WorkspaceMenu](install.md) on macOS 14 or later. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+[Install WorkspaceMenu](install.md) on macOS 15.4 or later with Apple silicon. On an older macOS or an Intel Mac, use [version 2](https://github.com/cliecy/WorkspaceMenu/releases?q=v2), the last one for these Macs. Verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps layouts by default: once you grant access, the windows of the current desktop tile into **Follow screen**. With an existing config it keeps layouts with **Free tiling**, so your config's tree settings apply. Upgrades convert the former window behaviours (see [Upgrading](window-modes.md#upgrading-from-the-three-window-behaviours)).
 
@@ -108,6 +108,7 @@ When at least one window is in native fullscreen, the **panel** and **Workspaces
 
 - **Exit all & bring to Workspace X** collects windows from all displays. If there are several destinations, click the button for a visible desktop. WorkspaceMenu processes windows one at a time, confirms each exit through Accessibility and checks desktop membership before moving it. A workspace that keeps its layout tiles eligible windows; otherwise restored sizes stay on screen. If an app refuses, review the counts and retry.
 - **Show windows** loads titles only when expanded. **Exit fullscreen** restores one window on its original workspace; macOS may bring that app to the front as the window leaves fullscreen. **Go**, which visits one fullscreen window, is only on the Workspaces page: in the panel it would switch to that window's Space, so use `⌘Tab`, Mission Control or a trackpad swipe instead.
+- A window that comes back from native fullscreen, from the Dock or with its hidden app (`⌘H`) goes back to its own place: the same column or stack and the same share of the space, maximized or floating as before, also after a relaunch of WorkspaceMenu. If other windows were opened, closed or rearranged meanwhile, it goes back to the ones it was with. From the Dock a window comes to the workspace in front; if that is not its own, it joins the windows there.
 - To leave an app fullscreen, switch to a desktop workspace instead. For an empty desktop, WorkspaceMenu tries a hidden AppKit window anchored to that display. If you launched in fullscreen or macOS cannot switch, swipe back or use Mission Control.
 
 The separate AeroSpace app handles fullscreen independently.
@@ -506,7 +507,7 @@ Stage Manager is a system-wide macOS switch that fights tiled layouts. When **Se
 
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
-When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** downloads the ZIP for your Mac or opens the release page if the ZIP is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ### Health
 
