@@ -398,6 +398,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         mouseButtons.onGoBack = { [weak self] in self?.goBack() }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
+        mouseButtons.canRun = { [weak self] chord in
+            guard let self else { return false }
+            if self.model.integrated { return self.modes.engine?.hasBinding(chord) == true }
+            return self.model.catalogue.entry(.config(chord)) != nil
+        }
+        mouseButtons.onConfig = { [weak self] chord in self?.run(chord) }
+        mouseButtons.onPress = { KeySender.post($0) }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
         mouseButtons.confirmAccess = { [weak self] in await self?.confirmAccess() ?? false }
         mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
@@ -471,6 +478,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         #if INTEGRATED
         model.switchStyleChanged = EmbeddedWindowEngine.setSwitchStyle
         EmbeddedWindowEngine.setSwitchStyle(model.switchStyle)
+        EmbeddedWindowEngine.pointerMoved { [weak self] in self?.mouseButtons.pointerMoved(to: $0) }
         EngineMessages.report = { [weak self] in
             self?.model.config.load()
             self?.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
@@ -495,6 +503,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$customMouseButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
+        model.$recordingMouse.removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -516,7 +527,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func syncMouseButtons() {
         let trusted = Permission.trusted && model.problem != .accessibility
-        mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
+        mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online && !model.recordingMouse,
                           axTrusted: trusted)
         holdShortcuts.sync(canRun: ready && model.connection == .online && trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
@@ -1213,6 +1224,16 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
                 self.refresh()
             }
+        }
+    }
+
+    /// A mouse button that stands for keys of the config does what they do: in the engine, or with a separate AeroSpace by
+    /// asking it for exactly that.
+    private func run(_ chord: ConfigChord) {
+        if model.integrated {
+            modes.engine?.runBinding(chord)
+        } else if let notation = model.catalogue.entry(.config(chord))?.notation {
+            command(["trigger-binding", "--mode", chord.mode, "--", notation]) { [weak self] _ in self?.refresh() }
         }
     }
 

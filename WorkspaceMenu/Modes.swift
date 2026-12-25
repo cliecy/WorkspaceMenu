@@ -942,6 +942,9 @@ protocol WindowEngine: AnyObject {
     func maximizedWindows() async -> [String: MaximizedWindow]
     /// What `list-workspaces` or `list-windows` prints, without running a layout pass as the command line does.
     func list(_ arguments: [String]) async -> Data?
+    /// Whether the configuration in use has these keys, and doing exactly what they do.
+    func hasBinding(_ chord: ConfigChord) -> Bool
+    func runBinding(_ chord: ConfigChord)
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
     func atRest() async
     /// Some are still on their way.
@@ -962,6 +965,8 @@ extension WindowEngine {
     func windowsAside() -> [String: WindowsAside] { [:] }
     func noteRuleFloated(_ id: UInt64) {}
     func atRest() async {}
+    func hasBinding(_ chord: ConfigChord) -> Bool { false }
+    func runBinding(_ chord: ConfigChord) {}
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }

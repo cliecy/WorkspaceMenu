@@ -88,7 +88,7 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.describe(["focus left"]) == "Focus the window left", "Focus direction")
     checkPages(BindingText.describe(["layout floating tiling"]) == "Float / Return to layout"
                && ShortcutTitles.title(for: ModeAction.toggleFloating.key) == "Float / Return to layout"
-               && ShortcutSheet(bindings: ["alt-t": ["layout floating tiling"]], app: [:], mouse: .off, held: nil, unified: true)
+               && ShortcutSheet(ShortcutCatalogue(bindings: ["alt-t": ["layout floating tiling"]], unified: true), mouse: .off, held: nil)
                    .groups.first?.rows.first?.title == "Float / Return to layout", "Float toggle, one name everywhere")
     checkPages(BindingText.describe(["window-mode toggle"], unified: true) == "Keep layout on or off", "Config rows use the current name")
     func guide(_ unified: Bool) -> [GuidePage.CheatsheetSection] {
@@ -98,10 +98,13 @@ private func testBindingText(english: Bool) {
     checkPages(guide(true)[0].items[0].label == "Keep layout on or off"
                && guide(true)[2].items.first { $0.id == "ws-mouse" }?.keys == ["Back button: Keep layout on or off"]
                && guide(false)[0].items[0].label == ModeAction.toggleAutomaticOnDemand.title, "The guide names ⌃⌥M as the panel does")
-    let menu = MouseButtonAction.menu(integrated: true, unified: true, current: .passThrough)
-    checkPages(Set(menu.map { $0.title(unified: true) }).count == menu.count, "No two mouse choices share a name")
-    checkPages(MouseButtonAction.menu(integrated: true, unified: true, current: .shortcut("cycle")).contains(.shortcut("cycle"))
-               && MouseButtonAction.menu(integrated: true, unified: false, current: .passThrough) == MouseButtonAction.choices(integrated: true),
+    func menu(_ current: MouseButtonAction, unified: Bool = true) -> [ShortcutCatalogue.Choice] {
+        ShortcutCatalogue(actions: ShortcutCatalogue.actions(integrated: true, workspaces: []), unified: unified)
+            .choices(for: MouseSlot(MouseTrigger(button: .back)), current: current).flatMap(\.choices)
+    }
+    checkPages(Set(menu(.passThrough).map(\.title)).count == menu(.passThrough).count, "No two mouse choices share a name")
+    checkPages(menu(.shortcut("cycle")).contains { $0.id == .shortcut("cycle") } && !menu(.passThrough).contains { $0.id == .shortcut("cycle") }
+               && ModeAction.bindable.allSatisfy { action in menu(.passThrough, unified: false).contains { $0.id == .shortcut(action.key) } },
                "A former action stays listed while a button has it")
     checkPages(BindingText.describe(["layout accordion horizontal vertical"]) == "Focus layout",
                "The accordion layout is called Focus")

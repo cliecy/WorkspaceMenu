@@ -39,6 +39,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
+- **Mouse buttons can do everything a shortcut can.** Give a button any key of your `aerospace.toml`, any action of WorkspaceMenu, or any other keys such as ⌘C. Use every button your mouse has, also with ⌃, ⌥ or ⇧ held. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right, for example to focus the window there. Your current buttons stay as they are.
 
 ## 简体中文
 
@@ -77,3 +78,4 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
+- **快捷键能做的，鼠标按键都能做。** 可以给鼠标键指定 `aerospace.toml` 里的任意按键、WorkspaceMenu 的任意操作，或 ⌘C 这样的其他按键。鼠标上的每个键都能用，也可以配合 ⌃、⌥ 或 ⇧。打开「按住并移动」，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移，例如聚焦那边的窗口。你现在的按键设置保持不变。

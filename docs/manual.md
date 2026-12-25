@@ -344,9 +344,22 @@ Without a comment, the name says what the command opens ("Open Ghostty: yazi"), 
 
 ### Built-in mouse buttons (zero external tools)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each switches to the previous or next workspace by number, goes back to the last used workspace (on any display, like `⌥Tab`), opens the panel, shows your shortcuts while held, runs Keep layout or any layout action, or keeps its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
-Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too. The middle button keeps its normal click unless you give it an action.
+To set a button yourself, click what it does now. The list that opens has everything a shortcut can do, with a search:
+
+- **Every key of your `aerospace.toml`**, in all modes, under the name it has everywhere in WorkspaceMenu. The button presses that shortcut: it does what the key does, on the focused window. Change the key in your config and the button follows. Remove the key and the row says so, and the click goes to the app.
+- **Every action of WorkspaceMenu**, also those without a shortcut.
+- **Previous and next workspace** on the pointer's display, **Show shortcuts while held**, and the normal click.
+- **Any other keys**, such as `⌘C` or `⌃↑`: click **Record keys…** and press them. The app in front gets them as if you had typed them.
+
+**Add a button…** takes any other button of your mouse, and any button with `⌃`, `⌥` or `⇧` held. Press the one you want over the Settings window. The left and right buttons can't be used. A button without its own row for a modifier does the same with and without it. With `⌘` held, every button does its normal click.
+
+**Hold and move** gives a button four more actions: hold it and move the mouse left, down, up or right. They start as focus left, down, up and right, if your config has keys for them, and each can be changed. The action runs as soon as the direction is clear; keep going the same way and it runs again. The pointer stays where it is. A click without moving still does the click's action. Press `Esc` or another mouse button to stop without doing anything.
+
+Previous and next workspace go through the occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, or while paused or offline, clicks pass through to the app. The middle button keeps its normal click unless you give it an action.
+
+An older version keeps the buttons and actions it knows; everything else is a normal click there.
 
 ### Inside WorkspaceMenu (Panel & Main Window)
 

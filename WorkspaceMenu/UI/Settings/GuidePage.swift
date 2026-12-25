@@ -117,8 +117,8 @@ struct GuidePage: View, SettingsPageInfo {
                     title: tr("Built-in mouse buttons", "内置鼠标按键"),
                     detail: model.mouseSideButtons == .off
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
-                        : tr("\(model.activeMouseBindings.summary(unified: model.unified)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
-                             "\(model.activeMouseBindings.summary(unified: model.unified)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                        : tr("\(model.activeMouseBindings.summary(model.catalogue)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.activeMouseBindings.summary(model.catalogue)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
                     button: model.mouseSideButtons == .off
                         ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
@@ -499,7 +499,8 @@ struct GuidePage: View, SettingsPageInfo {
             mouseSideButtons: model.mouseSideButtons,
             mouseBindings: model.activeMouseBindings,
             unified: model.unified,
-            notes: model.config.config.notes["main"] ?? [:]
+            notes: model.config.config.notes["main"] ?? [:],
+            catalogue: model.catalogue
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
@@ -552,7 +553,8 @@ struct GuidePage: View, SettingsPageInfo {
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
         mouseBindings: MouseButtonBindings = .workspaces,
         unified: Bool = false,
-        notes: [String: String] = [:]
+        notes: [String: String] = [:],
+        catalogue: ShortcutCatalogue? = nil
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -598,8 +600,8 @@ struct GuidePage: View, SettingsPageInfo {
         let mouseLabel: [String] = switch mouseSideButtons {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
-        case .custom: MouseButton.allCases.filter { mouseBindings[$0] != .passThrough }
-            .map { tr("\($0.title): \(mouseBindings[$0].title(unified: unified))", "\($0.title)：\(mouseBindings[$0].title(unified: unified))") }
+        case .custom: mouseBindings.rows(catalogue ?? ShortcutCatalogue(bindings: configBindings, unified: unified))
+            .map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
         case .off: [tr("Off", "已关闭")]
         }
 

@@ -93,7 +93,7 @@ struct ShortcutsPage: View, SettingsPageInfo {
                                      "工作区快捷键和面板快捷键在使用独立 AeroSpace 应用时仍可使用。"),
                          primary: (L.switchEllipsis, { model.perform(.showWindow(.general)) }))
             }
-            mouseSideButtonsCard
+            MouseButtonsCard(model: model)
             DSCard(header: "WorkspaceMenu") {
                 row(tr("Open the panel", "打开面板"), key: "panel")
             }
@@ -228,71 +228,10 @@ struct ShortcutsPage: View, SettingsPageInfo {
         }
     }
 
-    // MARK: Mouse buttons
-
-    private var mouseSideButtonsCard: some View {
-        DSCard(header: tr("Mouse buttons", "鼠标按键"), badge: .app) {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
-                DSSegmented(
-                    selection: Binding(get: { model.mouseSideButtons }, set: { model.setMouseSideButtons($0) }),
-                    options: MouseSideButtonsMode.allCases.map { ($0, $0.title, $0.symbol) }
-                )
-                .frame(maxWidth: 520)
-                Text(model.mouseSideButtons.summary).dsCaption().fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    ForEach(MouseButton.allCases, id: \.self) { button in
-                        mouseButtonRow(button)
-                    }
-                }
-                Text(tr("Previous and Next switch workspaces on the display under the pointer. With fewer than two occupied numbered workspaces there, the click goes to your app. Last used workspace goes back on whichever display that workspace is; with none yet, the click goes to your app too.",
-                        "上一个/下一个工作区作用于指针所在屏幕；该屏幕上有窗口的数字工作区不足两个时，点击仍交给应用处理。「回到刚才的工作区」不限屏幕；还没有可以回去的工作区时，点击也交给应用。"))
-                    .dsCaption().fixedSize(horizontal: false, vertical: true)
-                Text(tr("Built-in — works with any 5-button mouse with no third-party tools or helper scripts.",
-                        "内置支持 — 任意带侧键鼠标即插即用，无需安装第三方软件或外部脚本。"))
-                    .dsCaption().fixedSize(horizontal: false, vertical: true)
-                if model.mouseSideButtons != .off && !model.axTrusted {
-                    accessBanner(tr("Allow \(L.permission) so WorkspaceMenu can listen for mouse buttons.",
-                                    "请先授予\(L.permission)权限，WorkspaceMenu 才能监听鼠标按键。"))
-                }
-            }
-        }
-    }
-
     /// `text` says what the permission is for. Where it isn't simply missing, the reason says more.
     private func accessBanner(_ text: String) -> some View {
         DSBanner(status: .warn, title: model.accessProblem == .notAllowed ? text : L.accessSentence(model.accessProblem),
                  primary: (model.accessFix.title, { model.perform(model.accessFix.action) }))
-    }
-
-    /// One button and a menu of what it does. Picking anything here switches to Custom unless it equals a preset.
-    private func mouseButtonRow(_ button: MouseButton) -> some View {
-        let current = model.mouseBindings[button]
-        let choices = MouseButtonAction.menu(integrated: model.integrated, unified: model.unified, current: current)
-        return HStack(spacing: DS.Space.l) {
-            Text(button.title).dsBody().frame(minHeight: 22)
-            Spacer(minLength: DS.Space.m)
-            Menu {
-                ForEach(choices, id: \.self) { action in
-                    if action == .shortcut("panel") || (action == choices.dropFirst(MouseButtonAction.choices(integrated: false).count).first) { Divider() }
-                    Button {
-                        model.setMouseButton(button, action)
-                    } label: {
-                        if action == current { Image(systemName: "checkmark") }
-                        Text(action.title(unified: model.unified))
-                    }
-                }
-            } label: {
-                Text(current.title(unified: model.unified)).lineLimit(1).truncationMode(.tail)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, DS.Space.m)
-            .frame(height: DS.Height.button)
-            .background(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous).fill(DS.card))
-            .dsHairline(radius: DS.Radius.control, color: DS.input)
-            .accessibilityLabel(L.settingNow(button.title, current.title(unified: model.unified)))
-        }
-        .frame(minHeight: DS.Height.row)
     }
 
     // MARK: Conflict banner & mode adaptation
@@ -542,36 +481,40 @@ struct ShortcutsPage: View, SettingsPageInfo {
         model.perform(usingDefaults ? .createConfigFile : .openConfigFile)
     }
 
+    private func configRow(_ entry: ShortcutCatalogue.Entry) -> some View {
+        HStack(alignment: .top, spacing: DS.Space.m) {
+            KeyHint(entry.cap)
+                .fixedSize()
+                .frame(minWidth: 70, minHeight: 24, alignment: .leading)
+                .help(entry.notation ?? "")
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                Text(entry.title).dsBody()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 24)
+                // What a named command really runs; long scripts show their start, and all of it on hover.
+                if entry.commands.contains(where: CommandName.isCustom) {
+                    Text(entry.commands.map { $0.hasPrefix("exec-and-forget ") ? String($0.dropFirst(16)) : $0 }.joined(separator: "; "))
+                        .font(DS.Font.mono).foregroundStyle(DS.textMuted).lineLimit(2).truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, DS.Space.xs)
+                }
+            }
+            .help(entry.commands.joined(separator: "; "))
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 24)
+    }
+
     private var configCard: some View {
-        let bindings = model.config.config.bindings.sorted { $0.key < $1.key }
-        let notes = model.config.config.notes["main"] ?? [:]
+        let catalogue = model.catalogue
         return DSCard(header: usingDefaults ? tr("Built-in shortcuts", "内置快捷键") : tr("From your config file", "来自配置文件"), badge: .config) {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                if bindings.isEmpty {
+                if catalogue.modes.isEmpty {
                     Text(tr("Your config file has no key bindings.", "配置文件中没有按键绑定。")).dsCaption()
                 }
-                ForEach(bindings, id: \.key) { binding in
-                    HStack(alignment: .top, spacing: DS.Space.m) {
-                        KeyHint(Shortcut(aerospace: binding.key)?.display ?? binding.key)
-                            .fixedSize()
-                            .frame(minWidth: 70, minHeight: 24, alignment: .leading)
-                            .help(binding.key)
-                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                            Text(ShortcutSheet.title(binding.value, unified: model.unified, note: notes[binding.key])).dsBody()
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: 24)
-                            // What a named command really runs; long scripts show their start, and all of it on hover.
-                            if binding.value.contains(where: CommandName.isCustom) {
-                                Text(binding.value.map { $0.hasPrefix("exec-and-forget ") ? String($0.dropFirst(16)) : $0 }.joined(separator: "; "))
-                                    .font(DS.Font.mono).foregroundStyle(DS.textMuted).lineLimit(2).truncationMode(.tail)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.bottom, DS.Space.xs)
-                            }
-                        }
-                        .help(binding.value.joined(separator: "; "))
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 24)
+                ForEach(catalogue.modes, id: \.self) { mode in
+                    if mode != "main" { Text(L.keys(mode)).dsSection().padding(.top, DS.Space.m) }
+                    ForEach(catalogue.config(mode), id: \.id) { configRow($0) }
                 }
                 HStack {
                     DSButton(configActionTitle, kind: .plain) { editConfig() }

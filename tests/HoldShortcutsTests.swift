@@ -512,7 +512,8 @@ private let bindings: [String: [String]] = {
 
 private func sheet(_ bindings: [String: [String]], app: [String: Shortcut] = [:], mouse: MouseButtonBindings = .off,
                    mode: String = "main", held: NSEvent.ModifierFlags? = .option) -> ShortcutSheet {
-    ShortcutSheet(bindings: bindings, app: app, mouse: mouse, mode: mode, held: held, unified: true)
+    let catalogue = ShortcutCatalogue(bindings: mode == "main" ? bindings : [:], otherModes: mode == "main" ? [:] : [mode: bindings], app: app, unified: true)
+    return ShortcutSheet(catalogue, mouse: mouse, mode: mode, held: held)
 }
 
 private func rows(_ sheet: ShortcutSheet, _ kind: ShortcutSheet.Kind) -> [String] {
@@ -648,10 +649,9 @@ private func testSheetFit() {
 private func testHoldMouseAction() {
     let action = MouseButtonAction.holdShortcuts
     checkHold(action.rawValue == "hold-shortcuts" && MouseButtonAction(rawValue: "hold-shortcuts") == action, "Stored form")
-    checkHold(MouseButtonAction.choices(integrated: true).contains(action) && MouseButtonAction.choices(integrated: false).contains(action),
-              "Offered with both engines")
+    checkHold(action.isAvailable(integrated: true) && action.isAvailable(integrated: false), "Offered with both engines")
     checkHold(MouseSideButtonsMode.allCases.allSatisfy { mode in
-        MouseButtonBindings.preset(mode).map { preset in MouseButton.allCases.allSatisfy { preset[$0] != action } } ?? true
+        MouseButtonBindings.preset(mode).map { preset in MouseButton.usual.allSatisfy { preset[$0] != action } } ?? true
     }, "Not a default")
     let bindings = MouseButtonBindings(back: .previousWorkspace, middle: action)
     let data = try! JSONEncoder().encode(bindings)
@@ -664,7 +664,7 @@ private func testHoldMouseAction() {
     checkHold(last.rawValue == "last-workspace" && MouseButtonAction(rawValue: "last-workspace") == last, "Stored form")
     checkHold(last.isAvailable(integrated: true) && last.isAvailable(integrated: false), "Offered with both engines")
     checkHold(MouseSideButtonsMode.allCases.allSatisfy { mode in
-        MouseButtonBindings.preset(mode).map { preset in MouseButton.allCases.allSatisfy { preset[$0] != last } } ?? true
+        MouseButtonBindings.preset(mode).map { preset in MouseButton.usual.allSatisfy { preset[$0] != last } } ?? true
     }, "Not a default")
     let withLast = try! JSONEncoder().encode(MouseButtonBindings(back: last, forward: .nextWorkspace))
     checkHold((try? JSONDecoder().decode(MouseButtonBindings.self, from: withLast)) == MouseButtonBindings(back: last, forward: .nextWorkspace), "Round trip")
@@ -678,7 +678,7 @@ private func testHoldMouseAction() {
     for (chosen, names) in [(AppLanguage.english, ["Previous workspace (by number)", "Last used workspace"]),
                             (.chinese, ["上一个工作区（按编号）", "回到刚才的工作区"])] {
         AppLanguage.current = chosen
-        checkHold([MouseButtonAction.previousWorkspace, last].map(\.title) == names, "\(chosen) mouse names")
+        checkHold([MouseButtonAction.previousWorkspace, last].map(\.ownTitle) == names, "\(chosen) mouse names")
         checkHold(["workspace prev", "workspace-back-and-forth"].map { BindingText.describe([$0]) } == names, "\(chosen) keyboard names")
     }
 }

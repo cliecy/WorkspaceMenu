@@ -1,0 +1,274 @@
+import AppKit
+
+// Everything a shortcut can do, in one list: each binding of the config (all key modes, main first) and each action of
+// WorkspaceMenu. Settings, the panel that shows while a modifier is held, and the mouse buttons all read it, so a new line
+// in the config is everywhere at once, under one name.
+
+/// Keys of the config in one of its modes, such as alt-h in main. What they do is the config's business.
+struct ConfigChord: Hashable, Sendable {
+    let mode: String
+    /// AeroSpace's notation, the modifiers always in the same order.
+    let keys: String
+
+    init(mode: String, keys: String) {
+        self.mode = mode
+        let parts = keys.split(separator: "-").map(String.init)
+        let order = ["alt", "ctrl", "cmd", "shift"]
+        func place(_ part: String) -> Int { order.firstIndex(of: part) ?? order.count }
+        self.keys = (parts.dropLast().sorted { place($0) < place($1) } + parts.suffix(1)).joined(separator: "-")
+    }
+
+    /// "main:alt-h". Keys have no colon; the name of a mode can have one.
+    init?(rawValue: String) {
+        guard let colon = rawValue.lastIndex(of: ":"), colon > rawValue.startIndex, rawValue.index(after: colon) < rawValue.endIndex
+        else { return nil }
+        self.init(mode: String(rawValue[..<colon]), keys: String(rawValue[rawValue.index(after: colon)...]))
+    }
+
+    var rawValue: String { "\(mode):\(keys)" }
+    var display: String { Shortcut(aerospace: keys)?.display ?? keys }
+}
+
+struct ShortcutCatalogue {
+    /// One shortcut, or an action of WorkspaceMenu that may have none.
+    struct Entry {
+        /// What a mouse button that runs it stores.
+        let id: MouseButtonAction
+        /// The key mode, nil for WorkspaceMenu's own.
+        let mode: String?
+        let commands: [String]
+        /// As the config writes it.
+        let notation: String?
+        let flags: NSEvent.ModifierFlags
+        /// The key as the user's keyboard labels it, and its name in AeroSpace's notation. Empty without a shortcut.
+        let key: String
+        let keyName: String
+        let title: String
+        /// What it does, to tell apart the user's own commands that have the same name.
+        let action: String
+        let kind: ShortcutSheet.Kind
+        /// Place among the rows of its group: more used actions first.
+        let rank: Int
+        var workspace: (name: String, verb: WorkspaceVerb)?
+        var direction: (word: String, verb: String)?
+
+        enum WorkspaceVerb: Int { case go, move, moveAndGo }
+
+        var cap: String { key.isEmpty ? "" : Shortcut.symbols(flags) + key }
+
+        init(notation: String, commands: [String], mode: String = "main", unified: Bool, note: String? = nil) {
+            id = .config(ConfigChord(mode: mode, keys: notation))
+            self.mode = mode
+            self.commands = commands
+            self.notation = notation
+            let shortcut = Shortcut(aerospace: notation)
+            flags = Shortcut.modifiers(aerospace: notation)
+            keyName = notation.split(separator: "-").last.map(String.init) ?? notation
+            key = shortcut?.keyDisplay ?? keyName.uppercased()
+            title = ShortcutSheet.title(commands, unified: unified, note: note)
+            action = commands.contains(where: CommandName.isCustom) ? commands.joined(separator: "\n") : title
+            let words = commands.map(ConfigActionMap.tokens)
+            (kind, rank) = Self.place(words.first?.first ?? "")
+            workspace = Self.workspace(words)
+            if words.count == 1, let verb = words[0].first, let word = words[0].dropFirst().first(where: BindingText.directions.contains),
+               BindingText.directional(verb, [word]) != nil {
+                direction = (word, verb)
+            }
+        }
+
+        init(action: String, shortcut: Shortcut?, unified: Bool) {
+            id = .shortcut(action)
+            mode = nil
+            commands = []
+            notation = shortcut?.aerospace
+            flags = shortcut?.flags ?? []
+            key = shortcut?.keyDisplay ?? ""
+            keyName = shortcut?.aerospace?.split(separator: "-").last.map(String.init) ?? key
+            title = ShortcutTitles.title(for: action, unified: unified)
+            self.action = title
+            if let name = ShortcutTitles.workspace(action, "workspace.go.") {
+                workspace = (name, .go)
+                (kind, rank) = Self.place("workspace")
+            } else if let name = ShortcutTitles.workspace(action, "workspace.move.") {
+                workspace = (name, .move)
+                (kind, rank) = Self.place("move-node-to-workspace")
+            } else if action == "panel" {
+                (kind, rank) = (.other, 0)
+            } else {
+                (kind, rank) = Self.place("arrange")
+            }
+        }
+
+        private static let verbs: [(ShortcutSheet.Kind, [String])] = [
+            (.workspaces, ["workspace", "workspace-back-and-forth", "move-node-to-workspace", "summon-workspace",
+                           "move-workspace-to-monitor"]),
+            (.windows, ["focus", "focus-back-and-forth", "move", "swap", "resize", "join-with", "focus-monitor",
+                        "move-node-to-monitor", "close", "close-all-windows-but-current", "macos-native-minimize"]),
+            (.layout, ["fullscreen", "macos-native-fullscreen", "layout", "arrange", "window-mode", "balance-sizes",
+                       "flatten-workspace-tree", "split"]),
+        ]
+
+        private static func place(_ verb: String) -> (ShortcutSheet.Kind, Int) {
+            for (kind, verbs) in verbs {
+                if let index = verbs.firstIndex(of: verb) { return (kind, index) }
+            }
+            return (.other, 1)
+        }
+
+        /// The one workspace a binding goes to or moves the window to, flags aside.
+        private static func workspace(_ commands: [[String]]) -> (String, WorkspaceVerb)? {
+            func target(_ words: [String], _ verb: String) -> String? {
+                let names = words.dropFirst().filter { !$0.hasPrefix("--") }
+                guard words.first == verb, names.count == 1, names[0] != "next", names[0] != "prev" else { return nil }
+                return names[0]
+            }
+            if commands.count == 1 {
+                if let name = target(commands[0], "workspace") { return (name, .go) }
+                if let name = target(commands[0], "move-node-to-workspace") {
+                    return (name, commands[0].contains("--focus-follows-window") ? .moveAndGo : .move)
+                }
+            }
+            if commands.count == 2, let name = target(commands[0], "move-node-to-workspace"),
+               target(commands[1], "workspace") == name { return (name, .moveAndGo) }
+            return nil
+        }
+
+        var isArrow: Bool { BindingText.directions.contains(keyName) }
+
+        /// More used actions first, then by modifiers and key. Numeric, so F2 comes before F10.
+        static func inOrder(_ a: Entry, _ b: Entry) -> Bool {
+            if (a.rank, a.flags.rawValue) != (b.rank, b.flags.rawValue) { return (a.rank, a.flags.rawValue) < (b.rank, b.flags.rawValue) }
+            return a.keyName.compare(b.keyName, options: .numeric) == .orderedAscending
+        }
+    }
+
+    /// The config's main keys, those of its other modes, then WorkspaceMenu's actions.
+    let entries: [Entry]
+    let unified: Bool
+    private let index: [MouseButtonAction: Int]
+
+    /// `app` are WorkspaceMenu's own shortcuts, `actions` those of its actions to list although they have none.
+    init(bindings: [String: [String]] = [:], otherModes: [String: [String: [String]]] = [:], notes: [String: [String: String]] = [:],
+         app: [String: Shortcut] = [:], actions: [String] = [], unified: Bool) {
+        self.unified = unified
+        let modes = [("main", bindings)] + otherModes.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        var entries = modes.flatMap { mode, bindings in
+            bindings.sorted { $0.key < $1.key }.map {
+                Entry(notation: $0.key, commands: $0.value, mode: mode, unified: unified, note: notes[mode]?[$0.key])
+            }
+        }
+        entries += actions.map { Entry(action: $0, shortcut: app[$0], unified: unified) }
+        entries += app.filter { !actions.contains($0.key) }.sorted { $0.key < $1.key }
+            .map { Entry(action: $0.key, shortcut: $0.value, unified: unified) }
+        self.entries = entries
+        index = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Every action of WorkspaceMenu. Those on windows and layouts need built-in tiling.
+    static func actions(integrated: Bool, workspaces: [String]) -> [String] {
+        ["panel"] + (integrated ? ModeAction.bindable.map(\.key) : [])
+            + workspaces.map { "workspace.go.\($0)" } + workspaces.map { "workspace.move.\($0)" }
+    }
+
+    /// The bindings of one key mode.
+    func config(_ mode: String) -> [Entry] { entries.filter { $0.mode == mode } }
+    /// The names of the key modes that bind something, main first.
+    var modes: [String] {
+        entries.reduce(into: []) { modes, entry in
+            if let mode = entry.mode, modes.last != mode { modes.append(mode) }
+        }
+    }
+
+    func entry(_ action: MouseButtonAction) -> Entry? { index[action].map { entries[$0] } }
+
+    // MARK: What a mouse button does
+
+    /// The name of an action, the same everywhere. Nil if its keys are gone from the config.
+    func title(_ action: MouseButtonAction) -> String? {
+        switch action {
+        case .config: return entry(action)?.title
+        case .shortcut(let key): return ShortcutTitles.title(for: key, unified: unified)
+        case .press(let shortcut): return tr("Press \(shortcut.display)", "按下 \(shortcut.display)")
+        case .passThrough, .previousWorkspace, .nextWorkspace, .lastWorkspace, .holdShortcuts: return action.ownTitle
+        }
+    }
+
+    /// The keys to show beside it.
+    func keys(_ action: MouseButtonAction) -> String? {
+        switch action {
+        case .config(let chord): return chord.display
+        case .press: return nil // The name says them
+        default: return entry(action).flatMap { $0.key.isEmpty ? nil : $0.cap }
+        }
+    }
+
+    static func gone(_ chord: ConfigChord) -> String {
+        tr("\(chord.display) isn't in your config", "\(chord.display) 已不在配置里")
+    }
+
+    /// The shortcut these keys already are: the config's first, then WorkspaceMenu's. Anything else goes to the app in front.
+    func action(for shortcut: Shortcut) -> MouseButtonAction {
+        config("main").first { $0.notation.flatMap(Shortcut.init(aerospace:)) == shortcut }?.id
+            ?? entries.first { $0.mode == nil && !$0.key.isEmpty && $0.notation.flatMap(Shortcut.init(aerospace:)) == shortcut }?.id
+            ?? .press(shortcut)
+    }
+
+    /// The config's keys that focus a window in each direction, letters before arrows.
+    var focusDirections: [MouseDirection: MouseButtonAction] {
+        var result: [MouseDirection: MouseButtonAction] = [:]
+        let focus = config("main").filter { $0.direction?.verb == "focus" }.sorted { !$0.isArrow && $1.isArrow }
+        for entry in focus {
+            if let direction = entry.direction.flatMap({ MouseDirection(rawValue: $0.word) }), result[direction] == nil {
+                result[direction] = entry.id
+            }
+        }
+        return result
+    }
+
+    // MARK: The list to choose from
+
+    struct Choice: Identifiable, Equatable {
+        let id: MouseButtonAction
+        let title: String
+        let keys: String?
+        /// Everything the search looks at.
+        let words: String
+    }
+
+    struct ChoiceGroup: Identifiable, Equatable {
+        let title: String
+        var choices: [Choice]
+        var id: String { title }
+    }
+
+    /// What a button can do, in groups. `current` is listed whatever happens, unless it is gone. An action of WorkspaceMenu
+    /// is left out if a main key of the config or another action has its name: they do the same.
+    func choices(for slot: MouseSlot, current: MouseButtonAction, search: String = "") -> [ChoiceGroup] {
+        func choice(_ action: MouseButtonAction, _ title: String, _ entry: Entry? = nil) -> Choice {
+            let notation = entry?.notation ?? ""
+            return Choice(id: action, title: title, keys: keys(action),
+                          words: ([title, keys(action) ?? "", notation, notation.replacingOccurrences(of: "-", with: " ")]
+                              + (entry?.commands ?? [])).joined(separator: " "))
+        }
+        var seen = Set(config("main").map(\.title))
+        let own = entries.filter { $0.mode == nil }.filter { seen.insert($0.title).inserted || $0.id == current }
+        var mouse: [MouseButtonAction] = [.passThrough, .previousWorkspace, .nextWorkspace]
+        if seen.insert(MouseButtonAction.lastWorkspace.ownTitle).inserted || current == .lastWorkspace { mouse.append(.lastWorkspace) }
+        if slot.direction == nil { mouse.append(.holdShortcuts) }
+
+        var groups = [ChoiceGroup(title: ShortcutSheet.Kind.mouse.title, choices: mouse.map { choice($0, $0.title(for: slot)) })]
+        for kind in ShortcutSheet.Kind.allCases where kind != .mouse {
+            let entries = (config("main") + own).filter { $0.kind == kind }.sorted(by: Entry.inOrder)
+            groups.append(ChoiceGroup(title: kind.title, choices: entries.map { choice($0.id, $0.title, $0) }))
+        }
+        for mode in modes where mode != "main" {
+            groups.append(ChoiceGroup(title: L.keys(mode), choices: config(mode).sorted(by: Entry.inOrder).map { choice($0.id, $0.title, $0) }))
+        }
+        let wanted = search.split(whereSeparator: \.isWhitespace)
+        return groups.compactMap { group in
+            var group = group
+            group.choices.removeAll { choice in !wanted.allSatisfy { choice.words.localizedCaseInsensitiveContains($0) } }
+            return group.choices.isEmpty ? nil : group
+        }
+    }
+}

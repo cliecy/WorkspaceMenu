@@ -85,6 +85,10 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func list(_ arguments: [String]) async -> Data? { await workspaceMenuList(arguments) }
 
+    func hasBinding(_ chord: ConfigChord) -> Bool { workspaceMenuHasBinding(chord.keys, mode: chord.mode) }
+    func runBinding(_ chord: ConfigChord) { workspaceMenuRunBinding(chord.keys, mode: chord.mode) }
+    static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
+
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
 
     func canMoveWindows() -> Bool { workspaceMenuCanMoveWindows() }
