@@ -662,7 +662,7 @@ final class FocusTurn {
         // Another tab can be in front of the window that the engine knows. Then only the app can say which one, and for `close` a slow one gets longer.
         // The others act on the tab that the engine knows, and the one in front takes over its place
         let isBehind = closes && focus.live.windowOrNil.map { seen?.contains($0.windowId.rawId) == false } ?? false
-        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(1) : FocusOwner.sureLimit) : nil
+        deadline = picksWorkspace != nil ? time + FocusOwner.frontLimit : isSure ? time + (isBehind ? .seconds(3) : FocusOwner.sureLimit) : nil
         previous = owner.lastTurn
         atKey = owner.requests
         isInARow = previous?.done.isFired == false
