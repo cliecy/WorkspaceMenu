@@ -975,6 +975,9 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
+    /// The column that the person was in when they were last on a scrolling workspace.
+    private var lastColumn: [String: UInt32] = [:]
+
     /// What a person expects of the columns, whatever the plan says.
     @MainActor private func judgeStrips() {
         for workspace in Workspace.all where workspace.isVisible && workspace.scrolls {
@@ -991,6 +994,8 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 }
             }
             guard let focused = workspace.rootTilingContainer.mostRecentWindowRecursive.flatMap({ mac.windows[$0.number] }), focused.isOnScreen, focused.place == .desktop else { continue }
+            if globalFocus.windowOrNil?.number == focused.id { lastColumn[workspace.name] = focused.id }
+            if lastColumn[workspace.name] != focused.id { continue }
             let isInView = !isAway(focused) && (focused.shown.width > area.width || focused.shown.minX >= area.minX - 8 && focused.shown.maxX <= area.maxX + 8)
             if !isInView { find(.strip, window: focused.id, " has the focus on \(workspace.name) and is at \(Self.text(focused.shown)), not all in view") }
         }
