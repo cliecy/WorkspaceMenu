@@ -115,9 +115,15 @@ final class MacApp: AbstractApp {
 
     fileprivate static func subscribe(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ job: RunLoopJob) throws -> ResOrTimeout<[AxSubscription]> {
         let handlers: HandlerToNotifKeyMapping = unsafe [
-            (refreshObs, notices),
+            (refreshObs, notices.filter { $0 != kAXMainWindowChangedNotification || experimentalNativeTabs }),
         ]
-        return try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
+        let needed = try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)
+        guard !experimentalNativeTabs, case .succ(let subscriptions) = needed, !subscriptions.isEmpty else { return needed }
+        // On its own: one refusal or late answer takes back everything that was asked for together. An app without it is managed all the same
+        switch try unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, [(refreshObs, [kAXMainWindowChangedNotification])]) {
+            case .succ(let more): return .succ(subscriptions + more)
+            case .timeout: return .succ(subscriptions)
+        }
     }
 
     func nativeWindowId(of windowId: OpaqueWindowId) -> UInt32? { experimentalNativeTabs ? windowIdMapping.forward[windowId] : UInt32.init(windowId.rawId) }

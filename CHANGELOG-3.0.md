@@ -30,6 +30,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - Hiding an app with ⌘H no longer shows another workspace on any display.
 - After you close, minimize or quit the last window of a workspace, no hidden window gets what you type any more.
 - `close` on a window with tabs closes one tab and stays with the next one. A second press no longer closes the window beside it.
+- Right after you change tabs, the first `close` closes the tab in front.
+- `close --quit-if-last-window` no longer quits an app that still has other tabs or hidden windows.
+- After `close`, the window you used before gets the keyboard, also in apps that keep hidden windows.
 - When `close` makes a slow app ask "Save?", the question keeps the keyboard.
 - If you go to another app right after ⌘Q, you stay there.
 - A window that a slow app opens right after a switch keeps the keyboard.
@@ -70,6 +73,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
 - 关闭、最小化或退出工作区里的最后一个窗口后，输入的内容不会再进入看不见的窗口。
 - 对有标签页的窗口使用 `close` 时，只关闭一个标签页，焦点留在下一个标签页上；再按一次不会再关掉旁边的窗口。
+- 切换标签页后，第一次按 `close` 就会关掉当前标签页。
+- `close --quit-if-last-window` 不再退出还有其他标签页或隐藏窗口的应用。
+- 用 `close` 关闭窗口后，键盘会回到之前用的窗口，有隐藏窗口的应用也一样。
 - 用 `close` 关闭窗口时，如果反应慢的应用询问是否保存，键盘焦点会留在这个提示上。
 - 按下 ⌘Q 后立刻切到别的应用，焦点会留在那里。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
