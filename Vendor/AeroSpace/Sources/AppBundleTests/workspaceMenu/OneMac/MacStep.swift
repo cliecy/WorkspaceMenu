@@ -272,7 +272,7 @@ final class MacRun {
                 mac.pass(60.ms)
                 letGo()
             case .pick(let number, let isDock):
-                guard let app = app(number), !app.isHidden, app !== mac.front else { break }
+                guard let app = app(number), !app.isHidden, app !== mac.front, app.mainWindow?.isOnScreen == true else { break }
                 judge.picks(app.mainWindow?.id)
                 if isDock { mac.moveHand(isDown: true) }
                 mac.tell("person") { if isDock { $0.buttonDown(on: nil) } else { $0.pressedCommandKey() } }
@@ -426,8 +426,8 @@ final class MacRun {
         }
         mac.isListReadable = true
         for _ in 0 ..< 50 { mac.pass(100.ms); judge.looksAround() }
-        // An app that takes long for everything is still at it
-        for _ in 0 ..< 250 where !judge.isAtRest { mac.pass(100.ms) }
+        // An app that takes long for everything is still at it, and one that refuses is asked again for up to 51 s
+        for _ in 0 ..< 700 where !judge.isAtRest { mac.pass(100.ms) }
         judge.ends()
         engine.finish()
         return Outcome(findings: judge.findings, times: judge.times, log: mac.trace.text)

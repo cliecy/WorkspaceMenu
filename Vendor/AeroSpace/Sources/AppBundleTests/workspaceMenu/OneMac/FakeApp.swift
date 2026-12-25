@@ -24,6 +24,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var frameBefore: CGRect?
     /// How many writes with an effect its app has handled.
     fileprivate(set) var positions = 0, sizes = 0
+    /// When it last slid because another program had switched the flag on right after somebody had looked.
+    fileprivate(set) var surprisedAt: Micro?
     /// Its line in the window list, as long as nothing about it changes.
     var row: (frame: CGRect, isOnScreen: Bool, row: [String: Any])?
 
@@ -96,6 +98,9 @@ final class FakeApp: @unchecked Sendable {
     private(set) var flag: Bool
     /// What it would be if the engine had never touched it.
     private(set) var flagOfOthers: Bool
+    private var othersSetFlagAt: Micro = -1
+    /// Somebody asked for the flag, or set it: when, and how many requests there had been.
+    private var flagKnown: (at: Micro, requests: Int) = (-1, 0)
     /// The window that gets the keyboard when the app is in front.
     fileprivate(set) var mainWindow: FakeWindow?
     fileprivate(set) var isHidden = false
@@ -155,9 +160,10 @@ final class FakeApp: @unchecked Sendable {
     }
 
     /// Called on the app's thread, which waits for the answer, but only so long.
-    private func ask<T>(_ limit: Duration, _ handle: @escaping () -> AppReply<T>) -> AppReply<T> {
+    private func ask<T>(_ limit: Duration, _ what: @autoclosure () -> String, _ handle: @escaping () -> AppReply<T>) -> AppReply<T> {
         let clock = mac.clock, limit = limit.micro, cost = nextCost()
         requests += 1
+        mac.trace.add("  \(name) is asked: \(what())")
         if thread.isOver { return .gone }
         if hasEnded {
             thread.spend(50)
@@ -263,7 +269,7 @@ final class FakeApp: @unchecked Sendable {
     /// Another program, or macOS.
     func othersSetFlag(_ value: Bool) {
         if hasEnded { return }
-        (flag, flagOfOthers) = (value, value)
+        (flag, flagOfOthers, othersSetFlagAt) = (value, value, mac.clock.now)
     }
 
     fileprivate func isInFrontNow() {
@@ -307,23 +313,23 @@ final class FakeApp: @unchecked Sendable {
         return true
     }
 
-    func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit) { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
+    func readMainWindow(limit: Duration) -> AppReply<UInt32?> { ask(limit, "main window?") { [self] in fails() ? .refused : .answer(mainWindow?.id) } }
 
     /// Also those in the Dock. Tabs that don't show are missing, and so is everything on a Space that doesn't show.
     func readWindows(limit: Duration) -> AppReply<[UInt32]> {
-        ask(limit) { [self] in fails() ? .refused : .answer(mac.windows.values.filter { $0.app === self && ($0.place == .dock || $0.isOnShownSpace) }.map(\.id).sorted()) }
+        ask(limit, "windows?") { [self] in fails() ? .refused : .answer(mac.windows.values.filter { $0.app === self && ($0.place == .dock || $0.isOnShownSpace) }.map(\.id).sorted()) }
     }
 
     /// Any question about one window.
     func readPlace(_ id: UInt32, limit: Duration) -> AppReply<(place: FakeWindow.Place, frame: CGRect)> {
-        ask(limit) { [self] in
+        ask(limit, "about \(id)?") { [self] in
             guard let window = window(id) else { return .gone }
             return fails() ? .refused : .answer((window.place, window.own))
         }
     }
 
     func pressClose(_ id: UInt32, limit: Duration) -> AppReply<Void> {
-        ask(limit) { [self] in
+        ask(limit, "close \(id)") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() { return .refused }
             mac.close(window)
@@ -333,26 +339,32 @@ final class FakeApp: @unchecked Sendable {
 }
 
 extension FakeApp: WriterApp {
-    func readFlag(limit: Duration) -> AppReply<Bool> { ask(limit) { [self] in fails() ? .refused : .answer(flag) } }
+    func readFlag(limit: Duration) -> AppReply<Bool> {
+        ask(limit, "flag?") { [self] in
+            flagKnown = (mac.clock.now, requests)
+            return fails() ? .refused : .answer(flag)
+        }
+    }
 
     func setFlag(_ value: Bool, limit: Duration) -> AppReply<Void> {
-        ask(limit) { [self] in
+        ask(limit, "flag \(value ? "on" : "off")") { [self] in
             if fails() { return .refused }
             flag = value
+            flagKnown = (mac.clock.now, requests)
             if !value, flagOfOthers, let delay = traits.flagAgainAfter { mac.later(delay) { [self] in othersSetFlag(true) } }
             return traits.errsOnFlag ? .refused : .answer(())
         }
     }
 
     func readFrame(_ id: UInt32, limit: Duration) -> AppReply<CGRect> {
-        ask(limit) { [self] in
+        ask(limit, "frame of \(id)?") { [self] in
             guard let window = window(id) else { return .gone }
             return fails() ? .refused : .answer(window.own)
         }
     }
 
     func setTopLeft(_ id: UInt32, _ topLeft: Point, limit: Duration) -> AppReply<Void> {
-        ask(limit) { [self] in
+        ask(limit, "\(id) to \(Int(topLeft.x)),\(Int(topLeft.y))") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() { return .refused }
             let target = place(topLeft.asCGPoint, window.own.size)
@@ -360,13 +372,14 @@ extension FakeApp: WriterApp {
             window.positions += 1
             mac.watcher?.wrote(window, .position(topLeft.asCGPoint))
             if distance == 0 { return .answer(()) }
+            if flag, distance >= 5, othersSetFlagAt >= flagKnown.at, requests - flagKnown.requests <= 1 { window.surprisedAt = mac.clock.now }
             mac.move(window, to: CGRect(origin: target, size: window.own.size), after: pick(traits.showsAfter), slides: flag && distance >= 5)
             return .answer(())
         }
     }
 
     func setSize(_ id: UInt32, _ size: CGSize, limit: Duration) -> AppReply<Void> {
-        ask(limit) { [self] in
+        ask(limit, "\(id) to \(Int(size.width))x\(Int(size.height))") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() || traits.refusesSizes { return .refused }
             let new = self.size(size)
@@ -380,7 +393,7 @@ extension FakeApp: WriterApp {
     }
 
     func raise(_ id: UInt32, limit: Duration) -> AppReply<Void> {
-        ask(limit) { [self] in
+        ask(limit, "raise \(id)") { [self] in
             guard let window = window(id) else { return .gone }
             if fails() { return .refused }
             mac.raise(window)
@@ -535,6 +548,7 @@ extension FakeMac {
         if spaces[display] === window { return }
         spaces[display] = window
         watcher?.screenChanged()
+        watcher?.keysChanged()
         tellSpaces()
     }
 
@@ -574,6 +588,7 @@ extension FakeMac {
         guard spaces.values.contains(where: { $0 === window }) else { return }
         spaces = spaces.filter { $0.value !== window }
         watcher?.screenChanged()
+        watcher?.keysChanged()
         tellSpaces()
     }
 
