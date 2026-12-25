@@ -22,10 +22,22 @@ extension Command {
     }
 }
 
+/// WorkspaceMenu: how a command says which workspace it goes to.
+enum WorkspacePick {
+    /// It is the same one whatever happened before, so the command doesn't wait for older ones.
+    case named
+    /// The next one or the last one. Older commands have to be done.
+    case fromHere
+}
+
 extension Command {
     var info: CmdStaticInfo { T.info }
     /// WorkspaceMenu: it goes to a workspace, whatever window has the focus.
-    var picksWorkspace: Bool { self is WorkspaceCommand || self is WorkspaceBackAndForthCommand }
+    var picksWorkspace: WorkspacePick? {
+        if self is WorkspaceBackAndForthCommand { return .fromHere }
+        guard let args = (self as? WorkspaceCommand)?.args else { return nil }
+        return args.target.val.isRelatve || args.autoBackAndForth ? .fromHere : .named
+    }
     /// WorkspaceMenu: it changes nothing, so nothing has to follow it. Scripts and status bars send these all the time.
     var onlyReads: Bool {
         switch self {
@@ -48,7 +60,7 @@ extension Command {
 
 extension Shell where T == any Command {
     /// WorkspaceMenu: what follows the first command works with the workspace that one picked.
-    var picksWorkspace: Bool { flatten().first?.picksWorkspace == true }
+    var picksWorkspace: WorkspacePick? { flatten().first?.picksWorkspace }
     var picksFocus: Bool { flatten().contains { $0.picksFocus } }
     /// WorkspaceMenu: a shortcut that starts something else. What comes to the front next can be that.
     var startsOthers: Bool { flatten().contains { $0 is ExecAndForgetCommand } }
