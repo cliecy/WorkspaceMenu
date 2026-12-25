@@ -289,7 +289,9 @@ final class FocusOwner {
         let number = activation
         Task.startUnstructured { @MainActor in
             await EngineTime.current.sleep(self.now + Self.activationLimit)
-            if self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid { self.insist(pid) }
+            guard self.activation == number, !serverArgs.isReadOnly, self.appInFront() != pid else { return }
+            self.requests.insisted(pid: pid)
+            self.insist(pid)
         }
     }
 

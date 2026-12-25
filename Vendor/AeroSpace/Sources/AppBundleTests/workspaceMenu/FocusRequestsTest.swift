@@ -31,6 +31,21 @@ struct FocusRequestsTest {
         requests.ended(window, isAppGone: isAppGone, inFront: inFront ?? (isAppGone ? nil : window.pid), now: at(time))
     }
 
+    /// Judge 29. The second time it comes is no choice of the user either.
+    @Test func anAppThatWasAskedTwiceIsLateTwice() {
+        arrive(two, 0)
+        _ = go(one, 2000)
+        requests.insisted(pid: 1)
+        _ = go(two, 2080)
+        for time in [2120, 2170] {
+            _ = comes(1, time)
+            #expect(follows(report(one, time, here: true)) == nil && requests.newest?.target == two)
+            _ = comes(2, time + 10)
+            _ = report(two, time + 10, here: true)
+        }
+        #expect(requests.newest?.target == two && requests.newest?.state == .confirmed)
+    }
+
     /// It is asked for and comes at once.
     private func arrive(_ target: FocusRequests.Target, _ time: Int) {
         _ = go(target, time)
@@ -1018,6 +1033,7 @@ private final class Rules {
         rules.ended(window, isAppGone: isAppGone, inFront: inFront, now: now)
     }
     func leaveToMacOS() { rules.leaveToMacOS() }
+    func insisted(pid: Int32) { rules.insisted(pid: pid) }
     func cameToFront(pid: Int32, isLeftHidden: Bool = false, now: ContinuousClock.Instant) -> [FocusRequests.Action] {
         rules.cameToFront(pid: pid, isLeftHidden: isLeftHidden, now: now)
     }
