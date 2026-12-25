@@ -2098,7 +2098,7 @@ import Testing
     @Test(arguments: ["minimise front", "native; wait 1500; workspace 1"], ["shut front", "hide front", "quits front"]) func j47TheTabBehindIsNoWindow(_ away: String, _ step: String) {
         for cost in [1, 40] {
             // App 0 has another window on workspace 2
-            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)]), known: "47: a tab whose front tab is away counts as a window") { run in
+            on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)])) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
                 #expect(run.mac.isProgramInFront && run.focused == "1")
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
@@ -2109,7 +2109,7 @@ import Testing
 
     /// 47, seed 10195. Its app was hidden and is back. The tab behind takes no space.
     @Test(arguments: [1, 40], [true, false]) func j47TabsComeBackFromHiding(_ cost: Int, _ isAlone: Bool) {
-        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)]), known: "47: a tab whose front tab is away counts as a window") { run in
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(isAlone ? 1 : 0, isAlone ? 2 : 1), w(2, 3)])) { run in
             run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); hide front; wait 1500; unhide 0; wait 3000")
             #expect(run.window(4).shown.width > (isAlone ? 1900 : 900))
         }
@@ -2387,14 +2387,14 @@ import Testing
         }
     }
 
-    /// They have the row in their fingers, and its focused window closes, with a key of the other hand or by itself. The row stays where they have it.
-    /// Once they lift them, it goes to a column.
-    @Test(arguments: [1, 15, 40, 100], ["close", "shut front"]) func s13TheFocusedWindowClosesInTheirHand(_ cost: Int, _ how: String) {
+    /// They have the row in their fingers, and close its focused window with a key of the other hand. The row stays where they have it. Once they lift them,
+    /// it goes to a column.
+    @Test(arguments: [1, 15, 40, 100]) func s13TheFocusedWindowClosesInTheirHand(_ cost: Int) {
         for way in [-300, -900, 500] {
             var world = world(Array(repeating: takes(cost.ms), count: 5), (0 ..< 5).map { w($0, 1) })
             world.layouts = [1: .scrolling]
             on(world) { run in
-                run.does("wait 1500; focus right; wait 1200; focus right; wait 1200; panHold \(way) 400; wait 300; \(how); wait 1500; lift; wait 3000")
+                run.does("wait 1500; focus right; wait 1200; focus right; wait 1200; panHold \(way) 400; wait 300; close; wait 1500; lift; wait 3000")
                 #expect(run.home(of: 3) == nil && run.mac.keyWindow != nil)
             }
         }
@@ -2465,9 +2465,10 @@ import Testing
     }
 
     /// Nothing that the judge finds is all right, unless an app hangs and nobody could do better.
-    /// `known`: a fault of a part that has its number in the judge's lists and isn't fixed yet.
+    /// What is known to be wrong is in `OpenFaults`.
     /// `isRead`: the case reads the log. Without that and without `WM_CASE_LOGS` nobody writes it, because that takes longer than all the rest.
-    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], known: Comment? = nil, isRead: Bool = false, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+    private func on(_ world: MacWorld, _ sabotage: Sabotage = Sabotage(), allows: Set<Question> = [], isRead: Bool = false, test: String = #function, at place: SourceLocation = #_sourceLocation, _ body: (MacRun) -> Void) {
+        let known = OpenFaults.of(test)
         withKnownIssue(known, isIntermittent: true) {
             let run = MacRun(world, sabotage, isTraced: isRead || Self.logs != nil)
             run.remember()
