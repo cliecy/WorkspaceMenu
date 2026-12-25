@@ -2541,6 +2541,24 @@ import Testing
         }
     }
 
+    /// The pointer was pushed against the lower edge of the other display, and the Dock went there. Later it comes back. The tiles on both follow, and
+    /// everything else is as before.
+    @Test(arguments: [1, 40], [false, true]) func r9TheDockGoesToTheOtherDisplay(_ cost: Int, _ isScrolling: Bool) {
+        let displays = [FakeMac.Display(1, CGRect(x: 0, y: 0, width: 1920, height: 1080), dock: .bottom), .right]
+        var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(0, 2), w(1, 3)], displays: displays)
+        if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling] }
+        on(world) { run in
+            run.does("click -1; wait 2500")
+            let before = run.mac.windows.mapValues(\.shown)
+            run.does("dockTo 1; wait 2500")
+            run.expect(1, 1)
+            #expect(run.window(1).shown.height == before[1]!.height + 80 && run.window(3).shown.height == before[3]!.height - 80)
+            run.does("dockTo 0; wait 2500")
+            run.expect(1, 1)
+            #expect(run.mac.windows.mapValues(\.shown) == before)
+        }
+    }
+
     // MARK: Pictures beside a scrolling row
 
     private static let leftOne = FakeMac.Display(2, CGRect(x: -1600, y: 0, width: 1600, height: 900))

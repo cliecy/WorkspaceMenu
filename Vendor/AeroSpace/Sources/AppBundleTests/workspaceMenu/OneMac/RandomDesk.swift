@@ -94,6 +94,49 @@ extension MacWorld {
     }
 }
 
+extension MacWorld {
+    /// The habits as everywhere. The displays are where most people have them, and nearly all apps answer within some milliseconds.
+    static func ordinary(_ seed: UInt64) -> MacWorld {
+        var old = BenchRandom(seed: seed), random = BenchRandom(seed: ~(seed &* 122_949_829))
+        var world = MacWorld.random(&old, seed: seed)
+        let own = CGRect(x: 0, y: 0, width: 1512, height: 982), big = random.pick([CGRect(x: 0, y: 0, width: 1920, height: 1080), CGRect(x: 0, y: 0, width: 2560, height: 1440)])
+        let isLeft = random.number(0 ... 1) == 0
+        let frames: [CGRect] = switch random.number(0 ... 9) {
+            case 0: [own]
+            case ..<3: [big]
+            case ..<6: [own, big.offsetBy(dx: isLeft ? -big.width : own.width, dy: own.height - big.height)]
+            case ..<8: [big, own.offsetBy(dx: isLeft ? -own.width : big.width, dy: big.height - own.height)]
+            case 8: [own, big.offsetBy(dx: (own.width - big.width) / 2, dy: -big.height)]
+            default: [big, big.offsetBy(dx: big.width, dy: 0), own.offsetBy(dx: -own.width, dy: big.height - own.height)]
+        }
+        let hasSeparateSpaces = random.number(0 ... 9) > 0, dock = random.pick([BenchDisplay.Dock.bottom, .bottom, .left, .none])
+        world.habits.hasSeparateSpaces = hasSeparateSpaces
+        world.habits.glides = world.habits.covers == .none
+        world.habits.reducesMotion = false
+        world.habits.focusFollowsPointer = random.number(0 ... 7) == 0
+        world.habits.allowsPictures = random.number(0 ... 1) == 0
+        world.habits.pointerFollows = random.pick([.nothing, .display, .display, .window])
+        world.displays = FakeMac.Display.settled(frames.enumerated().map { index, frame in
+            FakeMac.Display(UInt32(index + 1), frame, menuBar: index == 0 || hasSeparateSpaces ? (frame.width == own.width ? 33 : 25) : 0, dock: index == 0 ? dock : .none)
+        })
+        for index in world.apps.indices {
+            world.apps[index].traits.cost = .steady(random.pick([300, 300, 1.ms, 1.ms, 1.ms, 2.ms, 4.ms, 8.ms, 15.ms]))
+            world.apps[index].traits.showsAfter = random.pick([0 ... 0, 0 ... 8.ms, 0 ... 8.ms, 5.ms ... 30.ms])
+            world.apps[index].traits.comesAfter = random.pick([1.ms ... 5.ms, 5.ms ... 20.ms, 5.ms ... 20.ms, 30.ms ... 80.ms])
+            world.apps[index].traits.tellsAfter = random.pick([0 ... 3.ms, 0 ... 3.ms, 5.ms ... 40.ms])
+        }
+        let workspaces = 6
+        world.places = (0 ..< workspaces).map { $0 % frames.count }
+        world.windows = (0 ..< random.number(8 ... 13)).map { index in
+            Window(app: index % 5, workspace: random.number(1 ... workspaces), isFree: random.number(0 ... 11) == 0, tabs: random.pick([1, 1, 1, 1, 2, 3]))
+        }
+        world.windows[0].workspace = 1
+        world.layouts = [:]
+        for number in 1 ... workspaces { if let layout = random.pick([nil, .shaped(.followScreen), .shaped(.evenSplit), .shaped(.grid(stacked: nil)), .scrolling, .scrolling] as [WorkspaceMenuTilingLayout?]) { world.layouts[number] = layout } }
+        return world
+    }
+}
+
 extension MacSequence {
     /// The seeds above this have a desk.
     static let desks: UInt64 = 30_000
@@ -298,10 +341,60 @@ extension MacSequence {
         return sequence
     }
 
+    /// The seeds above this are ordinary days: one to three displays where most people have them, apps that answer as quickly as nearly all do, and
+    /// somebody who looks at what they have done before they go on. What is red here, anybody can meet.
+    static let ordinaryDays: UInt64 = 110_000
+
+    private static func ordinaryDay(_ number: UInt64) -> MacSequence {
+        let world = MacWorld.ordinary(ordinaryDays + number)
+        var random = BenchRandom(seed: ~(number &* 49_979_687)), steps: [MacStep] = []
+        func pause() -> MacStep { .wait(random.pick([300, 400, 600, 900, 1400, 2500, 4000])) }
+        func side() -> String { random.pick(["left", "right", "left", "right", "up", "down"]) }
+        func workspace() -> String { "\(random.number(1 ... world.workspaces))" }
+        let rows = world.layouts.filter { $0.value == .scrolling }.keys.sorted(), front = MacStep.front
+        while steps.count < 140 {
+            switch random.number(0 ... 99) {
+                case ..<26: steps += [.key("workspace \(workspace())"), pause()]
+                // Looking for something: one after the other
+                case ..<30: for _ in 0 ..< random.number(2 ... 4) { steps += [.key("workspace \(workspace())"), .wait(random.pick([150, 250]))] }; steps.append(pause())
+                case ..<44:
+                    let side = side()
+                    for _ in 0 ..< random.number(1 ... 3) { steps += [.key("focus --boundaries all-monitors-outer-frame \(side)"), .wait(random.pick([150, 250, 400, 900]))] }
+                    steps.append(pause())
+                case ..<54: steps += [.click(random.number(0 ... 11)), pause()]
+                case ..<61: steps += [.pick(app: random.number(0 ... 4), isDock: random.number(0 ... 2) == 0), pause()]
+                case ..<64: steps += [.cycle, pause()]
+                case ..<70: if !rows.isEmpty { steps += fingers(world, &random) + [pause()] }
+                case ..<74: steps += [.key("move --boundaries all-monitors-outer-frame \(side())"), pause()]
+                case ..<77: steps += [.key("move-node-to-workspace \(random.pick(["", "--focus-follows-window "]))\(workspace())"), pause()]
+                case ..<79: steps += [.key(random.pick(["resize width +150", "resize width -150", "balance-sizes", "fullscreen", "layout floating tiling", "swap \(side())"])), pause()]
+                case ..<82: steps += [.open(app: random.number(0 ... 4)), pause()]
+                case ..<86: steps += [random.pick([.key("close"), .key("close"), .close(front)]), pause()]
+                // One goes, and with a launcher they open another one
+                case 86: steps += [random.pick([.key("close"), .close(front)]), .wait(random.pick([400, 700])), .open(app: random.number(0 ... 4)), pause()]
+                case ..<90: steps += [.tab(random.pick([front, MacStep.next])), pause()]
+                case 90: steps += [.changesTab(random.number(0 ... 11)), pause()]
+                case 91: steps += [random.pick([.minimise(front), .hide(app: front)]), pause()]
+                case 92: steps += [random.pick([.restore(random.number(0 ... 11)), .unhide(app: random.number(0 ... 4))]), pause()]
+                case 93: steps += [.drag(random.number(0 ... 11), x: random.pick([-300, 60, 400]), y: random.pick([-60, 0, 120])), pause()]
+                case 94: steps += [.edge(random.number(0 ... 11), x: random.number(-6 ... 6) * 50 + 25, y: 0), pause()]
+                case 95:
+                    steps += [.fullscreen, .wait(random.pick([1500, 3000]))]
+                    steps += [random.pick([.leaveFullscreen, .key("workspace \(workspace())"), .key("focus-monitor \(side())"), .pick(app: random.number(0 ... 4), isDock: false)]), pause()]
+                case 96: steps += [.panel(random.pick(["loose", "keep", "free", "main", "even", "grid", "centered", "scrolling", "scrolling"])), pause()]
+                case 97: steps += [random.pick([.lock(3000), .missionControl(1500), .wallpaper(random.number(0 ... 2)), .restart(isCrash: false, after: 1500)]), .wait(2000)]
+                case 98: if world.displays.count > 1 { steps += [random.number(0 ... 1) == 0 ? .dockGoes(random.number(0 ... 2)) : displays(&random), .wait(2500)] }
+                default: steps += [random.pick([.comes(app: random.number(0 ... 4)), .movesItself(random.number(0 ... 11)), .quits(app: front)]), pause()]
+            }
+        }
+        return MacSequence(world: world, steps: steps + [.wait(1500)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(900)] })
+    }
+
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > ordinaryDays { return ordinaryDay(seed - ordinaryDays) }
         if seed > pictureDesks { return pictureDesk(seed - pictureDesks) }
         if seed > handDesks { return handDesk(seed - handDesks) }
         if seed > pointerDesks { return pointerDesk(seed - pointerDesks) }

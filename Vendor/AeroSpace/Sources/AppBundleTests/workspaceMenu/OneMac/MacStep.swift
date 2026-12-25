@@ -63,6 +63,8 @@ enum MacStep: Equatable, CustomStringConvertible {
     case unplug, plug, resolution, noDisplay(Int)
     /// For more than two: this one goes or comes, all of them get another arrangement, or one gets another size.
     case unplugs(Int), plugs(Int), arranges(Int), resizes(Int)
+    /// The pointer is pushed against the lower edge of this display, and the Dock comes there from another one.
+    case dockGoes(Int)
     /// The window list can't be read for this long.
     case unreadable(Int)
 
@@ -142,6 +144,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case "plugs": .plugs(number(0))
             case "arranges": .arranges(number(0))
             case "resizes": .resizes(number(0))
+            case "dockTo": .dockGoes(number(0))
             case "unplug": .unplug
             case "plug": .plug
             case "resolution": .resolution
@@ -179,6 +182,7 @@ enum MacStep: Equatable, CustomStringConvertible {
             case .plugs(let display): "display \(display) comes"
             case .arranges(let number): "the displays are arranged anew (\(number))"
             case .resizes(let display): "display \(display) gets another size"
+            case .dockGoes(let display): "the Dock goes to display \(display)"
             case .wait(let time): "wait \(time) ms"
             case .click(let window): "click window \(window)"
             case .clickLate(let window): "click window \(window) that is on its way out"
@@ -841,6 +845,16 @@ final class MacRun {
                 let one = mac.displays[number % mac.displays.count], sizes = [CGSize(width: 1512, height: 982), CGSize(width: 1920, height: 1080), CGSize(width: 2560, height: 1440), CGSize(width: 1080, height: 1920)]
                 let next = sizes[(sizes.firstIndex(of: one.frame.size).map { $0 + 1 } ?? 0) % sizes.count]
                 changes(mac.displays.map { $0.id == one.id ? $0.with(CGRect(origin: $0.frame.origin, size: next)) : $0 })
+            case .dockGoes(let number):
+                // On a side of the desk it stays where it is
+                guard let now = mac.displays.first(where: { $0.area.maxY < $0.frame.maxY }) else { break }
+                let next = mac.displays[number % mac.displays.count], height = now.frame.maxY - now.area.maxY
+                if next.id == now.id { break }
+                changes(mac.displays.map { display in
+                    var display = display
+                    if display.id == now.id { display.area.size.height += height } else if display.id == next.id { display.area.size.height -= height }
+                    return display
+                })
             case .unplug:
                 guard mac.displays.count == 2 else { break }
                 judge.displaysChange()
