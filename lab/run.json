@@ -1,1 +1,1 @@
-{"builds": "009d99cc", "arrivals": 20, "candidate": "009d99cc", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_args": "--parts clicked browser --tries 200", "starts": ""}
+{"builds": "258c8175", "arrivals": 20, "candidate": "258c8175", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_runners": ["macos-15", "macos-26"], "features_args": "--parts clicked dialogs browser --tries 12", "starts": ""}

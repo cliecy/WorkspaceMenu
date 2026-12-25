@@ -9,7 +9,7 @@ sys.path[:0] = [str(here / "local"), str(here)]
 from drive import CHROMIUM
 from managers import WorkspaceMenu, home, run
 
-PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome", "clicked", "browser"]
+PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome", "clicked", "browser", "dialogs"]
 WORK = pathlib.Path("/tmp/lab/features")
 ACTS = WORK / "acts"
 KEY = {"w": 13, "h": 4, "j": 38, "k": 40, "l": 37}
@@ -477,6 +477,44 @@ class Lab:
 
     # ---- close must not reach a window that somebody else has open
 
+    def dialogs(self):
+        """A file dialog of a quick and of a slow app is in front: close may close it or nothing, never a window below it."""
+        for delay in (0, 100):
+            a = self.app("a", 1, windows=3, delay=delay)
+            for kind in ("open", "save", "sheet"):
+                rows = []
+                for i in range(max(6, self.tries // 6)):
+                    while len(a.look()["windows"]) < 3:
+                        a.tell("open")
+                        time.sleep(0.5)
+                    windows = a.look()["windows"]
+                    front = list(windows.values())[i % len(windows)]
+                    self.until(lambda: self.m.knows(front), 5)
+                    self.cli("focus", "--window-id", front)
+                    time.sleep(1)
+                    since, wait = len(a.events), (0.3, 0.6, 1, 2)[i % 4]
+                    a.tell(f"panel {kind}")
+                    panel = a.wait(lambda e: e["e"] == "panel", since)["n"]
+                    if self.until(lambda: panel in self.hands.do("front")["windows"], 5) is None:
+                        rows.append(("the dialog did not show", None))
+                        continue
+                    time.sleep(wait)
+                    at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
+                    since = len(a.events)
+                    presses = [self.hands.do(f"press {KEY['w']} alt")]
+                    time.sleep((0.1, 0.35, 0.6)[i % 3])
+                    presses.append(self.hands.do(f"press {KEY['w']} alt"))
+                    time.sleep(2 if delay else 1.2)
+                    up = [panel in p["before"] for p in presses]
+                    # A press after the dialog has gone may close the window that is in front then, one at most
+                    asked = [e["n"] for e in a.of("asked", since)]
+                    most = len([u for u in up if not u])
+                    rows.append((f"{at}, {wait * 1000:.0f} ms after the dialog came: windows {asked} were told to close, the dialog was there at the presses: {up}" if len(asked) > most else None, None))
+                    a.tell("endpanel")
+                    time.sleep(0.5)
+                self.row(f"close with a file dialog in front, {kind}" + (f", {delay} ms per answer" if delay else ""), rows)
+            self.clear()
+
     def clicked(self):
         """Nothing but a click on a window of the other display, to see what the rows of clicks are worth on this macOS."""
         self.displays("1280x800@right")
@@ -544,11 +582,15 @@ class Lab:
         raw, counted = [], {}
         try:
             around = {"c": more(1, "3").pop(), "d": more(1, "4").pop()}
+            f = self.app("f", "5", top=1)  # A window kept on top
             b, e = self.app("b", "5", windows=3), self.app("e", "6", windows=2)
             there = lambda: set(listed()) & set(self.hands.do("windows")["windows"])
             gaps, waits = (0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.6), (0.03, 0.06, 0.1, 0.2, 0.3, 0.6)
-            for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab"):
-                n = {what: 0 for what in ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", "nothing closed", "front changed at the press", "only a window of the other display in view")}
+            for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab", "with a file dialog", "under a note and a window kept on top"):
+                if kind.startswith("under"):
+                    f.tell("note 2300 300")  # Over the windows of workspace 5
+                    around |= {"f": f.ids[1], "note": f.wait(lambda x: x["e"] == "note")["n"]}
+                n = {what: 0 for what in ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", "nothing closed", "front changed at the press", "only a window of the other display in view", "a dialog was in front")}
                 faults, broken = [], 0
                 while n["tries"] < self.tries and broken < 10:
                     i = n["tries"]
@@ -567,7 +609,7 @@ class Lab:
                                 self.m.place(w, ws)
                         # Whose window is in front before, and which app is chosen
                         turn = i % 4  # From the browser to b on the same workspace, to e on another one, and from those to the browser
-                        first = mine[i % len(mine)] if kind in ("twice", "after a tab change") or turn < 2 else list((b if turn == 2 else e).look()["windows"].values())[0]
+                        first = mine[i % len(mine)] if kind in ("twice", "after a tab change", "with a file dialog") or kind.startswith("under") or turn < 2 else list((b if turn == 2 else e).look()["windows"].values())[0]
                         app = b if turn in (0, 2) else e
                         self.cli("focus", "--window-id", around["c"])
                         if kind in ("after Cmd-Tab", "after a click in the Dock"):  # Cmd-Tab takes the app used before, and the Dock the window of it used last
@@ -592,9 +634,12 @@ class Lab:
                             time.sleep(0.1)
                             self.hands.do("down 0")
                             self.hands.do("up 0")
+                        elif kind == "with a file dialog":  # Open or Save as
+                            self.key(*((31, "cmd") if i % 2 else (1, "cmd")))
+                            wait = (0.1, 0.3, 0.6, 1, 1.5, 2)[i % 6]
                         elif kind == "after Cmd-Tab":
                             self.hands.do("command 48 0 60")
-                        if kind != "twice":
+                        if kind != "twice" and not kind.startswith("under"):
                             time.sleep(wait)
                         at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
                         one = self.hands.do(f"press {KEY['w']} alt")
@@ -603,6 +648,9 @@ class Lab:
                         self.until(lambda: len(before - there()) >= 2, 1.6)
                         time.sleep(0.3)
                         gone = before - there()
+                        if kind == "with a file dialog":
+                            self.key(53, "")
+                            time.sleep(0.4)
                     except (RuntimeError, IndexError) as error:
                         broken += 1
                         print(f"     a try that broke off: {error}", flush=True)
@@ -614,6 +662,9 @@ class Lab:
                     for number, press in ((1, one), (2, two)):
                         n["presses"] += 1
                         x, y = front(press["before"]), front(press["after"])
+                        if kind == "with a file dialog" and press["before"] and press["before"][0] not in known:  # The dialog
+                            n["a dialog was in front"] += 1
+                            continue
                         if x in around.values():  # The workspace is empty. That one was never meant
                             n["only a window of the other display in view"] += 1
                             continue
@@ -637,6 +688,8 @@ class Lab:
                         told.append(f"WRONG window closed: {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}")
                     raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": around})
                     faults.append((f"{at}, " + ("" if kind == "twice" else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between: " + "; ".join(told) if told else None, None))
+                    if around.get("f") in gone or around.get("note") in gone:
+                        raise RuntimeError("the note or the window kept on top is gone, so this kind ends here")
                     for name, ws in (("c", "3"), ("d", "4")):
                         if around[name] in gone:
                             around[name] = more(1, ws).pop()

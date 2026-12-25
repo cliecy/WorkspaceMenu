@@ -3,7 +3,8 @@
 //   TabApp --name <name> [--windows <n>] [--tabs <n>] [--delay <ms>] [--closing <ms>] [--color r,g,b]
 // --tabs: the windows are tabs of one window. --delay: every Accessibility request is answered that much later.
 // --closing: windowShouldClose takes that long.
-// Input: open | select <n> | flag <on|off> | list | quit. Windows count from 1 and keep their number.
+// --top 1: its windows stay above those of others.
+// Input: panel <open|save|sheet> | endpanel | note <x> <y> (a small floating panel there) | open | select <n> | flag <on|off> | list | quit. Windows count from 1 and keep their number.
 import AppKit
 
 let words = CommandLine.arguments
@@ -74,6 +75,7 @@ final class Solid: NSView {
         count += 1
         let w = SlowWindow(contentRect: NSRect(x: 160, y: 200, width: 420, height: 360), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "\(name) \(count)"
+        if option("top") != nil { w.level = .floating }
         w.isReleasedWhenClosed = false
         w.isRestorable = false
         w.tabbingIdentifier = name
@@ -101,12 +103,31 @@ final class Solid: NSView {
             w.tabGroup?.selectedWindow = w
             w.makeKey()
             say("selected", ["n": number(w)])
+        case "panel":
+            endPanel()
+            let new: NSSavePanel = p[1] == "save" ? NSSavePanel() : NSOpenPanel()
+            panel = new
+            if p[1] == "sheet", let w = NSApp.keyWindow { new.beginSheetModal(for: w) { _ in say("panelEnded") } } else { new.begin { _ in say("panelEnded") } }
+            say("panel", ["n": new.windowNumber])
+        case "endpanel": endPanel(); say("endpanel")
+        case "note":
+            let n = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 180), styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+            n.isFloatingPanel = true
+            n.hidesOnDeactivate = false
+            n.isReleasedWhenClosed = false
+            n.title = "\(name) note"
+            n.setFrameTopLeftPoint(NSPoint(x: Double(p[1])!, y: (NSScreen.screens.first?.frame.maxY ?? 0) - Double(p[2])!))
+            n.orderFrontRegardless()
+            note = n
+            say("note", ["n": n.windowNumber])
         case "flag": NSApp.accessibilitySetValue(p[1] == "on", forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
         case "list": list("list")
         case "quit": exit(0)
         default: break
         }
     }
+    var panel: NSSavePanel?, note: NSPanel?
+    func endPanel() { panel?.cancel(nil); panel = nil }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         say("asked", ["n": number(sender)])
         usleep(UInt32(closing * 1000))
