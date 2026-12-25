@@ -92,6 +92,7 @@ final class RefreshOwner {
     func request(_ subject: RefreshRequests.Subject, _ event: RefreshSessionEvent, _ time: RefreshRequests.Time = .now) {
         guard TrayMenuModel.shared.isEnabled else { return }
         self.event = event
+        if case .app(let pid) = subject, case .ax(kAXUIElementDestroyedNotification) = event { FocusOwner.shared.somethingClosed(in: pid) }
         requests.request(subject, time, now: now)
         step()
     }

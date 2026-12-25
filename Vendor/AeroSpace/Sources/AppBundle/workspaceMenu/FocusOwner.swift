@@ -87,6 +87,7 @@ final class FocusOwner {
         keys = Self.realKeys
         commandDownAt = nil
         ownKeyAt = nil
+        somethingClosed = nil
         desktopWatch += 1
     }
 
@@ -324,6 +325,10 @@ final class FocusOwner {
     }
 
     func cameToFront(pid: Int32) {
+        if commandDownAt != nil, !keys().isCommandDown { // Heard before the key
+            letsGoOfCommand()
+            commandDownAt = nil
+        }
         let isLeftHidden = requests.appInFront.map { $0 != pid && isHidden($0) } ?? false
         if hidden?.pid == pid { hidden = nil }
         let isLeftAccessory = requests.appInFront.map { app($0)?.isAccessory == true } ?? false
@@ -368,6 +373,12 @@ final class FocusOwner {
     /// An app that hangs doesn't keep them. A slow one can need several answers to say that the window stays.
     private static let closeLimit: Duration = .seconds(1)
     private var closes: (window: OpaqueWindowId, until: ContinuousClock.Instant)?
+    /// A slow app has to be asked about ten times or more until it has said whether it still has the window. An app that hangs has answered as
+    /// quickly as always until then.
+    private func closeLimit(_ pid: pid_t) -> Duration { min(.seconds(3), max(Self.closeLimit, (answerTimes[pid] ?? .zero) * 20)) }
+    /// How long an app took to say which of its windows has the keyboard.
+    private var answerTimes: [pid_t: Duration] = [:]
+    fileprivate func answered(_ pid: pid_t, after time: Duration) { answerTimes[pid] = time }
     func isStillThere(_ window: Window) { if closes?.window == window.windowId { closes?.until = now + Self.closeLimit } }
 
     /// A command closes the window with the keys, and it keeps its place because another tab may show. Until then its app names a window of
@@ -387,10 +398,11 @@ final class FocusOwner {
     private func waitsForClose(_ window: Window, on workspace: Workspace) {
         requests.leaveToMacOS(isClosing: true)
         waiting = requests.newest?.number
-        closes = (window.windowId, now + Self.closeLimit)
-        let number = waiting
+        closes = (window.windowId, now + closeLimit(window.app.pid))
+        let number = waiting, since = now
         Task.startUnstructured { @MainActor in
-            while let closes = self.closes, self.now < closes.until, window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
+            // The answer to this command itself can still be on its way
+            while let closes = self.closes, self.now < max(closes.until, since + self.closeLimit(window.app.pid)), window.lifeStatus == .dead, SwitchDriver.shared.isOnScreen(window.number) {
                 await EngineTime.current.sleep(self.now + .milliseconds(10))
                 if self.requests.newest?.number != number || self.requests.isUnasked { return }
             }
@@ -469,12 +481,30 @@ final class FocusOwner {
     private var commandDownAt: ContinuousClock.Instant?
     /// `ago`: the event can have waited for this thread.
     func commandChanged(isDown: Bool, ago: Duration = .zero) {
+        if !isDown { letsGoOfCommand() }
         commandDownAt = isDown ? now - ago : nil
         if isDown { hidden = nil }
         // If a key has gone down since, this can have been the Command of the ⌘W that closed the window
         if isDown, keys().sinceKey > ago { acts() }
         requests.commandChanged(at: now - ago)
     }
+
+    /// macOS changes the app for ⌘Tab when Command goes up. If it was kept down since ⌘W, macOS has often picked an app or we have asked
+    /// for the empty desktop in between, and nobody has heard of a new Command. The Tab went down after the window had ended.
+    private func letsGoOfCommand() {
+        guard let commandDownAt else { return }
+        let keyAt = now - keys().sinceKey
+        // Nobody may have heard yet that the window is gone. Then only its app has said that something closed
+        let isUnheard = !requests.isEndHeard && isKeyboardGone
+        let endAt = isUnheard ? somethingClosed.flatMap { $0.pid == requests.lastKeyboard?.pid ? $0.at : nil } : requests.lastEndAt
+        guard let endAt, endAt >= commandDownAt, keyAt > endAt, ownKeyAt.map({ keyAt > $0 }) ?? true else { return }
+        acts()
+        requests.pressed(isCommand: true)
+    }
+
+    /// At once, also in a slow app: a window, or something in one.
+    func somethingClosed(in pid: Int32) { somethingClosed = (pid, now) }
+    private var somethingClosed: (pid: Int32, at: ContinuousClock.Instant)?
 
     /// See `FocusRequests.cameToFront`.
     private var isShortcutHeld: Bool {
@@ -747,7 +777,9 @@ final class FocusTurn {
 
     private func focusedWindow() async throws -> Window? {
         try await Self.$isReading.withValue(true) {
+            let asked = EngineTime.current.now()
             let window = try await getNativeFocusedWindow(.cancellable)
+            if let window { FocusOwner.shared.answered(window.app.pid, after: EngineTime.current.now() - asked) }
             if let window { try await debugWindowsIfRecording(window, .cancellable) }
             return window
         }
