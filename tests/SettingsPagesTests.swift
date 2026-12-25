@@ -337,7 +337,7 @@ private func testSwitchStyle() {
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
     let feedback = FeedbackCenter()
-    feedback.hudEnabled = { false } // No window on screen
+    feedback.surface = { .window } // No heads-up on screen
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
     var told: [SwitchStyle?] = [], asked = 0
     model.switchStyleChanged = { told.append($0) }
