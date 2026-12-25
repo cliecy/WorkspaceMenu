@@ -27,6 +27,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **A restart is offered where only a restart helps:** when the app was replaced while it was running, and when macOS still says no some seconds after you allowed it.
 - **Apps that macOS keeps from WorkspaceMenu keep their place in the layout.** Settings → Health names them.
 - Hiding an app with ⌘H no longer shows another workspace on any display.
+- When a workspace becomes empty, what you type no longer goes to a hidden window.
 - A window that a slow app opens right after a switch keeps the keyboard.
 - Windows no longer slide in from the corner when an assistive program switches AXEnhancedUserInterface on while their app comes to the front.
 - After a window comes out of the Dock, shortcuts act on it.
@@ -61,6 +62,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **只有重新启动才有用时，会直接给出按钮：** 应用在运行时被替换，或者授权几秒后 macOS 仍然不放行。
 - **macOS 不让控制的应用会保留在布局里的位置。** “设置 → 状态检查”会列出它们。
 - 用 ⌘H 隐藏应用后，任何显示器都不会再切到别的工作区。
+- 工作区变空后，你输入的内容不会再进到隐藏的窗口里。
 - 切换后，反应较慢的应用新开的窗口不会再丢掉键盘焦点。
 - 应用切到前台时，即使辅助类程序打开了 AXEnhancedUserInterface，窗口也不会再从屏幕角落滑进来。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
