@@ -707,7 +707,8 @@ final class BenchMac {
     fileprivate init(_ bench: PassBench) { self.bench = bench }
 
     /// As `MacApp.nativeFocus`: on one display, an app with one window comes to the front without being asked anything.
-    /// Otherwise the app raises the window first. If it doesn't within 100 ms, the app comes with the window it has.
+    /// Otherwise the app raises the window first. If it doesn't within 100 ms, the app comes with the window it has, and a raise
+    /// after that doesn't bring the app to the front once more.
     fileprivate func askFocus(_ window: BenchWindow, raise: Bool) {
         guard !bench.hasQuit else { return }
         focusJob?.cancel()
@@ -724,13 +725,19 @@ final class BenchMac {
         if !raise, bench.displays.count == 1, windows == 1 { return activate(nil) }
         let job = RunLoopJob(.cancellable)
         focusJob = job
-        var isRaised = false
-        app.send(job) { job in
+        var isAsked = false
+        app.send(job) { [self] job in
             if job.isCancelled { return }
-            isRaised = true
-            activate(app.takesFailure() ? nil : window)
+            let hasFailed = app.takesFailure()
+            if isAsked { // Only the window comes, and only inside its app
+                if hasFailed || window.isClosed || window.isBackgroundTab { return }
+                if frontPid == app.pid { bringToFront(window) } else { app.focusedWindow = window }
+                return
+            }
+            isAsked = true
+            activate(hasFailed ? nil : window)
         }
-        if !isRaised { bench.clock.after(100) { if !isRaised, !job.isCancelled { activate(nil) } } }
+        if !isAsked { bench.clock.after(100) { if !isAsked, !job.isCancelled { isAsked = true; activate(nil) } } }
     }
 
     /// As `FocusOwner.realInsist`: macOS doesn't refuse this.
@@ -1090,7 +1097,7 @@ final class PassBench {
 
     /// The bench's apps, as `RefreshSource.live` has those of the Mac.
     private(set) lazy var source = RefreshSource(
-        apps: { [unowned self] in Set(apps.filter { !$0.hasQuit }.map(\.pid)) },
+        apps: { [unowned self] in Set(apps.filter { !$0.hasQuit }.map(\.pid)).union(Window.all.map(\.app.pid)) },
         ask: { [unowned self] pid in try await apps.first { $0.pid == pid }?.readWindows() ?? .quit },
         register: { [unowned self] id, _ in
             guard let window = windows.first(where: { $0.windowId == id }) else { return nil }
@@ -1207,6 +1214,7 @@ final class PassBench {
         return session(raw, picksWorkspace: command.picksWorkspace, picksFocus: command.picksFocus) { [self] in
             log.add(.runs(raw))
             let clicked = wish?.window, place = clicked?.nodeWorkspace
+            let places = Dictionary(uniqueKeysWithValues: windows.map { (ObjectIdentifier($0), $0.nodeWorkspace) })
             _ = await command.run(.defaultEnv, .emptyStdin)
             // It waited, and has moved the window that the user has clicked since. To go after it or to stay is both right
             if number != wishes, let clicked, clicked === wish?.window, clicked.nodeWorkspace !== place { wish = nil }
@@ -1214,9 +1222,9 @@ final class PassBench {
             if number == wishes, wish == nil {
                 // One that left the focus alone while the app chosen before it hasn't said which window it has
                 let requests = FocusOwner.shared.requests
-let focused = globalFocus.windowOrNil as? BenchWindow
+                let focused = globalFocus.windowOrNil as? BenchWindow
                 // The user had clicked a tab that the engine takes for a new window here until it knows its group
-                let isTabFromElsewhere = focused.map { tab in windows.contains { $0 !== tab && $0.place === tab.place && $0.isBound && $0.nodeWorkspace !== tab.nodeWorkspace } } ?? false
+                let isTabFromElsewhere = focused.map { tab in places[ObjectIdentifier(tab)] == tab.nodeWorkspace && windows.contains { $0 !== tab && $0.place === tab.place && $0.isBound && $0.nodeWorkspace !== tab.nodeWorkspace } } ?? false
                 let isBefore = requests.newest?.app != nil && !requests.isUnasked || isTabFromElsewhere && before?.window === focused
                 wish = isBefore ? before : (globalFocus.workspace.name, focused)
                 wishes = number

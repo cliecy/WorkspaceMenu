@@ -102,6 +102,8 @@ struct FocusRequests {
         var isEcho = false
         /// A popup of it has the keyboard. When that closes, its app goes on with another window by itself.
         var hasPopup = false
+        /// A click brought it. An earlier request for it can still come.
+        var isClicked = false
 
         var target: Target? { window.map { Target(window: $0, pid: pid) } }
     }
@@ -297,7 +299,7 @@ struct FocusRequests {
         let isAfterPopup = front.map { $0.pid == window.pid && $0.hasPopup } ?? false
         let isNews = isNews(window) || isBlank && isChosen(window, isDebt: false)
         if let newest, newest.target == window {
-            if isNews, !isChosen(window, isDebt: true) { hasCome(window) } // What was sent for it can still come later
+            if isNews, front?.isClicked != true, !isChosen(window, isDebt: true) { hasCome(window) } // What was sent for it can still come later
             put(window, read, now)
             self.newest?.state = .confirmed
             return newest.isClick && newest.state != .confirmed ? follow(window, read) : []
@@ -440,7 +442,9 @@ struct FocusRequests {
         blankSince = nil
         if let newest, newest.app == pid, !isChoiceOpen { return [] }
         if let newest, let target = newest.target, target.pid == pid, newest.state == .sent || newest.state == .missed {
-            return newest.isClick ? follow(target, decidedBy) : [] // A read says which window it has
+            guard newest.isClick else { return [] } // A read says which window it has
+            front?.isClicked = true
+            return follow(target, decidedBy)
         }
         // A read says which window it is. Only then is it no longer on the way
         let isDebt = isRecent(now) && onTheWay.contains { $0.pid == pid }

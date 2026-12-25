@@ -69,6 +69,26 @@ struct FocusRequestsTest {
         #expect(requests.asked(two, now: at(5)) == [] && requests.newest?.state == .sent)
     }
 
+    /// The click brought its app, and not the request from before, which is still on its way.
+    @Test func aClickIsNoAnswerToAnEarlierRequest() {
+        arrive(one, 0)
+        _ = go(two, 100)
+        _ = go(nine, 101)
+        _ = requests.clicked(two, now: at(102))
+        #expect(follows(comes(2, 102)) == 2)
+        #expect(report(two, 103, here: true) == [])
+        requests.pressed(isCommand: true)
+        _ = comes(1, 104)
+        #expect(follows(report(one, 104)) == 1)
+        _ = comes(2, 180)
+        #expect(follows(report(two, 181)) == nil && requests.newest?.target == one)
+        // And only that one
+        _ = comes(1, 190)
+        #expect(report(one, 191, here: true) == [])
+        _ = comes(2, 1500)
+        #expect(follows(report(two, 1501)) == 2)
+    }
+
     @Test func whatIsInFrontIsNotAskedFor() {
         arrive(one, 0)
         _ = requests.asked(one, now: at(10))
