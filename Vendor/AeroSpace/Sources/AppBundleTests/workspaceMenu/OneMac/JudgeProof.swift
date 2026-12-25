@@ -20,6 +20,26 @@ import Testing
         #expect(red.contains(question), "\(outcome.findings)\n\(outcome.log)")
         #expect(red.subtracting(fault.also).subtracting([question]).isEmpty, "\(outcome.findings)\n\(outcome.log)")
     }
+
+    /// The same with another workspace in between. Then only the last one has old windows.
+    @Test(arguments: [Question.bare, .slides, .oldOverNew, .oldStays, .keysLate, .writes, .keysHidden, .homes, .corner, .inView, .place]) func findsItInABurst(_ question: Question) {
+        let fault = Fault.of(question), outcome = MacSequence(world: fault.world, steps: [.key("workspace 3"), .wait(40)] + fault.steps).run(fault.sabotage(), isTraced: true)
+        #expect(outcome.findings.contains { $0.question == question }, "\(outcome.findings)\n\(outcome.log)")
+    }
+
+    /// Some apps always put a window a bit lower than they were asked to. That can't be helped, but it must not add up.
+    @Test(arguments: [false, true]) func findsAWindowThatCreeps(_ addsUp: Bool) {
+        var world = MacWorld.perfect(displays: [.wide], windows: [.init(app: 0, workspace: 1, isFree: true, frame: CGRect(x: 400, y: 300, width: 640, height: 480)), .init(app: 1, workspace: 2)])
+        world.apps[0].traits.shift = CGPoint(x: 0, y: 6)
+        var visits: CGFloat = 0
+        let sabotage = Fault.app { $0.moves = { app, _, point, go in
+            if app.isInView(point), addsUp { visits += 1 }
+            return go(Point(x: point.x, y: point.y + 6 * visits))
+        } }
+        let outcome = MacSequence(world: world, steps: (0 ..< 3).flatMap { _ in [.key("workspace 2"), .wait(1500), .key("workspace 1"), .wait(1500)] }).run(sabotage, isTraced: true)
+        #expect(outcome.findings.contains { $0.question == .place } == addsUp, "\(outcome.findings)\n\(outcome.log)")
+        #expect(addsUp || outcome.findings.isEmpty, "\(outcome.findings)\n\(outcome.log)")
+    }
 }
 
 /// One fault, and what else a person would see because of it.
@@ -107,7 +127,7 @@ private struct Fault {
         }
     }
 
-    private static func app(_ change: @escaping (inout FaultyApp) -> Void) -> Sabotage {
+    static func app(_ change: @escaping (inout FaultyApp) -> Void) -> Sabotage {
         Sabotage(app: { app in
             var faulty = FaultyApp(fake: app)
             change(&faulty)
