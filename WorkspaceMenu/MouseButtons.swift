@@ -155,8 +155,7 @@ final class PointerHolder: PointerHolding {
     private var isWaiting = false
     private let source = CGEventSource(stateID: .combinedSessionState)
     private var usual: CFTimeInterval?
-    /// Replaced in tests, which must not move the pointer.
-    var warp: @MainActor (CGPoint) -> Void = { _ = CGWarpMouseCursorPosition($0) }
+    var warp: @MainActor (CGPoint) -> Void = { if !RealMac.isLeftAlone { _ = CGWarpMouseCursorPosition($0) } }
     var isOnDisplay: @MainActor (CGPoint) -> Bool = { point in
         var count: UInt32 = 0
         return CGGetDisplaysWithPoint(point, 0, nil, &count) == .success && count > 0
@@ -213,6 +212,7 @@ final class EscapeKey {
     init(_ pressed: @escaping @MainActor () -> Void) {
         self.pressed = pressed
         Self.current = self
+        if RealMac.isLeftAlone { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetEventDispatcherTarget(), escapePressed, 1, &spec, nil, &handler)
         for (id, flags) in Self.modifiers.enumerated() {
@@ -272,6 +272,7 @@ enum KeySender {
     }
 
     static func post(_ shortcut: Shortcut) {
+        if RealMac.isLeftAlone { return }
         events(shortcut, held: CGEventSource.flagsState(.hidSystemState)).forEach { $0.post(tap: .cghidEventTap) }
     }
 

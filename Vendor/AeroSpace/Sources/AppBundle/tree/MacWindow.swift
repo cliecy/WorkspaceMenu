@@ -102,7 +102,7 @@ final class MacWindow: Window {
         if (try? await macApp.getAxWindowsCount(.nonCancellable)) != 1 { return false }
         return (try? await macApp.getTabsCount(windowId, .nonCancellable)) ?? 0 <= 1
     }
-    @MainActor override func quitApp() -> Bool { macApp.nsApp.terminate() } // WorkspaceMenu
+    @MainActor override func quitApp() -> Bool { isUnitTest || macApp.nsApp.terminate() } // WorkspaceMenu
 
     @MainActor override func nativeFocus(raise: Bool) {
         macApp.nativeFocus(windowId, forceRaise: raise || inNativeSpace)

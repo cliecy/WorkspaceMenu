@@ -67,7 +67,7 @@ struct LayoutsPage: View, SettingsPageInfo {
         guard let modes else { return }
         do {
             try modes.ensureLayoutsFile()
-            NSWorkspace.shared.open(modes.layoutsFile)
+            RealMac.open(modes.layoutsFile)
         } catch {
             model.feedback.post(error.localizedDescription, kind: .error)
         }

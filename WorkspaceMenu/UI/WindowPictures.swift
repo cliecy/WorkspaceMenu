@@ -44,7 +44,7 @@ final class WindowPictures: ObservableObject {
     /// Whether macOS allows it. Never asks the user.
     var access: () -> Bool = { CGPreflightScreenCaptureAccess() }
     /// Shows the system prompt. Only `allow` calls it, after a click that says what it is for.
-    var request: () -> Void = { CGRequestScreenCaptureAccess() }
+    var request: () -> Void = { if !RealMac.isLeftAlone { _ = CGRequestScreenCaptureAccess() } }
     var source: WindowPictureSource = ScreenCaptureSource()
     /// The windows' sizes, which macOS tells without any permission.
     var sizes: ([UInt64]) -> [UInt64: CGSize] = WindowPictures.windowSizes
