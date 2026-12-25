@@ -16,7 +16,7 @@ func movedObs(_: AXObserver, _: AXUIElement, notif: CFString, context: UnsafeMut
 func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws {
     guard let token: RunSessionGuard = .isServerEnabled else { return }
     // WorkspaceMenu: a late notice of a frame we asked for is no drag, also while a file is dragged
-    let isOthers = window.map { !RefreshOwner.shared.isOurs($0) } ?? false
+    let isOthers = window.map { !RefreshOwner.shared.isOurs($0) && mousePress.mayHold($0) } ?? false
     // WorkspaceMenu: nil if an earlier step of the same move is still asking. What it finds goes for this one too
     guard let isInHand = isOthers ? try await isManipulatedWithMouse(window.orDie(), notif) : false else { return }
     guard let window, isInHand else {
@@ -24,26 +24,27 @@ func windowMoved(_ window: Window?, of pid: pid_t, _ notif: String) async throws
         return
     }
     SwitchDriver.shared.drags()
+    let press = mousePress.number
     moveWithMouseTask?.cancel()
     moveWithMouseTask = Task.startUnstructured {
         try checkCancellation(.cancellable)
         try await runLightSession(.ax(notif), token) {
-            try await moveWithMouse(window)
+            try await moveWithMouse(window, press)
         }
     }
 }
 
 @MainActor
-private func moveWithMouse(_ window: Window) async throws { // todo cover with tests
+private func moveWithMouse(_ window: Window, _ press: Int) async throws { // todo cover with tests
     resetClosedWindowsCache()
     switch window.windowParentCases {
         case .floatingWindowsContainer:
-            if isLeftMouseButtonDown { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
+            if isLeftMouseButtonDown, press == mousePress.number { currentlyManipulatedWithMouseWindowId = window.windowId } // WorkspaceMenu: nobody else moves it now
             carriesToItsDisplay(window)
         case .macosFullscreenWindowsContainer, .macosMinimizedWindowsContainer, .macosPopupWindowsContainer, .macosHiddenAppsWindowsContainer:
             return // Unconventional windows can't be moved with mouse
         case .tilingContainer:
-            moveTilingWindow(window)
+            if press == mousePress.number { moveTilingWindow(window) } // WorkspaceMenu: else it was let go, and the button is down for something else
         case nil: return
     }
 }

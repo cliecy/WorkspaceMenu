@@ -112,6 +112,8 @@ func setUpWorkspacesForTests() {
     WindowPermission.shared = WindowPermission(refused: .shared)
     workspaceMenuShortcutRefused = nil
     RefreshOwner.shared.reset()
+    RowFill.shared.end()
+    RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
     SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()

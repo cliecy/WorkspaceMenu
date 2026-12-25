@@ -85,7 +85,7 @@ extension EmptyRow {
             let place = Int(frame.minX.rounded()), reach = fake.own.width < frame.width - 1 ? frame.minX + fake.own.width : frame.maxX
             let known = columns[place]
             columns[place] = Column(left: frame.minX, right: max(frame.maxX, known?.right ?? -.infinity), reach: max(reach, known?.reach ?? -.infinity),
-                                    isSeen: known?.isSeen ?? false || !row.isAway.contains(window))
+                                    isSeen: known?.isSeen ?? false || !row.isAway.contains(window) || mac.rowViews[window] != nil)
         }
         let places = columns.keys.sorted()
         guard let place = places.firstIndex(of: Int(row.frames[focus]!.minX.rounded())) else { return nil }

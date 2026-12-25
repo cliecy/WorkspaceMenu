@@ -5,6 +5,9 @@ import Strip
 // WorkspaceMenu extension: a scrolling row that scrolls because of a key, or of a window that opens or closes, glides there. Its own
 // windows move, as after a pan, and no pictures are taken.
 //
+// With the style Slide pictures do that. But there is none of a window that has just opened, and its place would be bare until they are gone.
+// So then the windows themselves move, too.
+//
 // The strip has its new place at once, and so has everything that asks it: commands, the focus, what is saved. Only the frames of
 // the layouts come after. The next change begins where the row is seen by then, so nothing waits in a line.
 
@@ -39,11 +42,16 @@ final class RowGlides {
     /// A row passes there, in the hand or by itself.
     func isMoving(_ display: CGDirectDisplayID) -> Bool { glides[display] != nil || pannedDisplay() == display }
 
+    private var movedAt: [String: ContinuousClock.Instant] = [:]
+
+    /// The row of this workspace passes, or did a moment ago. A window can still be where it was some steps before.
+    func hasJustMoved(_ workspace: String) -> Bool { movedAt[workspace].map { EngineTime.current.now() - $0 <= .milliseconds(600) } ?? false }
+
     func lag(of workspace: String) -> StripLag { drawn.values.first { $0.workspace == workspace }?.lag ?? StripLag() }
 
     /// Everything stands at its place with the next layout, and that one does not count as scrolling.
     func end() {
-        (drawn, glides) = ([:], [:])
+        (drawn, glides, movedAt) = ([:], [:], [:])
         for (_, it) in ticks { it.stop() }
         ticks = [:]
     }
@@ -71,7 +79,8 @@ final class RowGlides {
             let id = monitor.displayID, workspace = monitor.visibleWorkspace
             guard workspace.scrolls, let kept = strips[workspace.name], kept.isCurrent, !kept.isWaiting else { continue }
             let screen = StripScreen(monitor, all: all), strip = kept.strip
-            if let last = drawn[id], last.workspace == workspace.name, last.screen == screen, driver.glidesRows, !driver.goesOnPictures(id), !strip.isPanned,
+            if let last = drawn[id], last.workspace == workspace.name, last.screen == screen, !strip.isPanned,
+               driver.glidesRows && !driver.goesOnPictures(id) || driver.slidesPictures && !driver.hasRowPictures(id) && (glides[id] != nil || strip.order.contains { !last.strip.contains($0) }),
                currentlyManipulatedWithMouseWindowId == nil, driver.mayPan(id)
             {
                 if !strip.standsLike(last.strip) {
@@ -82,6 +91,7 @@ final class RowGlides {
             } else {
                 glides[id] = nil
             }
+            if isMoving(id) { movedAt[workspace.name] = now }
             var lag = StripLag()
             if let glide = glides[id] {
                 let left = 1 - min(max((now - glide.since) / Self.duration, 0), 1)

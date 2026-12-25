@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import DefiMacOS
 import Foundation
 @testable import AppBundle
 
@@ -44,6 +45,10 @@ struct Sabotage {
     var pointer: (CGPoint) -> CGPoint? = { $0 }
     /// What macOS says when it is asked whether a window is on any Space.
     var isOnASpace: @MainActor (_ window: FakeWindow, _ truth: Bool) -> Bool = { $1 }
+    /// What the engine wants to have up beside a scrolling row, and what was up before.
+    var pictures: @MainActor (_ new: [RowPicture], _ before: [RowPicture]) -> [RowPicture] = { new, _ in new }
+    /// Whether the program believes that it may take pictures, and whether macOS gives a new one when it is asked for this many of them.
+    var mayTakePictures: @MainActor (_ truth: Bool) -> Bool = { $0 }, takesPicture: @MainActor (_ number: Int) -> Bool = { _ in true }
 }
 
 /// The engine's state is global, so there is one of these at a time, from `init` to `finish`. In between nothing may wait with
@@ -60,6 +65,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     init(_ mac: FakeMac, gaps: Gaps = .zero, _ sabotage: Sabotage = Sabotage()) {
         (self.mac, self.sabotage) = (mac, sabotage)
         motion = mac.habits.covers == .none && !mac.habits.glides ? nil : MotionOnMac(mac)
+        pictures = PicturesOnMac(mac, sabotage)
         mac.main.takesTasks()
         setUpWorkspacesForTests()
         TrayMenuModel.shared.isEnabled = true
@@ -86,6 +92,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
         secondsSinceKey = { [mac] in mac.keyboard.keyAt.map { Double(mac.clock.now - $0) / 1_000_000 } ?? 3600 }
+        RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
         let clock = mac.clock, main = mac.main
@@ -96,7 +103,17 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         check(Workspace.get(byName: "1").focusWorkspace())
         Workspace.garbageCollectUnusedWorkspaces()
 
-        mac.handMoves = { unsafe mouseForTests = ($0, Point(x: $1.x, y: $1.y)) }
+        config.focusFollowsMouse.enabled = mac.habits.focusFollowsPointer
+        resetHoverForTests()
+        PointerLookup.shared.look = { [mac] point, tell in
+            guard let window = mac.window(at: CGPoint(x: point.x, y: point.y)) else { return mac.main.post("pointer") { tell(.nothing) } }
+            let app = window.app, id = window.id
+            app.thread.run {
+                let sight: PointerSight = if case .answer(true) = app.readAtPointer(limit: .seconds(1)) { .window(id) } else { .unknown }
+                mac.main.post("pointer") { tell(sight) }
+            }
+        }
+        mac.handMoves = { [unowned self] in handMoves($0, $1) }
         mac.moveHand(isDown: false)
         appForTests = FrontOnMac(self)
         nativeTabsServerForTests = tabs
@@ -151,6 +168,16 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         }
     }
 
+    /// The monitor for `.mouseMoved` hears nothing while a button is down, and nothing that goes to our own app.
+    private func handMoves(_ isDown: Bool, _ at: CGPoint) {
+        let before = unsafe mouseForTests, point = Point(x: at.x, y: at.y)
+        unsafe mouseForTests = (isDown, point)
+        // A picture beside the row is a window of ours. It hears what no monitor does
+        if !isDown, before?.isLeftButtonDown == false, before?.location != point, mac.rowView(at: at) != nil { return mac.main.post("pointer") { [pictures] in pictures.onMove?(at) } }
+        if !mac.habits.focusFollowsPointer || isDown || before?.isLeftButtonDown != false || before?.location == point || mac.toldFront == myPid { return }
+        mac.main.post("pointer") { mouseMoved(to: point, whatIsAt: PointerLookup.shared.whatIsAt) }
+    }
+
     /// The app's own.
     private var movesPointer: @MainActor (CGPoint) -> Bool = { _ in false }
 
@@ -160,7 +187,11 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         makeRowDisplayLink = { _, _ in nil }
         secondsSinceKey = { 1_000_000 }
         swipesPictures = false
-        (config.onFocusChanged, config.onFocusedMonitorChanged) = (.empty, .empty)
+        RowFill.shared.end()
+        RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
+        pictures.finish()
+        (config.onFocusChanged, config.onFocusedMonitorChanged, config.focusFollowsMouse.enabled) = (.empty, .empty, false)
+        resetHoverForTests() // Before the sleepers wake: it looks again and again
         mac.program = nil
         mac.watcher = nil
         RefreshOwner.shared.reset()
@@ -291,6 +322,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// Pictures between two workspaces. Nil: the user has switched them off.
     let motion: MotionOnMac?
+    let pictures: PicturesOnMac
 
     // MARK: The front
 
@@ -370,9 +402,18 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
 
     /// `GlobalObserver.initObserver`: leftMouseDown
     func buttonDown(on window: UInt32?, isMenu: Bool) {
+        pressedDesktop = false
         SwitchDriver.shared.pressed()
+        leftButtonWentDown(on: window.flatMap { self.window($0) })
         if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
     }
+
+    func wallpaperDown() {
+        buttonDown(on: nil, isMenu: false)
+        pressedDesktop = true
+    }
+
+    private var pressedDesktop = false
 
     /// `GlobalObserver.modifiersChanged`
     func commandChanged(isDown: Bool, at time: Micro) {
@@ -381,13 +422,20 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         if isDown { FocusOwner.shared.pressed(isCommand: true) }
     }
 
-    /// `GlobalObserver.initObserver`: leftMouseUp, not on the desktop
+    /// `GlobalObserver.initObserver`: leftMouseUp
     func buttonUp() {
         SwitchDriver.shared.released()
-        let isEnabled = TrayMenuModel.shared.isEnabled
+        leftButtonWentUp()
+        let token: RunSessionGuard? = .isServerEnabled, startedOnDesktop = pressedDesktop
         begins("button up") {
             try await resetManipulatedWithMouseIfPossible()
-            if isEnabled { RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp) }
+            guard let token else { return }
+            let point = mouseLocation, clicked = point.monitorApproximation
+            if startedOnDesktop, isDesktopClick(point, monitor: clicked.rect, visible: clicked.visibleRect, menuBarHeight: 24), clicked.visibleWorkspace != globalFocus.workspace {
+                _ = try await runLightSession(.globalObserverLeftMouseUp, token) { clicked.visibleWorkspace.focusWorkspace() }
+            } else {
+                RefreshOwner.shared.request(.everything, .globalObserverLeftMouseUp)
+            }
         }
     }
 
@@ -652,9 +700,10 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
                 inTree: inTree,
                 answers: { id in
                     try job.checkCancellation()
+                    writer.letPass()
                     return switch ask(id) { case .succ: .succ(id); case .fail: .fail; case .timeout: .timeout }
                 },
-                add: { id, _ in try job.checkCancellation(); return listen(to: id) },
+                add: { id, _ in try job.checkCancellation(); writer.letPass(); return listen(to: id) },
             )
             known = Set(reading.there.keys).union(reading.missing.keys.filter(inTree.contains))
             return (Set(reading.there.keys), reading.unread)
@@ -783,8 +832,9 @@ final class EngineWindow: Window, @unchecked Sendable {
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         if !isLeftMouseButtonDown, let frame = SwitchDriver.shared.frame(of: self) { return frame }
-        return try await engineApp.frame(of: number, cm)
+        return try await askAxRect(cm)
     }
+    @MainActor override func askAxRect(_ cm: CancellationMode) async throws -> Rect? { try await engineApp.frame(of: number, cm) }
 
     @MainActor override func getAxSize(_ cm: CancellationMode) async throws -> CGSize? { try await getAxRect(cm)?.size }
     override func getTitle(_ cm: CancellationMode) async throws -> String { "" }

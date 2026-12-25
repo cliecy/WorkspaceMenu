@@ -49,6 +49,11 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - With Centered main or your own columns, two windows get their old sizes back after a third one opened and closed.
 - If WorkspaceMenu crashes, the next start puts back what VoiceOver needs in the apps it was working on.
 - A tile you nudge right after a switch goes back to its exact place.
+- When you switch, a slow app shows the window you want first, and only then deals with its hidden windows.
+- From a window in full screen, `workspace-back-and-forth` goes to the last desktop you used.
+- After a crash, at most the last second of your changes to the arrangement is lost. It was three.
+- A tile that you move a little and let go no longer jumps to another display, or changes places, when you click elsewhere right after that.
+- With `focus-follows-mouse`, a movement of the pointer no longer ends the full screen of a window, and `focus-monitor` gives the focus to the window you used last there, not to the one in the middle.
 - Windows hardly ever slide on their way into or out of view any more when an assistive program switches AXEnhancedUserInterface on in their app.
 - After a window comes out of the Dock, shortcuts act on it.
 - A tile you drag right before Mission Control opens goes back to its place afterwards.
@@ -58,7 +63,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - A window in full screen or in the Dock no longer jumps into the layout when its app is slow to answer or the screen is locked.
 - Long messages at the bottom of the screen are no longer cut off, and they stay for six seconds.
 - Settings and messages name the permission as your macOS does: Accessibility, Device Control and Data Access (27.0 to 27.2) or System & App Protection Override (from 27.3).
-- **The pointer stays where it is when you switch workspaces.** If your configuration moves the pointer to the focused window (`move-mouse` in `on-focus-changed`), it now does so between windows and to another display, not when a workspace changes on the same display. Settings → General explains it and can turn it off.
+- **The pointer stays where it is when you switch workspaces.** If your configuration moves the pointer to the focused window (`move-mouse` in `on-focus-changed`), it now does so between windows and to another display, not when a workspace changes on the same display. It goes to where the window is about to be, also while the window still moves. Settings → General explains it and can turn it off.
 - **Turn off the macOS click that moves all windows aside.** By default macOS shows the desktop when you click the wallpaper, which happens easily on an empty workspace. Settings → General and the first setup now have the switch for it. WorkspaceMenu changes it only when you do.
 - While you drag a window or a workspace in the panel, a dashed outline and a line of text say where it will go.
 - Settings → Menu bar says on which display the menu bar has no room for all your workspaces, or may not have it, and what to change.
@@ -111,6 +116,11 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 使用“居中主窗口”或自定义分栏时，第三个窗口打开又关闭后，原来的两个窗口会恢复原来的大小。
 - 如果 WorkspaceMenu 崩溃，下次启动时会恢复旁白（VoiceOver）在相关应用中需要的设置。
 - 切换工作区后马上轻轻挪动一个平铺窗口，松手后它会准确回到原位。
+- 切换工作区时，反应慢的应用会先显示你要的窗口，再处理隐藏的窗口。
+- 在全屏窗口中使用 `workspace-back-and-forth`，会回到你上次使用的桌面。
+- 崩溃后，窗口排列最多丢失最后一秒的改动，以前是三秒。
+- 轻轻拖动窗口后松手、随即点击别处时，窗口不再跳到另一块显示器，也不再与旁边的窗口互换位置。
+- 开启 `focus-follows-mouse` 时，移动鼠标不再让全屏窗口退出全屏；`focus-monitor` 会聚焦你在那块显示器上最后使用的窗口，而不是中间的那个。
 - 辅助类程序在应用中打开 AXEnhancedUserInterface 时，窗口在显示或收起的途中几乎不会再滑动。
 - 窗口从程序坞回来后，快捷键会作用在它上面。
 - 在打开调度中心前刚拖动过的平铺窗口，之后会回到自己的位置。
@@ -120,7 +130,7 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - 应用响应慢或屏幕锁定时，全屏的窗口或收进程序坞的窗口不会再被排进布局。
 - 屏幕底部较长的提示不再被截断，并会停留六秒。
 - 设置和提示按你的 macOS 版本称呼这项权限：辅助功能、设备控制和数据访问（27.0 到 27.2）或系统与App保护覆盖（27.3 起）。
-- **切换工作区时，鼠标留在原处。** 如果你的配置会让鼠标跟到获得焦点的窗口上（`on-focus-changed` 里的 `move-mouse`），现在只在窗口之间移动焦点或换到另一台显示器时才跟过去，在同一台显示器上切换工作区时不会。“设置 → 通用”里有说明，也可以改回来。
+- **切换工作区时，鼠标留在原处。** 如果你的配置会让鼠标跟到获得焦点的窗口上（`on-focus-changed` 里的 `move-mouse`），现在只在窗口之间移动焦点或换到另一台显示器时才跟过去，在同一台显示器上切换工作区时不会。鼠标会到窗口即将停下的位置，窗口还在移动时也一样。“设置 → 通用”里有说明，也可以改回来。
 - **可以关掉“点一下墙纸，窗口全部移开”。** macOS 默认在点按墙纸时显示桌面，在空的工作区里很容易误点。“设置 → 通用”和新手引导里现在有这个开关，只有你动它时才会改变。
 - 在面板里拖动窗口或工作区时，虚线框和一行文字会说明松手后它会去哪里。
 - “设置 → 菜单栏”会说明哪台显示器的菜单栏放不下或可能放不下所有工作区，以及可以怎么改。

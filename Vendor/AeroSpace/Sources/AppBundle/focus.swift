@@ -148,7 +148,11 @@ extension Workspace {
     }
 }
 @MainActor var prevFocusedWorkspaceDate: Date = .distantPast
-@MainActor var prevFocusedWorkspace: Workspace? { _prevFocusedWorkspaceName.map { Workspace.get(byName: $0) } }
+/// WorkspaceMenu: from a native Space, the last desktop is the one to go back to, and not the one before it.
+@MainActor var prevFocusedWorkspace: Workspace? {
+    if currentFocus.live.windowOrNil?.inNativeSpace == true { return Workspace.get(byName: lastDesktop) }
+    return _prevFocusedWorkspaceName.map { Workspace.get(byName: $0) }
+}
 
 // Used by focus-back-and-forth
 @MainActor private var _prevFocus: FrozenFocus? = nil
@@ -208,7 +212,9 @@ enum FocusCallback { @TaskLocal static var isRunning = false }
     let frozenFocus = focus.frozen
     let env = automaticFocusEnv(refreshSessionEvent)
     var focusEnv = env
-    if workspaceMenuPointerStaysOnSwitch, frozenFocus.workspaceName != previous.workspaceName,
+    // Out of a native full screen it is another Space, also back to the workspace that the window came from
+    let isSwitch = frozenFocus.workspaceName != previous.workspaceName || previous.live.windowOrNil?.inNativeSpace == true && focus.windowOrNil?.inNativeSpace != true
+    if workspaceMenuPointerStaysOnSwitch, isSwitch,
        frozenFocus.monitorId_oneBased == previous.monitorId_oneBased { focusEnv.keepMenuPointer = true }
     _ = await onFocusChanged(focusEnv, CmdIoImpl.emptyStdinIgnoringOut, focus)
     if frozenFocus.workspaceName != previous.workspaceName {

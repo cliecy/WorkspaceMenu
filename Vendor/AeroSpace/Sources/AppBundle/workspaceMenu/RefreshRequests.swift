@@ -334,7 +334,7 @@ struct WindowReading<Element> {
         answers: (Element) throws -> AxResult<UInt32>,
         add: (UInt32, Listed) throws -> ResOrTimeout<Element?>,
     ) rethrows {
-        for (id, window) in known {
+        for (id, window) in known.sorted(by: { $0.key < $1.key }) { // In one order, so that a run can be repeated
             switch try answers(window) {
                 case .succ, .timeout: there[id] = window
                 case .fail: missing[id] = window

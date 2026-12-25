@@ -13,6 +13,8 @@ protocol FakeMacProgram: AnyObject {
     func commandChanged(isDown: Bool, at time: Micro)
     /// The left button. `window`: what lies on top at the pointer.
     func buttonDown(on window: UInt32?, isMenu: Bool)
+    /// The same on the wallpaper, or an icon there.
+    func wallpaperDown()
     func buttonUp()
     /// What `NSWorkspace` says, about this app if it is about one.
     func workspace(_ notice: Notification.Name, _ app: Int32?)
@@ -143,6 +145,10 @@ final class FakeMac: @unchecked Sendable {
         var reducesMotion = false
         /// The configuration lets the pointer follow the focus: to the middle of another display, or of another window.
         var pointerFollows = PointerFollows.nothing
+        /// `focus-follows-mouse.enabled`: the window that the pointer comes into gets the keys.
+        var focusFollowsPointer = false
+        /// The person has allowed the program to record the screen.
+        var allowsPictures = false
         var coversAfter = 8.ms ... 16.ms
     }
 
@@ -360,6 +366,21 @@ final class FakeMac: @unchecked Sendable {
         openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map { CGPoint(x: window.shown.minX + window.shown.width * $0, y: window.shown.minY + 10) })
     }
 
+    /// Where the hand can take its right edge, or the lower one.
+    func openEdge(of window: FakeWindow, isRight: Bool) -> CGPoint? {
+        let frame = window.shown
+        return openPoint(of: window, ([0.5, 0.3, 0.7, 0.15, 0.85] as [CGFloat]).map {
+            isRight ? CGPoint(x: frame.maxX - 3, y: frame.minY + frame.height * $0) : CGPoint(x: frame.minX + frame.width * $0, y: frame.maxY - 3)
+        })
+    }
+
+    /// Where the wallpaper of this display shows, and somebody can click it.
+    func openWallpaper(of display: Display) -> CGPoint? {
+        let top = max(display.area.minY, display.frame.minY + 30), area = CGRect(x: display.area.minX, y: top, width: display.area.width, height: display.area.maxY - top).insetBy(dx: 2, dy: 2)
+        let steps = [0.5, 0, 1, 0.25, 0.75, 0.1, 0.9] as [CGFloat]
+        return steps.flatMap { y in steps.map { x in CGPoint(x: area.minX + area.width * x, y: area.minY + area.height * y) } }.first { window(at: $0) == nil && rowView(at: $0) == nil }
+    }
+
     private func openPoint(of window: FakeWindow, _ points: [CGPoint]) -> CGPoint? {
         window.isOnScreen ? points.first { point in displays.contains { $0.area.contains(point) } && self.window(at: point) === window } : nil
     }
@@ -542,7 +563,7 @@ final class FakeMac: @unchecked Sendable {
             return rows
         }
         return WindowListSource(
-            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) } },
+            onScreen: { [self] in read { [self] in barRows + order.filter(isListed).map(row) + viewRows } },
             only: { [self] ids in read(share: 3) { [self] in ids.compactMap { windows[$0] }.filter { $0.place != .closed || $0.stillSeen != nil }.map(row) } },
             displays: { [self] in displays.map(\.frame) },
             now: { [self] in clock.instant },
@@ -606,9 +627,27 @@ final class FakeMac: @unchecked Sendable {
         }
     }
 
+    /// The pictures beside a scrolling row, by the windows that they show.
+    private(set) var rowViews: [UInt32: RowView] = [:]
+
+    func showRowViews(_ views: [RowView]) {
+        let new = Dictionary(views.map { ($0.window, $0) }) { $1 }
+        if new == rowViews { return }
+        for (window, view) in new.sorted(by: { $0.key < $1.key }) where rowViews[window]?.part != view.part { trace.add("a picture of window \(window) is up at \(Self.text(view.part))") }
+        for window in rowViews.keys.sorted() where new[window] == nil { trace.add("the picture of window \(window) goes") }
+        rowViews = new
+        watcher?.screenChanged()
+    }
+
+    /// Below all others, as a window of ours.
+    private var viewRows: [[String: Any]] {
+        rowViews.values.sorted { $0.window < $1.window }.map { Self.row(RowView.numbers + $0.window, myPid, layer: -20, $0.part, "WorkspaceMenu") }
+    }
+
     /// The process has ended, and its pictures go with it.
     func programEnds() {
         program = nil
+        showRowViews([])
         for display in covers.keys.sorted() { uncover(display) }
     }
 

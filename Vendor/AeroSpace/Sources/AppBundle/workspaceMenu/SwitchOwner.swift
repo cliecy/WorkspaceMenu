@@ -313,6 +313,12 @@ enum SwitchOwner {
         var isAdrift = false
         /// Asked for a size, and not seen since. Until then the seen size may be an old one.
         var isSizeOpen = false
+
+        /// What its app is known to make of this size, wherever the window goes: a row that scrolls asks for a new place at every step.
+        func sizeTaken(for asked: CGSize) -> CGSize? {
+            guard let settled, case .at(let last) = settled.goal, abs(last.width - asked.width) <= 1, abs(last.height - asked.height) <= 1 else { return nil }
+            return settled.at.size
+        }
         /// It was asked away before anyone knew where it was, and this is the number of that ask. Its answer says so.
         var firstPark: Int?
         /// The list had it nowhere on screen while nothing was on its way: it is on another Space, or its app has taken it
@@ -425,6 +431,11 @@ enum SwitchOwner {
         var lastNumber = 0
 
         init(displays: [Display], now: Time) { stages = displays.map { Stage(display: $0, since: now) } }
+    }
+
+    /// It has to be hidden, and is. One that still waits for its turn is not.
+    static func isAway(_ id: WindowId, _ state: State) -> Bool {
+        state.windows[id].map { $0.goal == .hidden && $0.seen != nil && Step(state: state, now: 0).isReached($0) } ?? false
     }
 
     static func step(_ state: State, _ event: Event, now: Time) -> (State, [Action]) {
@@ -937,7 +948,10 @@ private struct Step {
         var isRight = false
         if let ask = window.ask, ask.hasMoved, case .at(let frame) = ask.goal {
             // The place it insisted on the last time will do
-            let isThere = inView.map { $0.isAt(frame) && $0.hasSize(of: frame) || window.settled?.goal == ask.goal && $0.isSame(window.settled!.at) } ?? false
+            let known = window.sizeTaken(for: frame.size).map { CGRect(origin: frame.origin, size: $0) }
+            let isThere = inView.map { inView in
+                inView.isAt(frame) && (inView.hasSize(of: frame) || known.map(inView.hasSize) ?? false) || window.settled?.goal == ask.goal && inView.isSame(window.settled!.at)
+            } ?? false
             let isAsTaken = inView.map { inView in inView.isAt(frame) && ask.took.map { inView.hasSize(of: CGRect(origin: frame.origin, size: $0)) } ?? false } ?? false
             let isWhereItSays = inView.map { inView in
                 guard let took = ask.took, let at = ask.tookAt else { return false }
@@ -1005,7 +1019,7 @@ private struct Step {
     }
 
     /// At its goal, or at what it made of it.
-    private func isReached(_ window: Owner.Window) -> Bool {
+    fileprivate func isReached(_ window: Owner.Window) -> Bool {
         guard let goal = window.goal else { return true }
         if let settled = window.settled, settled.goal == goal, let seen = window.seen, seen.isSame(settled.at) { return true }
         switch goal {
@@ -1153,7 +1167,7 @@ private struct Step {
         var isOnItsWay = false
         switch goal {
             case .at(let frame):
-                let sizes = [frame.size] + (window.settled?.goal == goal ? [window.settled!.at.size] : [])
+                let sizes = [frame.size] + (window.sizeTaken(for: frame.size).map { [$0] } ?? [])
                 let hasSize = window.seen.map { seen in sizes.contains { abs(seen.width - $0.width) <= 1 && abs(seen.height - $0.height) <= 1 } } ?? false
                 window.isSizeOpen = window.isSizeOpen || !hasSize
                 actions.append(.ask(id, frame, sizing: window.isSizeOpen, number: state.lastNumber))

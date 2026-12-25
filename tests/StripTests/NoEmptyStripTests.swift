@@ -24,7 +24,7 @@ func emptyProblem(_ strip: ColumnStrip, _ placements: [StripPlacement], on scree
     func filled(_ shift: Double) -> Double {
         frames.map { frame -> Double in
             let window = frame.offsetBy(dx: shift, dy: 0), part = min(window.maxX, screen.visible.maxX) - max(window.minX, screen.visible.minX)
-            let isCut = screen.sharesLeftEdge && window.minX < screen.visible.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.visible.maxX + 0.01
+            let isCut = screen.sharesLeftEdge && window.minX < screen.frame.minX - 0.01 || screen.sharesRightEdge && window.maxX > screen.frame.maxX + 0.01
             let here = min(window.maxX, screen.frame.maxX) - max(window.minX, screen.frame.minX)
             if part < 40 || isCut && (!screen.clipsWindows || here < 0.51 * window.width) { return 0 }
             return max(min(window.maxX + screen.columnGap, screen.area.minX + unit) - max(window.minX, screen.area.minX), 0)
@@ -72,6 +72,21 @@ func emptyProblem(_ strip: ColumnStrip, _ placements: [StripPlacement], on scree
         #expect(!places[1].isParked && places[1].frame.maxX.rounded() == 161)
         #expect(places.map(\.isParked) == [true, false, false, true, true])
         #expect(places.map { $0.frame.width.rounded() } == Self.widths.map { CGFloat($0) })
+    }
+
+    /// The Dock is between the row and the other display. A column may pass below it as long as it doesn't reach that display. J's 60485.
+    @Test func overTheDockIsNotOverTheEdge() {
+        let frame = CGRect(x: 0, y: 0, width: 1920, height: 1080), visible = CGRect(x: 80, y: 25, width: 1840, height: 1055)
+        let on = StripScreen(frame: frame, visible: visible, area: visible, others: [Self.left], clipsWindows: false, columnGap: 0, stackGap: 0)
+        var s = ColumnStrip(order: [1, 2, 3], focused: 1, portrait: false)
+        s.fit(on: on, minimumSizes: [:])
+        s.beginPan()
+        for points in [10.0, 40, 79] {
+            s.movePan(to: points / 1840)
+            #expect(!s.placements(on: on)[0].isParked, "\(points)")
+        }
+        s.movePan(to: 400.0 / 1840)
+        #expect(s.placements(on: on).filter { !$0.isParked }.allSatisfy { $0.frame.minX >= 0 })
     }
 
     @Test(arguments: [[], [left], [right], [left, right]], [0, 6.0]) func fromLeftToRightAndBack(_ others: [CGRect], _ gap: Double) {

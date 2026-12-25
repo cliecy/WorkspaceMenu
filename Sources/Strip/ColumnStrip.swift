@@ -914,7 +914,10 @@ extension ColumnStrip {
         for edge in edges { ways += [edge.left, edge.right - 1] + limits.lastOffsets(from: edge.left, to: edge.right) }
         ways = ways.filter { first - 1e-9 <= $0 && $0 <= last + 1e-9 }
         let fills = ways.map(filled), most = fills.max() ?? 0
-        if most <= focused.right - focused.left + limits.point { return (focused.left + focused.right) / 2 - 0.5 }
+        if most <= focused.right - focused.left + limits.point {
+            if limits.showsPictures { return min(max(offset, first), last) }
+            return (focused.left + focused.right) / 2 - 0.5
+        }
         var best: Double?
         for (way, fill) in zip(ways, fills) where fill >= most - limits.point {
             guard let old = best else { best = way; continue }

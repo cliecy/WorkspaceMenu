@@ -71,10 +71,12 @@ func runLightSession<T>(
             try await turn.readFront()
             await refreshModel_nonCancellable()
             let intent = SwitchIntent(), workspace = globalFocus.workspace.name
+            SwitchLog.shared?.reached(.begun)
             do {
                 let result = try await turn.run {
                     try await SwitchIntent.$current.withValue(intent) { try await body() }
                 }
+                SwitchLog.shared?.reached(.done)
                 if !event.isStartup, globalFocus.workspace.name != workspace { SavedPlaces.shared.userWentElsewhere() } // WorkspaceMenu
                 await refreshModel_nonCancellable()
                 // WorkspaceMenu: `SwitchOwner` says when it goes out
@@ -144,6 +146,7 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
 @MainActor
 func layoutWorkspaces(isCommand: Bool = false, beforeFocus: (@MainActor () -> Void)? = nil) async throws {
     if TrayMenuModel.shared.isEnabled { try await enforceWorkspaceWindowModes() }
+    if isCommand { SwitchLog.shared?.reached(.rules) }
     SwitchDriver.shared.wish(isCommand: isCommand, beforeFocus: beforeFocus)
 }
 
