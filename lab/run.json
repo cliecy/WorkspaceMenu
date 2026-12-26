@@ -1,0 +1,1 @@
+{"builds": "c58a714a", "arrivals": 20, "candidate": "c58a714a", "reference": "", "bad": "", "gate": true, "gate_runners": ["xcode-27"], "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": false, "features_args": "", "starts": ""}

@@ -1,0 +1,309 @@
+name: Switch lab
+
+# Measures workspace switching with the real app and real windows on throwaway hosted Macs. See lab/README.md.
+# Started by a push to claude/switch-lab* (settings in lab/run.json) or by hand. Never on pull requests or main, and
+# nothing waits for it.
+on:
+  push:
+    branches: ['claude/switch-lab*']
+    paths-ignore: ['lab/local/**', 'lab/probe/**', 'lab/README.md', '.github/workflows/switch-lab*.yml']  # The gate for a Mac in use; hosted.py takes it along with the next run
+  workflow_dispatch:
+    inputs:
+      builds:
+        description: Commits or tags to compare, separated by spaces (empty = lab/run.json)
+        default: ''
+      kinds:
+        description: Kinds of app, separated by spaces (empty = all, see lab/kinds.py)
+        default: ''
+      arrivals:
+        description: Arrivals per kind of app, by command and again by key (empty = lab/run.json)
+        default: ''
+      blocks:
+        description: Go through the builds this many times in turn, with the arrivals shared out (empty = lab/run.json)
+        default: ''
+      candidate:
+        description: Build to judge, one of the builds above (empty = lab/run.json)
+        default: ''
+      reference:
+        description: Build it must not be worse than, one of the builds above (empty = lab/run.json)
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time and at most 2 Mac jobs in it, so pull request checks and releases always find a free machine.
+  group: switch-lab
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      arrivals: ${{ steps.plan.outputs.arrivals }}
+      blocks: ${{ steps.plan.outputs.blocks }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      reference: ${{ steps.plan.outputs.reference }}
+      measure: ${{ steps.plan.outputs.measure }}
+      gate: ${{ steps.plan.outputs.gate }}
+      gate_args: ${{ steps.plan.outputs.gate_args }}
+      gate_runners: ${{ steps.plan.outputs.gate_runners }}
+      features: ${{ steps.plan.outputs.features }}
+      features_args: ${{ steps.plan.outputs.features_args }}
+      starts: ${{ steps.plan.outputs.starts }}
+      starts_candidate: ${{ steps.plan.outputs.starts_candidate }}
+      starts_before: ${{ steps.plan.outputs.starts_before }}
+      starts_args: ${{ steps.plan.outputs.starts_args }}
+      features_runners: ${{ steps.plan.outputs.features_runners }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py && python3 -B lab/test_hosted.py
+      - id: plan
+        env:
+          BUILDS: ${{ inputs.builds }}
+          KINDS: ${{ inputs.kinds }}
+          ARRIVALS: ${{ inputs.arrivals }}
+          BLOCKS: ${{ inputs.blocks }}
+          CANDIDATE: ${{ inputs.candidate }}
+          REFERENCE: ${{ inputs.reference }}
+        run: python3 -B lab/plan.py >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      max-parallel: 2
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.build.sha }}
+      - id: cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: app.zip
+          key: switch-lab-${{ matrix.build.sha }}-1
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
+          brew install swiftly
+          swiftly init --skip-install --assume-yes --no-modify-profile
+          swiftly install --assume-yes
+          toolchain="$(swiftly use --print-location)"
+          export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
+          bash scripts/build.sh native
+          ditto -c -k --keepParent build/WorkspaceMenu.app app.zip
+      - run: cp app.zip "$NAME.app.zip"
+        env:
+          NAME: ${{ matrix.build.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.build.name }}
+          path: ${{ matrix.build.name }}.app.zip
+          retention-days: 14
+
+  # The checks of lab/local with the test apps, in every switch style. Before `measure`, so never more than 2 Macs at once.
+  gate:
+    needs: [plan, build]
+    if: needs.plan.outputs.gate == 'true' && needs.plan.outputs.candidate != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: ${{ fromJSON(needs.plan.outputs.gate_runners) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: app-*
+          path: apps
+      - name: Prepare this Mac
+        run: |
+          bash lab/setup-mac.sh report
+          bash lab/setup-mac.sh settings
+          find apps -name '*.app.zip' | while read -r zip; do  # A single artifact comes without a folder of its own
+              ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
+          done
+          ls /tmp/lab/builds/*
+      - name: Gate
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          REFERENCE: ${{ needs.plan.outputs.reference }}
+          ARGS: ${{ needs.plan.outputs.gate_args }}
+        run: |
+          app() { echo "$1=/tmp/lab/builds/$1/WorkspaceMenu.app"; }
+          other=()
+          if [[ -n $REFERENCE && $REFERENCE != "$CANDIDATE" ]]; then
+              other=(--reference)
+              for name in $REFERENCE; do other+=("$(app "$name")"); done
+          fi
+          read -ra some <<<"$ARGS"
+          other+=(${some[@]+"${some[@]}"})
+          mkdir -p out
+          # Requests for the front that macOS dropped, and which processes were WorkspaceMenu. Read only afterwards: a
+          # stream of the log slows the Mac down
+          (while sleep 1; do pgrep -x WorkspaceMenu | sed "s/^/$(date +%T) /"; done > out/wm-pids.txt) &
+          trap 'kill $(jobs -p) 2>/dev/null || true; /usr/bin/log show --last 90m --info --debug --predicate "eventMessage CONTAINS \"Rejecting expired request\"" > out/expired.txt 2>&1 || true' EXIT
+          python3 -B lab/hosted.py --candidate "$(app "$CANDIDATE")" ${other[@]+"${other[@]}"} --out out
+      - if: always()
+        run: |
+          if [[ -f out/gate.md ]]; then head -c 900000 out/gate.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-${{ matrix.runner }}
+          path: out
+          retention-days: 30
+
+  # Mouse buttons, direction keys over several displays, closing after a change of tab, a row beside another display
+  features:
+    needs: [plan, build, gate]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.plan.outputs.features == 'true' || needs.plan.outputs.starts != '') && needs.plan.outputs.candidate != '' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: ${{ fromJSON(needs.plan.outputs.features_runners) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: app-*
+          path: apps
+      - name: Prepare this Mac
+        run: |
+          bash lab/setup-mac.sh report
+          bash lab/setup-mac.sh settings
+          find apps -name '*.app.zip' | while read -r zip; do  # A single artifact comes without a folder of its own
+              ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
+          done
+      - name: Features
+        if: needs.plan.outputs.features == 'true'
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          REFERENCE: ${{ needs.plan.outputs.reference }}
+          ARGS: ${{ needs.plan.outputs.features_args }}
+        run: |
+          read -ra some <<<"$ARGS"
+          if [[ -n $REFERENCE ]]; then
+              some+=(--also)
+              for name in $REFERENCE; do some+=("$name=/tmp/lab/builds/$name/WorkspaceMenu.app"); done
+          fi
+          python3 -B lab/features.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" ${some[@]+"${some[@]}"} --out out
+      # First start, the update from a released version (the ZIP people have) and a crash
+      - name: Starts
+        if: ${{ !cancelled() && needs.plan.outputs.starts != '' }}
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.starts_candidate }}
+          OLD: ${{ needs.plan.outputs.starts }}
+          BEFORE: ${{ needs.plan.outputs.starts_before }}
+          ARGS: ${{ needs.plan.outputs.starts_args }}
+        run: |
+          zip="WorkspaceMenu-$OLD-macOS-universal.zip"
+          mkdir -p /tmp/lab/old
+          for file in "$zip" "$zip.sha256"; do curl -fsSL --retry 3 -o "/tmp/lab/old/$file" "https://github.com/cliecy/WorkspaceMenu/releases/download/v$OLD/$file"; done
+          (cd /tmp/lab/old && shasum -a 256 -c "$zip.sha256" && ditto -x -k "$zip" .)
+          python3 -B lab/starts.py --candidate "$CANDIDATE=/tmp/lab/builds/$CANDIDATE/WorkspaceMenu.app" --old "$OLD=/tmp/lab/old/WorkspaceMenu.app" $ARGS ${BEFORE:+--before "$BEFORE=/tmp/lab/builds/$BEFORE/WorkspaceMenu.app"} --out out
+      - if: always()
+        run: |
+          for file in features starts; do if [[ -f out/$file.md ]]; then cat "out/$file.md" >> "$GITHUB_STEP_SUMMARY"; fi; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: features-${{ matrix.runner }}
+          path: out
+          retention-days: 30
+
+  measure:
+    needs: [plan, build, gate, features]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.measure == 'true' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [macos-26, xcode-27]
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: app-*
+          path: apps
+      - name: Prepare this Mac
+        run: |
+          bash lab/setup-mac.sh report
+          bash lab/setup-mac.sh settings
+          python3 -B lab/make_apps.py /tmp/lab/bin
+          find apps -name '*.app.zip' | while read -r zip; do  # A single artifact comes without a folder of its own
+              ditto -x -k "$zip" "/tmp/lab/builds/$(basename "$zip" .app.zip)"
+          done
+          ls /tmp/lab/builds/*
+      - name: Switch
+        env:
+          KINDS: ${{ matrix.job.kinds }}
+          BUILDS: ${{ needs.plan.outputs.builds }}
+          ARRIVALS: ${{ needs.plan.outputs.arrivals }}
+          BLOCKS: ${{ needs.plan.outputs.blocks }}
+        run: |
+          builds=()
+          for name in $(jq -r '.[].name' <<<"$BUILDS"); do builds+=("$name=/tmp/lab/builds/$name/WorkspaceMenu.app"); done
+          read -ra kinds <<<"$KINDS"
+          python3 -B lab/drive.py --apps /tmp/lab/bin --builds "${builds[@]}" --kinds "${kinds[@]}" --arrivals "$ARRIVALS" --blocks "$BLOCKS" --out out
+      - if: always()
+        run: python3 -B lab/report.py out out/summary.md out/summary.json && cat out/summary.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measured-${{ matrix.runner }}-${{ matrix.job.name }}
+          path: out
+          retention-days: 30
+
+  report:
+    needs: [plan, measure]
+    if: always() && needs.plan.result == 'success' && needs.measure.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: measured-*
+          path: measured
+      - env:
+          BUILDS: ${{ inputs.builds }}
+          CANDIDATE: ${{ inputs.candidate }}
+          REFERENCE: ${{ inputs.reference }}
+        run: |
+          python3 -B lab/report.py measured summary.md summary.json
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: switch-lab-summary
+          path: |
+            summary.md
+            summary.json
+          retention-days: 90
