@@ -837,6 +837,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         wants(.open, since: mac.clock.now)
     }
 
+    /// The next app is there right after Command has gone up, as with Cmd-Tab. The program may follow it, or stay.
+    func mayBeChosen() {
+        begins(isPlain: false)
+        lastSurprise = mac.clock.now
+        (isAnyonesGuess, isOtherDisplayOpen, previous) = (true, true, nil)
+        wants(.open, since: mac.clock.now)
+    }
+
     /// Its first window shows, and somebody else is in front by then. The keys stay where they are, and so does the workspace.
     @MainActor func opensBehind(_ window: UInt32) {
         openedAt[window] = mac.clock.now
