@@ -138,14 +138,16 @@ final class SwitchDriver {
     /// started. Nobody waits for that, so it comes after everything else, and only once for each size: the app may refuse.
     private func sizeHiddenTiles() {
         if state.isPaused || state.isLocked || state.hasQuit { return }
-        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.ask == nil && window.opensUntil == nil && SwitchOwner.isAway(id, state) {
-            guard let corner = corners[id] else { continue }
+        for (id, window) in state.windows.sorted(by: { $0.key < $1.key }) where window.ask == nil && window.opensUntil == nil {
+            let isRefusing = refusesItsCorner(id, window)
+            guard isRefusing || SwitchOwner.isAway(id, state), let corner = corners[id] else { continue }
             let size = missingSize(id).flatMap { sizedFor[id] == $0 ? nil : $0 }
             // Its app keeps a part of it in view, and in this corner that is less
-            let isBetter = keptIn[window.app] != nil && (parkedAt[id] ?? firstCorners[id]).map { abs($0.x - corner.x) > 2 || abs($0.y - corner.y) > 2 } ?? false
-            if size == nil, !isBetter { continue }
+            let isBetter = (isRefusing || keptIn[window.app] != nil) && (parkedAt[id] ?? firstCorners[id]).map { abs($0.x - corner.x) > 2 || abs($0.y - corner.y) > 2 } ?? false
+            if isRefusing ? !isBetter : size == nil && !isBetter { continue }
             if let size { sizedFor[id] = size }
             parkedAt[id] = corner
+            if isRefusing, let seen = window.seen { movedOn[id] = (seen, time) }
             write(id, WantedFrame(topLeft: corner, size: size), 0, isParking: false, canWait: .all)
         }
     }
@@ -505,7 +507,7 @@ final class SwitchDriver {
         for id in state.windows.keys.sorted() where windows[id] == nil { tell(.closed(id)) }
         for id in Set(asks.keys).union(told.keys).union(corners.keys).union(away).union(sentAway) where windows[id] == nil {
             (asks[id], told[id], corners[id], slots[id], sizedFor[id], askNumbers[id], carriedOut[id]) = (nil, nil, nil, nil, nil, nil, nil)
-            (slotHomes[id], parkedAt[id], firstCorners[id]) = (nil, nil, nil)
+            (slotHomes[id], parkedAt[id], firstCorners[id], movedOn[id]) = (nil, nil, nil, nil)
             away.remove(id)
             sentAway.remove(id)
         }
@@ -545,6 +547,7 @@ final class SwitchDriver {
             known.seen = known.seen ?? told[id]
             known.ask = asks[id]
             known.keptIn = keptIn[window.app.pid] ?? .zero
+            known.refusedCorners = refusedCorners[window.app.pid] ?? []
             knowledge[window.windowId] = known
         }
         return knowledge
@@ -553,10 +556,29 @@ final class SwitchDriver {
     /// How much further in than asked an app keeps its windows that wait in a corner, by its pid. The most that was ever seen.
     private var keptIn: [Int32: CGSize] = [:]
 
+    /// Corners that an app has refused, by its pid.
+    private var refusedCorners: [Int32: [Point]] = [:]
+    /// Where a window stood when it was asked into another corner, and when. A slow app needs its time for that.
+    private var movedOn: [UInt32: (from: CGRect, at: SwitchOwner.Time)] = [:]
+
+    /// It was asked into this corner again and again, and stands somewhere in view.
+    private func refusesItsCorner(_ id: UInt32, _ window: SwitchOwner.Window) -> Bool {
+        guard window.goal == .hidden, window.ask == nil, window.tries >= SwitchOwner.Limit.tries, let corner = parkedAt[id], let seen = window.seen else { return false }
+        if let last = movedOn[id], last.from == seen, time - last.at < 3000 { return false }
+        return max(abs(seen.minX - corner.x), abs(seen.minY - corner.y)) > SwitchOwner.Limit.sliver && !SwitchOwner.isAway(id, state)
+    }
+
     /// True if it is news.
     @discardableResult
     private func noteKeptIn() -> Bool {
         let before = keptIn
+        var hasRefused = false
+        refusedCorners = refusedCorners.filter { it in windows.values.contains { $0.app.pid == it.key } }
+        for (id, window) in state.windows where refusesItsCorner(id, window) {
+            guard let corner = parkedAt[id], let pid = windows[id]?.app.pid, !(refusedCorners[pid] ?? []).contains(where: { $0.x == corner.x && $0.y == corner.y }) else { continue }
+            refusedCorners[pid, default: []].append(corner)
+            hasRefused = true
+        }
         defer { keptIn = keptIn.filter { it in windows.values.contains { $0.app.pid == it.key } } }
         for (id, window) in state.windows where window.goal == .hidden && window.ask == nil {
             guard let corner = parkedAt[id] ?? firstCorners[id] ?? corners[id], let seen = window.seen, let pid = windows[id]?.app.pid else { continue }
@@ -565,7 +587,7 @@ final class SwitchDriver {
             guard max(x, y) > 2, x <= SwitchOwner.Limit.sliver, 0 ... SwitchOwner.Limit.sliver ~= y else { continue }
             keptIn[pid] = CGSize(width: max(keptIn[pid]?.width ?? 0, x), height: max(keptIn[pid]?.height ?? 0, y))
         }
-        return keptIn != before
+        return keptIn != before || hasRefused
     }
 
     /// Where a window comes to rest once the next wish is carried out, as far as it is in view, without asking its app. If its
