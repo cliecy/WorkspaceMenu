@@ -466,7 +466,49 @@ extension MacSequence {
         return MacSequence(world: world, steps: steps + [.wait(3000)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(900)] })
     }
 
+    /// The seeds above this scroll too, with pictures of the row under the fingers. While these hold it, something else happens: with the other hand, or by
+    /// itself. Then they go on, or are lifted.
+    static let holdDesks: UInt64 = 130_000
+
+    private static func holdDesk(_ number: UInt64) -> MacSequence {
+        var sequence = rowDesk(9000 + number), random = BenchRandom(seed: ~(number &* 15_486_277))
+        let workspaces = sequence.world.workspaces
+        (sequence.world.habits.allowsPictures, sequence.world.habits.keepsFingers) = (true, true)
+        func meanwhile() -> MacStep {
+            switch random.number(0 ... 19) {
+                case 0: .key("workspace \(random.number(1 ... workspaces))")
+                case 1: .key("focus \(random.pick(["left", "right"]))")
+                case 2: .key(random.pick(["move left", "move right", "resize width +250", "move-node-to-workspace \(random.number(1 ... workspaces))"]))
+                case 3: .key("close")
+                case 4, 5: .click(random.number(0 ... 11))
+                case 6, 7: .pick(app: random.number(0 ... 4), isDock: false)
+                case 8: .pick(app: random.number(0 ... 4), isDock: true)
+                case 9: .cycle
+                case 10, 11: .open(app: random.number(0 ... 4))
+                case 12, 13: .close(random.pick([MacStep.front, random.number(0 ... 11)]))
+                case 14: random.number(0 ... 1) == 0 ? .minimise(MacStep.front) : .hide(app: random.pick([MacStep.front, 0, 1, 2]))
+                case 15: .changesTab(random.number(0 ... 11))
+                case 16: random.number(0 ... 1) == 0 ? .unplugs(random.number(0 ... 2)) : .resizes(random.number(0 ... 2))
+                case 17: .plugs(random.number(0 ... 2))
+                case 18: random.number(0 ... 2) == 0 ? .quits(app: random.number(0 ... 4)) : .lock(random.pick([200, 1500]))
+                default: .movesItself(random.number(0 ... 11))
+            }
+        }
+        sequence.steps = sequence.steps.flatMap { step -> [MacStep] in
+            guard case .pan(let x, let time, _) = step else { return [step] }
+            var steps = [MacStep.panAndHold(x, ms: time)]
+            for _ in 0 ..< random.pick([1, 1, 2]) {
+                if random.number(0 ... 2) == 0 { steps.append(.wait(random.pick([5, 40, 300]))) }
+                steps.append(meanwhile())
+            }
+            if random.number(0 ... 2) == 0 { steps += [.wait(random.pick([5, 40, 300])), .panAndHold(random.number(-8 ... 8) * 70 + 20, ms: random.pick([120, 400]))] }
+            return steps + [.lift]
+        }
+        return sequence
+    }
+
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > holdDesks { return holdDesk(seed - holdDesks) }
         if seed > closingDays { return closingDay(seed - closingDays) }
         if seed > ordinaryDays { return ordinaryDay(seed - ordinaryDays) }
         if seed > pictureDesks { return pictureDesk(seed - pictureDesks) }

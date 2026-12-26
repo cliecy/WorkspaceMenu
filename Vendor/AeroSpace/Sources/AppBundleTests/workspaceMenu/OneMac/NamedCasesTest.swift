@@ -3250,10 +3250,12 @@ import Testing
         }
     }
 
-    /// Anything else that they do meanwhile is for what is there, and not for a picture of it.
+    /// Anything else that they do meanwhile is for what is there, and not for a picture of it. With the other hand, or right after they have lifted the fingers.
     @Test(arguments: [1, 40, 120], ["focus right", "focus left", "workspace 2", "close", "move left", "resize width +150", "click 1", "tab 4"]) func h2SomethingElseEndsIt(_ cost: Int, _ what: String) {
-        for isSoft in [false, true] {
-            on(held(cost, isSoft: isSoft)) { run in
+        for (isSoft, keeps) in [(false, false), (true, false), (false, true), (true, true)] {
+            var world = held(cost, isSoft: isSoft)
+            world.habits.keepsFingers = keeps
+            on(world) { run in
                 run.does("click -1; wait 2000; panHold -500 300; \(what); wait 1500")
                 #expect(run.mac.rowShifts.isEmpty)
                 run.does("lift; wait 3000")
@@ -3272,11 +3274,13 @@ import Testing
         }
     }
 
-    /// Something happens by itself while they have it.
+    /// Something happens by itself while they have it, or with the other hand.
     @Test(arguments: [1, 40], ["open 1", "shut 2", "shut 3", "lock 2000", "tabItself 2", "minimise 2", "hide 1", "mission 1500", "quits 1", "native"]) func h4SomethingHappensMeanwhile(_ cost: Int, _ what: String) {
-        for isSoft in [false, true] {
-            on(held(cost, isSoft: isSoft)) { run in
-                run.does("click -1; wait 2000; panHold -500 300; \(what); wait 400; panHold -200 200; lift; wait 4000")
+        for (isSoft, keeps) in [(false, false), (true, false), (false, true), (true, true)] {
+            var world = held(cost, isSoft: isSoft)
+            world.habits.keepsFingers = keeps
+            on(world) { run in
+                run.does("click -1; wait 2000; panHold -500 300; \(what); wait \(what == "mission 1500" ? 1200 : 400); panHold -200 200; lift; wait 4000")
                 #expect(run.mac.covers.isEmpty)
             }
         }
@@ -3289,10 +3293,10 @@ import Testing
     ]) func h6WithTwoDisplays(_ cost: Int, _ what: String) {
         for (isSoft, isSecond) in [(false, false), (true, false), (false, true), (true, true)] {
             var world = held(cost, isSoft: isSoft)
-            world.displays = two
+            (world.displays, world.habits.keepsFingers) = (two, true)
             if isSecond {
-                world.windows = [w(0, 2), w(1, 2), w(2, 2), w(3, 2), w(4, 1)]
-                world.layouts = [2: .scrolling]
+                world.windows = [w(0, 3), w(1, 3), w(2, 3), w(3, 3), w(4, 1)]
+                world.layouts = [3: .scrolling]
             }
             on(world) { run in
                 run.does("click -1; wait 2000; panHold -500 300")

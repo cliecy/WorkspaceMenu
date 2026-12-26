@@ -157,6 +157,9 @@ final class FakeMac: @unchecked Sendable {
         var allowsPictures = false
         /// The fingers move pictures of a row, and its windows stand still until they let go. Needs pictures: `covers`.
         var swipesPictures = false
+        /// While three fingers lie on the trackpad they do the rest with the other hand, or press the trackpad with them. Otherwise they lift them first, except for
+        /// a shortcut of ours.
+        var keepsFingers = false
         /// A program draws a frame around each window, as people with tiles like to have it. It is no app, and its windows lie right above the
         /// others.
         var drawsFrames = false

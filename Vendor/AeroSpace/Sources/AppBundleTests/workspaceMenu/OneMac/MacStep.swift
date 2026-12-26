@@ -576,7 +576,7 @@ final class MacRun {
     func play(_ step: MacStep) {
         if held != nil, step.isOfPerson, step != .letGo { if case .key = step {} else { play(.letGo) } }
         // With the other hand they can only press keys
-        if touch != nil, step.isOfPerson {
+        if touch != nil, step.isOfPerson, !mac.habits.keepsFingers {
             switch step {
                 case .key, .pan, .panAndHold, .lift: break
                 default: play(.lift)
