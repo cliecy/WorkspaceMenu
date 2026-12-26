@@ -3695,11 +3695,11 @@ extension MacRun {
         mac.pressCommand(holdingFor: 30.ms)
         judge.changesTab(old.id, mac.changeTab(old, isNew: isNew).id)
     }
-    /// ⌘Tab with its own times. The step lets go of Command as soon as Tab is down. `held`: Command goes up that long after the Tab.
-    /// `comes`: the app is in front that long after this.
+    /// ⌘Tab with its own times. The step lets go of Command as soon as Tab is down. `held`: Command goes up that long after the Tab, and with that
+    /// they have chosen. `comes`: the app is in front that long after this.
     fileprivate func chooses(_ app: FakeApp, held: Int, comes: Int) {
-        judge.picks(app.mainWindow?.id)
         mac.pressCommand(holdingFor: held.ms)
+        mac.later(held.ms) { [judge] in judge.picks(app.mainWindow?.id) }
         mac.later((held + comes).ms) { [mac] in mac.comesToFront(app) }
     }
     /// The step lets go of the window in the hand first.
