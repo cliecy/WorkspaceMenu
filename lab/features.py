@@ -588,6 +588,8 @@ class Lab:
             there = lambda: set(listed()) & set(self.hands.do("windows")["windows"])
             gaps, waits = (0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.6), (0.03, 0.06, 0.1, 0.2, 0.3, 0.6)
             for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab", "with a file dialog", "under a note and a window kept on top"):
+                if not any(word in kind for word in self.kinds or [""]):
+                    continue
                 if kind.startswith("under"):
                     f.tell("note 2300 300")  # Over the windows of workspace 5
                     around |= {"f": f.ids[1], "note": f.wait(lambda x: x["e"] == "note")["n"]}
@@ -688,6 +690,7 @@ class Lab:
                     wrong = gone - allowed | (set() if brought else gone & set(around.values()))
                     if wrong:
                         n["WRONG window closed"] += len(wrong)
+                        print(f"     WRONG {kind}, try {i}, {at}: closed {sorted(wrong)}, before {front(one['before'])} {front(two['before'])}, after {front(one['after'])} {front(two['after'])}, around {around}", flush=True)
                         told.append(f"WRONG window closed: {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}")
                     raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": dict(around)})
                     faults.append((f"{at}, " + ("" if kind == "twice" else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between: " + "; ".join(told) if told else None, None))
@@ -1001,6 +1004,7 @@ def main():
     a.add_argument("--also", nargs="+", default=[], help="Builds to compare it with")
     a.add_argument("--parts", nargs="+", default=PARTS)
     a.add_argument("--tries", type=int, default=10)
+    a.add_argument("--kinds", nargs="+", help="Of the part browser: only those with one of these words in their name, for example Dock")
     a.add_argument("--styles", nargs="+", default=["slide"])
     a.add_argument("--out", type=pathlib.Path, required=True)
     a = a.parse_args()
@@ -1025,6 +1029,7 @@ def one(m, a, label, build, style, out):
     try:
         prepare(m, build, style)
         lab = Lab(m, a.tries, out)
+        lab.kinds = a.kinds
         rows = lab.rows
         for part in a.parts:
             print(f"\n== {part}", flush=True)
