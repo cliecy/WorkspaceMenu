@@ -34,6 +34,8 @@ protocol FakeMacWatcher: AnyObject {
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write)
     /// Not by the person.
     func pointerWasPut(at point: CGPoint)
+    /// macOS has put another app in front, and that looks as if the person had chosen it.
+    func mayBeChosen()
 }
 
 /// What happened in one run, to read afterwards.
@@ -303,8 +305,14 @@ final class FakeMac: @unchecked Sendable {
 
     func letGoOfCommand() { if keyboard.isCommandDown { changeCommand(isDown: false) } }
 
+    /// When Command went down and up last.
+    private(set) var commandDownAt: Micro = .min / 2, commandUpAt: Micro?
+    /// The app that macOS has put in front after one that has ended, and when the last window of that one closed.
+    var picked: (pid: Int32, closedAt: Micro)?
+
     private func changeCommand(isDown: Bool) {
         keyboard.isCommandDown = isDown
+        if isDown { (commandDownAt, commandUpAt) = (clock.now, nil) } else { commandUpAt = clock.now }
         tell(isDown ? "Command down" : "Command up") { [time = clock.now] in $0.commandChanged(isDown: isDown, at: time) }
     }
 

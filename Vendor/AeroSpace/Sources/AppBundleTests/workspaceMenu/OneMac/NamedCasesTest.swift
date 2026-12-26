@@ -351,9 +351,7 @@ import Testing
     @Test(arguments: [10, 40, 100], [60, 80, 100, 120, 140, 170, 200, 300]) func f17TheEmptyDesktopDoesntTakeTheKeysFromAChosenApp(_ first: Int, _ pause: Int) {
         for (seed, cost) in [1, 100].enumerated() {
             for choice in ["tab 2", "dock 2"] {
-                var stays = takes(first.ms)
-                stays.leavesWithLastWindow = false
-                var world = world([stays, usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                var world = world([takes(first.ms), usual, takes(cost.ms), usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
                 world.seed = UInt64(seed)
                 world.habits.holdsCommandFor = 60.ms
                 on(world) { run in
@@ -382,13 +380,12 @@ import Testing
 
     /// The other side of f15 and f16: a window goes, and then the person chooses an app with Cmd-Tab or in the Dock. `cost`: what an
     /// answer of the first app takes, so that the engine can hear of the window later than of the choice. Most apps stay in front.
-    @Test(arguments: ["shut -1", "minimise -1"], ["tab 2", "dock 2"]) func f15AChoiceAfterThatIsFollowed(_ step: String, _ choice: String) {
+    @Test(arguments: ["shut -1", "minimise -1"], ["tab 1", "dock 1"]) func f15AChoiceAfterThatIsFollowed(_ step: String, _ choice: String) {
         for (cost, stays) in [(1, false), (40, false), (100, false), (1, true), (40, true), (100, true), (300, true)] {
             for held in [nil, 60, 140] {
                 for pause in [90, 160, 300, 700, 2500] {
-                    var app = takes(cost.ms)
-                    app.leavesWithLastWindow = !stays
-                    var world = world([app, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                    // The one that may end is the last, so that the others keep their numbers
+                    var world = world([usual, usual, usual, takes(cost.ms, ends: !stays)], [w(3, 1), w(0, 2), w(1, 3), w(2, 4)])
                     (world.habits.holdsCommandFor, world.habits.tellsMinimisedAfter) = (held?.ms, 330.ms)
                     on(world) { run in
                         run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); \(choice); wait 3000")
@@ -1744,14 +1741,14 @@ import Testing
         }
     }
 
-    /// Its last window closes, and it hands over to the app that was in front before, on the other display. That is heard so late that
-    /// Command is up again and a tenth of a second has passed, as with Cmd-Tab.
-    @Test(arguments: [0, 40, 80, 150], [nil, 60, 100, 160]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
+    /// Its last window closes, and it ends. macOS goes on with the app that was in front before, on the other display, and that is heard late. Command is
+    /// still down then, or it was the pointer. Right after Command has gone up it would look like Cmd-Tab: see d37.
+    @Test(arguments: [0, 40, 80, 150], [nil, 400]) func d11TheNextAppIsHeardLateAfterCmdW(_ heard: Int, _ held: Int?) {
         // If the neighbour's app is quick, ours can have it in front before macOS picks the other one
         for (seed, cost) in (1 ... 3 as ClosedRange<UInt64>).flatMap({ seed in [0, 40].map { (seed, $0) } }) {
             var late = usual
             late.tellsAfter = heard.ms ... heard.ms
-            var world = world([late, usual, takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
+            var world = world([late, takes(1.ms, ends: true), takes(cost.ms)], [w(0, 1), w(1, 3), w(2, 3)], displays: two)
             (world.seed, world.habits.holdsCommandFor) = (seed, held?.ms)
             on(world) { run in
                 run.does("workspace 3; wait 600; click -1; wait 600; click -2; wait 2000; shut front; wait 3000")
@@ -1778,18 +1775,15 @@ import Testing
     }
 
     /// The window has gone, and the person takes another app than macOS did. This one they did choose. `stays`: the app of the
-    /// window stays in front without one.
-    @Test(arguments: ["shut -1", "minimise -1", "hide 0", "quits 0"], [false, true]) func d4AnotherAppRightAfterAWindowHasGone(_ step: String, _ stays: Bool) {
-        let third = step == "quits 0" ? 1 : 2 // The one that has quit doesn't count
+    /// window stays in front without one. It is the last of all, so that the others keep their numbers when it has gone.
+    @Test(arguments: ["shut -1", "minimise -1", "hide 3", "quits 3"], [false, true]) func d4AnotherAppRightAfterAWindowHasGone(_ step: String, _ stays: Bool) {
         for (seed, cost) in [1, 10, 40, 100].enumerated() {
             for pause in [100, 200, 400, 800] {
-                var first = takes(cost.ms)
-                first.leavesWithLastWindow = !stays
-                var world = world([first, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                var world = world([usual, usual, usual, takes(cost.ms, ends: !stays)], [w(3, 1), w(0, 2), w(1, 3), w(2, 4)])
                 world.seed = UInt64(seed)
                 world.habits.holdsCommandFor = 60.ms
                 on(world) { run in
-                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab \(third); wait 3000")
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab 1; wait 3000")
                     run.expect(3, 3)
                 }
             }
@@ -1797,17 +1791,14 @@ import Testing
     }
 
     /// The same with Command kept down in between: Cmd-W, and then only Tab. Nobody hears of a new Command then.
-    @Test(arguments: ["shut -1", "minimise -1", "hide 0", "quits 0"], [false, true]) func d6AnotherAppWithCommandStillDown(_ step: String, _ stays: Bool) {
-        let third = step == "quits 0" ? 1 : 2
+    @Test(arguments: ["shut -1", "minimise -1", "hide 3", "quits 3"], [false, true]) func d6AnotherAppWithCommandStillDown(_ step: String, _ stays: Bool) {
         for (seed, cost) in [1, 10, 40, 100].enumerated() {
             for pause in [100, 200, 400, 800] {
-                var first = takes(cost.ms)
-                first.leavesWithLastWindow = !stays
-                var world = world([first, usual, usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+                var world = world([usual, usual, usual, takes(cost.ms, ends: !stays)], [w(3, 1), w(0, 2), w(1, 3), w(2, 4)])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.tellsMinimisedAfter) = (2000.ms, true, 330.ms)
                 on(world) { run in
-                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab \(third); wait 3000")
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab 1; wait 3000")
                     #expect(run.focused == "3" && run.mac.keyWindow?.id == 3, "\(cost) ms, stays: \(stays), \(pause) ms later")
                 }
             }
@@ -1818,15 +1809,12 @@ import Testing
     /// desktop has the keys by then, and it was asked for by us. Seen on a real Mac in 2 of 5 tries: we took the front back 14 ms later.
     @Test(arguments: [false, true], [nil, 150, 230]) func d28AnotherAppWhileTheClosedWindowFades(_ stays: Bool, _ fades: Int?) {
         for (seed, cost) in [1, 10, 40].enumerated() {
-            // Before that, the app that macOS brings by itself can be the one that they take
-            for pause in stride(from: stays ? 60 : 100, through: 420, by: 20) {
-                var first = usual
-                first.leavesWithLastWindow = !stays
-                var world = world([first, takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3), w(3, 4)])
+            for pause in stride(from: 60, through: 420, by: 20) {
+                var world = world([takes(cost.ms), usual, usual, takes(1.ms, ends: !stays)], [w(3, 1), w(0, 2), w(1, 3), w(2, 4)])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades?.ms)
                 on(world) { run in
-                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; shut -1; wait \(pause); tab 1; wait 3000")
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; shut -1; wait \(pause); tab 0; wait 3000")
                     #expect(run.focused == "2" && run.mac.keyWindow?.id == 2, "\(cost) ms, \(pause) ms later")
                 }
             }
@@ -1839,8 +1827,8 @@ import Testing
         for (seed, (comes, tells)) in [100, 200, 300, 450, 600].flatMap({ comes in [0, 60, 150].map { (comes, $0) } }).enumerated() {
             for pause in [100, 200, 450] {
                 for cost in [1, 40] {
-                    var first = takes(cost.ms), other = usual
-                    first.leavesWithLastWindow = !stays
+                    let first = takes(cost.ms, ends: !stays)
+                    var other = usual
                     // For the judge, and if macOS brings it itself
                     (other.comesAfter, other.tellsAfter) = (comes.ms ... comes.ms, tells.ms ... tells.ms)
                     var world = world([first, other], [w(0, 1), w(1, 2)])
@@ -1867,9 +1855,7 @@ import Testing
                 // An app that goes on by itself, and is too slow to say why: macOS brings the next one while Command is still down, and that looks like
                 // a second W (d29), or it brings it while the window still fades, and that looks like a Tab. Nobody can tell them apart
                 for held in [30, 100] where stays || cost < 90 {
-                    var first = takes(cost.ms)
-                    first.leavesWithLastWindow = !stays
-                    var world = world([first, usual], [w(0, 1), w(1, 2)])
+                    var world = world([takes(cost.ms, ends: !stays), usual], [w(0, 1), w(1, 2)])
                     world.seed = UInt64(seed)
                     (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades.ms)
                     on(world, allows: [.keysLate]) { run in
@@ -1890,9 +1876,7 @@ import Testing
     @Test(arguments: [false, true], [60, 80, 100, 120, 140, 180]) func d35AsInTheLab(_ isTwo: Bool, _ closes: Int) {
         for (seed, leaves) in [265, 275, 285, 295, 305, 340].enumerated() {
             for others in [1, 2] {
-                var first = takes(1.ms)
-                first.leavesWithLastWindow = false
-                var world = world([first, usual, usual], [w(0, 1), w(1, 2)] + (others == 2 ? [w(2, 2)] : []), displays: isTwo ? [.wide, .right] : [.wide])
+                var world = world([usual, usual, usual], [w(0, 1), w(1, 2)] + (others == 2 ? [w(2, 2)] : []), displays: isTwo ? [.wide, .right] : [.wide])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, (leaves - closes).ms)
                 on(world, isRead: true) { run in
@@ -1915,9 +1899,7 @@ import Testing
     /// The same on a Mac that is busy: the chosen app comes only so long after Command has gone up.
     @Test(arguments: [60, 90, 120, 200, 300], [80, 120, 180]) func d36TheChosenAppIsLateInTheLab(_ comes: Int, _ closes: Int) {
         for (seed, leaves) in [265, 285, 305].enumerated() {
-            var first = takes(1.ms)
-            first.leavesWithLastWindow = false
-            var world = world([first, usual, usual], [w(0, 1), w(1, 2)])
+            var world = world([usual, usual, usual], [w(0, 1), w(1, 2)])
             world.seed = UInt64(seed)
             (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, (leaves - closes).ms)
             on(world, allows: [.keysLate]) { run in
@@ -1933,12 +1915,13 @@ import Testing
         }
     }
 
-    /// The other side of these: only Cmd-W, and nothing else. The app stays and hands over to the next one, and that can come right as Command goes
-    /// up. Nobody has chosen it, and they stay where they are. `closes`: the window has closed that long after W.
+    /// The other side of these: only Cmd-W, and nothing else. The app ends with its last window, and macOS puts the next one in front. Nobody has chosen that,
+    /// and they stay where they are. If it comes right after Command has gone up, nobody can tell it from Cmd-Tab. Then they may land at the next app, but
+    /// there it has the keyboard. `closes`: the window has closed that long after W.
     @Test(arguments: [nil, 175, 230], [60, 100, 140, 200]) func d37OnlyCmdWOnTheLastWindow(_ fades: Int?, _ closes: Int) {
         for (seed, held) in stride(from: 30, through: 420, by: 10).enumerated() {
             for cost in [1, 15] {
-                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+                var world = world([takes(cost.ms, ends: true), usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.fadesFor) = (2000.ms, fades?.ms)
                 on(world) { run in
@@ -1947,7 +1930,59 @@ import Testing
                     mac.pressCommand(holdingFor: held.ms)
                     mac.later(closes.ms) { mac.close(window) }
                     run.does("wait 4000")
-                    #expect(run.focused == "1", "\(cost) ms, Command goes up \(held) ms after W")
+                    let isOpen = held > closes - 15 && held < closes + 100, isThere = run.focused == "2" && mac.keyWindow?.id == 2
+                    #expect(run.focused == "1" || isOpen && isThere, "\(cost) ms, Command goes up \(held) ms after W")
+                    if run.focused != "1", Self.logs != nil { print("d37: closes \(closes), Command up after \(held), fades \(fades ?? 0), \(cost) ms: they land at the next app") }
+                }
+            }
+        }
+    }
+
+    /// The app ends with its last window, as System Settings does, and macOS puts the next one in front itself. That is nobody's choice, and they stay on the
+    /// empty workspace. If they take an app with Tab after that, or at the same time, they get it. `ends`: that long after the window has closed.
+    /// Only Cmd-W here. Command goes up while nothing else happens: before the window has closed, or long after the next app has come.
+    @Test(arguments: [nil, 175], [5, 40, 120, 300]) func d38AnAppEndsWithItsLastWindow(_ fades: Int?, _ ends: Int) {
+        for (seed, held) in [40, 80, 700, 1200].enumerated() {
+            for (cost, closes) in [(1, 100), (1, 200), (15, 130)] {
+                for others in [1, 2] {
+                    var first = takes(cost.ms)
+                    first.endsWithLastWindow = ends.ms ... ends.ms
+                    var world = world([first, usual, usual], [w(0, 1), w(1, 2)] + (others == 2 ? [w(2, 3)] : []))
+                    world.seed = UInt64(seed)
+                    (world.habits.holdsCommandFor, world.habits.fadesFor) = (2000.ms, fades?.ms)
+                    on(world) { run in
+                        run.does("workspace 2; wait 2000; workspace 1; wait 2000")
+                        let mac = run.mac, window = run.window(1)
+                        mac.pressCommand(holdingFor: held.ms)
+                        mac.later(closes.ms) { mac.close(window) }
+                        run.does("wait 4000")
+                        #expect(run.focused == "1", "\(cost) ms, closed after \(closes), Command goes up after \(held)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same app, and with Command still down they press Tab: `pause` after W. macOS may have brought another app by then, also the one that they take.
+    @Test(arguments: [nil, 175], [5, 40, 120, 300]) func d39AnotherAppWhileOneEnds(_ fades: Int?, _ ends: Int) {
+        for (seed, pause) in [110, 150, 200, 300, 450, 700].enumerated() {
+            for held in [60, 100, 250] {
+                for (cost, takesThird) in [(1, false), (1, true), (15, false)] {
+                    var first = takes(cost.ms)
+                    first.endsWithLastWindow = ends.ms ... ends.ms
+                    var world = world([first, usual, usual], [w(0, 1), w(1, 2), w(2, 3)])
+                    world.seed = UInt64(seed)
+                    (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (2000.ms, true, fades?.ms)
+                    on(world, allows: [.keysLate]) { run in
+                        run.does("workspace 3; wait 2000; workspace 2; wait 2000; workspace 1; wait 2000")
+                        let mac = run.mac, window = run.window(1), next = takesThird ? 2 : 1
+                        mac.pressCommand(holdingFor: 2000.ms)
+                        mac.later(100.ms) { mac.close(window) }
+                        mac.pass((pause - 40).ms)
+                        run.chooses(mac.apps[next], held: held, comes: 15)
+                        run.does("wait 4000")
+                        #expect(run.focused == "\(next + 1)" && mac.keyWindow?.id == UInt32(next + 1), "\(cost) ms, Tab \(pause) ms after W, held for \(held)")
+                    }
                 }
             }
         }
@@ -1960,8 +1995,7 @@ import Testing
     @Test(arguments: [false, true], [30, 60, 120, 300]) func d29TwoWindowsCloseWithCommandKeptDown(_ stays: Bool, _ held: Int) {
         for (seed, cost) in [1, 10, 40, 100].enumerated() {
             for (pause, fades) in [150, 250, 400, 700].flatMap({ pause in (cost < 40 ? [nil, 230] : [nil]).map { (pause, $0) } }) {
-                var app = takes(cost.ms)
-                app.leavesWithLastWindow = !stays
+                let app = takes(cost.ms, ends: !stays)
                 var world = world([app, app, usual, usual], [w(0, 1), w(1, 1), w(2, 2), w(3, 3)])
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.fadesFor) = (held.ms, true, fades?.ms)
@@ -1971,6 +2005,8 @@ import Testing
                     run.does("shut front; wait \(pause)")
                     run.mac.habits.holdsCommandFor = held.ms
                     run.does("shut front; wait 4000")
+                    // The app has ended, and Command goes up right before the next one is there: that looks like a Tab
+                    if !stays, held < 100, let key = run.mac.keyWindow?.id, run.focused == "\(key - 1)" { return }
                     #expect(run.focused == "1", "\(cost) ms, \(pause) ms later, fades for \(fades ?? 0) ms")
                 }
             }
@@ -2533,8 +2569,7 @@ import Testing
     /// Cmd-Tab to an app that runs and has no window: the Finder often, or one whose last window has closed. Nothing moves and nobody has the keys. The
     /// next key works, `close` closes nothing that they aren't in, and a window that this app opens then comes here.
     @Test(arguments: [1, 40, 120]) func d33AnAppWithoutAWindow(_ cost: Int) {
-        var stays = takes(cost.ms)
-        stays.leavesWithLastWindow = false
+        let stays = takes(cost.ms)
         for key in ["workspace 2", "workspace 1", "focus left", "focus right", "open 2", "close", "click -1", "tab 0", "dock 0"] {
             for pause in [30, 300, 1500] {
                 on(world([takes(cost.ms), usual, stays], [w(0, 1), w(1, 1), w(0, 2), w(2, 3)])) { run in
@@ -2604,8 +2639,8 @@ import Testing
 
     /// tabs-5. The person says "Cancel", and later they close the same window with Cmd-W. Nobody goes to the workspace of the app that macOS brings.
     @Test(arguments: [30, 80, 150], [1, 40]) func e56CmdWAfterACloseThatWasRefused(_ held: Int, _ cost: Int) {
-        var app = takes(cost.ms)
-        (app.asksBeforeClosing, app.hasHiddenWindow, app.leavesWithLastWindow) = (true, true, true)
+        var app = takes(cost.ms, ends: true)
+        (app.asksBeforeClosing, app.hasHiddenWindow) = (true, true)
         var world = world([app, usual], [w(0, 1), w(1, 2)])
         world.habits.holdsCommandFor = held.ms
         on(world) { run in
@@ -2776,7 +2811,7 @@ import Testing
     @Test(arguments: [1, 40]) func j48AWindowIsListedBetweenTwoLooks(_ cost: Int) {
         for late in stride(from: 250, to: 30.ms, by: 250) {
             var app = takes(cost.ms)
-            (app.opensAfter, app.leavesWithLastWindow) = (20.ms ... 20.ms, false)
+            app.opensAfter = 20.ms ... 20.ms
             var world = world([app, usual], [w(0, 1), w(1, 2)])
             (world.habits.readsList, world.habits.listsNewAfter) = (1.ms ... 1.ms, late)
             on(world) { run in
@@ -3457,7 +3492,13 @@ import Testing
     private let usual = FakeApp.Traits(cost: .steady(1.ms), showsAfter: 5.ms ... 5.ms, comesAfter: 15.ms ... 15.ms)
     /// Every run writes its log into this folder.
     private static let logs = ProcessInfo.processInfo.environment["WM_CASE_LOGS"]
-    private func takes(_ cost: Micro) -> FakeApp.Traits { var app = usual; app.cost = .steady(cost); return app }
+    /// `ends`: it ends soon after its last window has closed. The others stay in front without one.
+    private func takes(_ cost: Micro, ends: Bool = false) -> FakeApp.Traits {
+        var app = usual
+        app.cost = .steady(cost)
+        if ends { app.endsWithLastWindow = 5.ms ... 60.ms }
+        return app
+    }
     private func shows(_ later: Micro) -> FakeApp.Traits { var app = usual; app.showsAfter = later ... later; return app }
     private func comes(_ later: Micro) -> FakeApp.Traits { var app = usual; app.comesAfter = later ... later; return app }
     private var asks: FakeApp.Traits { var app = usual; app.asksBeforeClosing = true; return app }
