@@ -104,7 +104,8 @@ final class FakeHost: MotionHosting {
     /// The pictures go as soon as the engine says so.
     var liftsAtOnce = false
     func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
-    func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
+    private(set) var notesAll = true
+    func noteWindows(_ windows: [MotionWindow], isAll: Bool) { noted.append(windows); notesAll = isAll }
     func restack(_ scene: MotionScene) { order = scene.order }
     func displaysChanged() {}
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }

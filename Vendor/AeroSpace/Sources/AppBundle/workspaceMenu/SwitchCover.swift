@@ -202,12 +202,13 @@ final class SwitchCover {
     /// Right before the wish that says where it goes.
     func letGo(_ display: DisplayId, velocity: CGFloat) { host.letGo(display, velocity: velocity) }
 
-    /// The fingers are about to take what this display shows.
+    /// The fingers are about to take what this display shows. Also what the engine leaves alone lies under the pictures then.
     func freshen(_ display: SwitchOwner.Display, _ state: SwitchOwner.State) {
-        let world = world(), rows = Dictionary(world.onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
-        host.freshen(world.windows.sorted { $0.key < $1.key }.compactMap { id, known in
-            guard !known.isClosed, let now = rows[id], shows(now, display, state, world) else { return nil }
-            return MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: now, role: .still)
+        let world = world()
+        host.freshen(world.onScreen.sorted { $0.id < $1.id }.compactMap { row in
+            let known = world.windows[row.id]
+            guard known.map({ !$0.isClosed }) ?? (row.layer == 0), shows(row.frame, display, state, world) else { return nil }
+            return MotionWindow(id: row.id, pid: row.pid, bundleId: known?.bundleId ?? "", now: row.frame, asked: row.frame, role: .still)
         })
     }
 
@@ -329,6 +330,9 @@ final class SwitchCover {
 
     // MARK: - Pictures ahead of time
 
+    /// The windows that may have a picture. Nil: all.
+    var only: () -> Set<WindowId>? = { nil }
+
     /// Tells the host which windows there are. Soon and together, because wishes come in bursts, and never during a slide.
     func noteWindows() {
         guard host.enabled, !noting else { return }
@@ -337,12 +341,12 @@ final class SwitchCover {
             repeat { await sleep(.milliseconds(120)) } while host.isMoving
             noting = false
             guard host.enabled else { return }
-            let world = world()
+            let world = world(), only = only()
             host.noteWindows(world.onScreen.compactMap { row in
-                world.windows[row.id].flatMap { window in
+                only?.contains(row.id) == false ? nil : world.windows[row.id].flatMap { window in
                     window.isClosed ? nil : MotionWindow(id: row.id, pid: window.pid, bundleId: window.bundleId, now: row.frame, asked: row.frame, role: .still)
                 }
-            })
+            }, isAll: only == nil)
         }
     }
 }

@@ -3,6 +3,7 @@ import DefiMacOS
 
 /// WorkspaceMenu: how a change of the workspace looks, and with pictures also a scrolling one that scrolls. Nil, as long
 /// as nobody has chosen, is the same as `soft`: pictures of all windows are taken only for somebody who chose `slide`.
+/// With `soft` they are taken of the windows of a row that scrolls, while it is in view and a gesture moves it.
 public enum WorkspaceMenuSwitchStyle: String, CaseIterable, Sendable {
     /// Pictures of the windows slide. Needs the Screen Recording permission, which is never asked for here.
     case slide
@@ -39,6 +40,7 @@ final class SwitchMotion {
         (self.host, blurring) = (host, blur)
         cover = SwitchCover(host: host, world: world, isDragging: isDragging, tell: tell, sleep: { await EngineTime.current.sleep(EngineTime.current.now() + $0) })
         self.blur = SwitchBlur(blur, isDragging: isDragging)
+        cover.only = { [weak self] in Self.style == .slide ? nil : self?.row ?? [] }
         Self.current = self
         apply()
     }
@@ -46,9 +48,31 @@ final class SwitchMotion {
     /// Pictures may cover a display that changes its workspace.
     var slides: Bool { Self.style == .slide && cover.canSlide }
     /// The fingers may move pictures of a row, also with the soft style. Everything else about that one stays as it is.
-    var holdsRows: Bool { slides || Self.holdsWithSoft && cover.canSlide && !Self.reducesMotion() }
-    private static var holdsWithSoft: Bool { swipesPictures && style != .slide && style != .off }
+    var holdsRows: Bool { slides || holdsWithSoft && cover.canSlide }
+    private var holdsWithSoft: Bool { swipesPictures && rowGestureIsOn && Self.style != .slide && Self.style != .off && !row.isEmpty && !Self.reducesMotion() }
     static func swipesChanged() { current?.apply() }
+
+    /// The windows of the rows in view that scroll. With the soft style no other window may have a picture.
+    private var row: Set<CGWindowID> = []
+    private var isClosing = false
+
+    private func follow(_ state: SwitchOwner.State) {
+        let isOff = state.isPaused || state.hasQuit
+        row = Set(isOff ? [] : state.stages.filter { !$0.isOutOfSight }.flatMap { $0.scene?.strip.map { Array($0.keys) } ?? [] })
+        if Self.style == .slide || host.enabled == holdsWithSoft { return }
+        if holdsWithSoft {
+            host.enabled = true
+            return cover.noteWindows()
+        }
+        // The pictures may still be on their way
+        if isClosing { return }
+        isClosing = true
+        Task {
+            repeat { await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(120)) } while host.isMoving
+            isClosing = false
+            if host.enabled, Self.style != .slide, !holdsWithSoft { host.enabled = false }
+        }
+    }
 
     /// The windows of a row that scrolls move there themselves: with the soft style, and with `slide` as long as there are no pictures.
     var glides: Bool { Self.style != .off && !slides && !Self.reducesMotion() }
@@ -59,6 +83,7 @@ final class SwitchMotion {
     var overlayWindows: Set<CGWindowID> { host.overlayWindows.union(blurring.overlayWindows) }
 
     func carryOut(_ actions: [SwitchOwner.Action], from before: SwitchOwner.State, to after: SwitchOwner.State) {
+        follow(after)
         cover.carryOut(actions, from: before, to: after)
         if Self.style != .off { blur.follow(from: before, to: after) }
     }
@@ -81,7 +106,7 @@ final class SwitchMotion {
     }
 
     private func apply() {
-        let isWanted = Self.style == .slide || Self.holdsWithSoft
+        let isWanted = Self.style == .slide || holdsWithSoft
         if host.enabled != isWanted { host.enabled = isWanted }
         if isWanted { cover.noteWindows() }
         blur.end()

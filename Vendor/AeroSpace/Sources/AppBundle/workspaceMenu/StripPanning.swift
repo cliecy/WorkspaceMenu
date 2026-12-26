@@ -60,7 +60,6 @@ public enum StripPanAnswer: Sendable {
     /// The last time that `SwitchDriver.hold` was told of the fingers.
     var toldAt: ContinuousClock.Instant
     var stage = Stage.held
-    let beganAt = EngineTime.current.now()
     /// In screens, positive towards the end of the row.
     var share = 0.0
     /// The row has gone anywhere at all.
@@ -121,12 +120,13 @@ private enum PanLimit {
     NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display }?.maximumFramesPerSecond ?? 60
 }
 
-/// Whether the fingers move pictures of the row instead of its windows, with the slide or the soft style and Screen Recording. Off unless
-/// `defaults write local.cliecy.WorkspaceMenu swipesPictures -bool YES` was set when the app started.
-@MainActor var swipesPictures = UserDefaults.standard.bool(forKey: "swipesPictures") { didSet { SwitchMotion.swipesChanged() } }
+/// Whether the fingers move pictures of the row instead of its windows, with the slide or the soft style and Screen Recording. On unless
+/// `defaults write local.cliecy.WorkspaceMenu swipesPictures -bool NO` was set when the app started.
+@MainActor var swipesPictures = UserDefaults.standard.object(forKey: "swipesPictures") as? Bool ?? true { didSet { SwitchMotion.swipesChanged() } }
 
-/// Seconds since somebody pressed a key. Only how long ago, never which one.
-@MainActor var secondsSinceKey: () -> TimeInterval = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
+/// A gesture of the trackpad moves the row, and somebody listens to it. Without one the soft style takes no picture.
+@MainActor var rowGestureIsOn = false { didSet { if rowGestureIsOn != oldValue { SwitchMotion.swipesChanged() } } }
+@MainActor public func workspaceMenuSetRowGesture(_ isOn: Bool) { rowGestureIsOn = isOn }
 
 /// Three fingers have come down and may be about to move the row there. Pictures that are too old are taken again.
 @MainActor public func workspaceMenuFingersDown(at pointer: CGPoint) {
@@ -327,11 +327,6 @@ public func workspaceMenuStripPan(
         }
         pan!.pictures = .none // There are none, so its windows move themselves
         return false
-    }
-    // A key is for what is there, and not for a picture of it. It has gone where it belongs, only the row goes to its place
-    if secondsSinceKey() < (time - now.beganAt) / .seconds(1) {
-        end(at: now.share, towards: 0)
-        return true
     }
     if time >= now.toldAt + PanLimit.tell {
         pan!.toldAt = time

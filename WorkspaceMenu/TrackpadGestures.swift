@@ -256,6 +256,9 @@ final class TrackpadGesturesController {
         }
     }
 
+    /// Whether some gesture moves the row, with or without modifiers, and is listened to.
+    var movesRow: Bool { isRunning && canRun && bindings.gestures.contains { $0.isHorizontal && [.followRow, .scrollRow].contains(bindings[$0]) } }
+
     /// The gesture with the modifiers held now, and what it does. Nil if nothing.
     private func found(_ fingers: Int, _ direction: MouseDirection?) -> (TrackpadGesture, MouseButtonAction)? {
         let flags = flags()

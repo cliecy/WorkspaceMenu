@@ -962,6 +962,8 @@ protocol WindowEngine: AnyObject {
     /// Moves the scrolling row under the pointer with the fingers.
     /// `time`: when the fingers were there, in seconds since the Mac started.
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer
+    /// Whether a gesture moves the row. Without one there is no need for pictures of it.
+    func setRowGesture(_ isOn: Bool)
     /// They have come down there and may be about to move the row.
     func fingersDown(at pointer: CGPoint)
     /// Why a swipe over a row came to nothing, for the switch log of test builds.
@@ -994,6 +996,7 @@ extension WindowEngine {
     func renewEscape() {}
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer { .noRow }
     func fingersDown(at pointer: CGPoint) {}
+    func setRowGesture(_ isOn: Bool) {}
     func noteSwipe(_ text: String) {}
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }

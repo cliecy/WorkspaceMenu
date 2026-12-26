@@ -89,6 +89,21 @@ import Testing
         }
     }
 
+    /// The display keeps its full rate as long as the fingers have the row, and not a moment longer.
+    @Test(arguments: ["let go", "ended"]) @NavigationActor func theDisplayKeepsItsPaceForTheHand(_ end: String) throws {
+        try withRow(9_011) { row in
+            let key = RibbonProxyPointerTrack.paceKey
+            #expect(row.root.animation(forKey: key) == nil)
+            _ = pan(row)
+            fingers(1, at: -120)
+            let pace = try #require(row.root.animation(forKey: key))
+            #expect(pace.preferredFrameRateRange.preferred == pace.preferredFrameRateRange.maximum)
+            #expect(row.root.presentation().map { $0.frame == row.root.frame } ?? true)
+            if end == "let go" { row.presenter.endPan(velocity: 0, vertical: false) } else { row.presenter.cancel("test") }
+            #expect(row.root.animation(forKey: key) == nil)
+        }
+    }
+
     @Test @NavigationActor func whatIsNotInTheRowStandsStill() throws {
         try withRow(9_002) { row in
             _ = pan(row, windows: row.windows + [Self.window(4, x: 300, floats: true)])

@@ -121,7 +121,7 @@ final class FakeStage: MotionStage {
     @MainActor func setRunning(_ running: Bool) { state.change { $0.running.append(running); if !running { $0.pictures = 0 } } }
     @MainActor func refreshDisplays() { state.change { $0.refreshes += 1 } }
     @MainActor func findOverlay(_ display: CGDirectDisplayID) -> Bool { state.value.overlays.contains(display) }
-    @MainActor func noteWindows(_ windows: [MotionWindow]) { let count = windows.count; state.change { $0.pictures = count } }
+    @MainActor func noteWindows(_ windows: [MotionWindow], isAll: Bool) { let count = windows.count; state.change { $0.pictures = count } }
     @MainActor func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) {}
     @MainActor func observe(_ host: MotionHost) {}
     @MainActor var overlayWindows: Set<CGWindowID> { [] }

@@ -1,0 +1,42 @@
+With the soft style only the windows of a scrolling row in view may have a picture. Defi keeps every window it was ever told of
+warm until that closes, also after it was switched off, and one that a motion drew becomes one of those.
+
+diff --git a/Sources/DefiMacOS/Capture/WindowCapture.swift b/Sources/DefiMacOS/Capture/WindowCapture.swift
+index bbecdf92..e20313c6 100644
+--- a/Sources/DefiMacOS/Capture/WindowCapture.swift
++++ b/Sources/DefiMacOS/Capture/WindowCapture.swift
+@@ -763,6 +763,25 @@ final package class WindowCaptureCache {
+ 
+   /// Keeps pictures warm for the next navigation. Missing or resized pictures are
+   /// captured promptly; others refresh rarely.
++  /// WorkspaceMenu: only these windows, and what is attached to them, may have a picture that lasts. Nil: any.
++  package var only: Set<WindowID>? {
++    didSet {
++      guard let only else { return }
++      forget(besides: only)
++      let store = WindowCaptureStore.shared, others = store.pictureIDs.subtracting(only)
++      if others.isEmpty { return }
++      store.retainPictures(only.union(ribbonProxyAttachedOwners(Array(others), managed: only, parents: SkyLight.parentIDs).keys))
++    }
++  }
++
++  /// WorkspaceMenu: nobody asks for the others any more.
++  package func forget(besides ids: Set<WindowID> = []) {
++    pendingRefresh.removeAll { !ids.contains($0.id) }
++    pendingStills = []
++    urgent.formIntersection(ids)
++    warmIDs.formIntersection(ids)
++  }
++
+   package func noteWindows(_ windows: [RibbonProxyRefresh], afterLanding: Bool) {
+     RibbonProxyRenderer.shared.refreshEnvironment()
+     guard RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized else { return }
+@@ -958,7 +977,7 @@ final package class WindowCaptureCache {
+     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
+     ribbon.onScreen = onScreen
+     store.retainPictures(alive)
+-    pendingRefresh.removeAll { !alive.contains($0.id) }
++    pendingRefresh.removeAll { !alive.contains($0.id) || only?.contains($0.id) == false }
+     // A sheet opened since the last landing gets its picture before it first slides.
+     let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
+     let unpictured = onScreen.filter { window in

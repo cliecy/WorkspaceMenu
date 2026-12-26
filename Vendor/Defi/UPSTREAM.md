@@ -42,7 +42,8 @@ Every change to a listed file is in [patches](patches), applied in order.
 9. `09-warm-again-after-a-pause.patch`: the loop that renews pictures goes on while nobody uses the Mac, and does nothing then. Defi ends it and wakes it from its event tap, which we did not take.
 10. `10-the-theme-change-at-once.patch`: a change between light and dark renews the pictures at once, also while another app is active.
 11. `11-pictures-in-the-order-of-the-windows.patch`: the pictures lie in the order of the window list, and follow it during a motion. Defi put floating windows and the selected column on top, so a slide showed windows that nobody saw before or after it.
-12. `12-a-row-in-the-hand.patch`: for a row that the fingers move. Its place is worked out for the moment of the refresh, a frame that comes late can't move what has been let go, the wallpaper stays when the hand lets go, any window of the row says where it is drawn, and only the row gets the speed of the hand.
+12. `12-a-row-in-the-hand.patch`: for a row that the fingers move. Its place is worked out for the moment of the refresh, a frame that comes late can't move what has been let go, the wallpaper stays when the hand lets go, any window of the row says where it is drawn, and only the row gets the speed of the hand. While the hand has the row the display keeps its full rate: an animation that moves nothing runs on the overlay, because single commits let a ProMotion display fall to 60 Hz.
+13. `13-only-the-windows-of-the-row.patch`: for the soft style. `WindowCaptureCache.only` names the windows that may have a picture that lasts; those of the others are dropped, and `forget` ends the list when the host is switched off.
 
 ## Tests left out
 

@@ -391,6 +391,53 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// Whoever allows Screen Recording for the pictures in the panel, and has not chosen the slide, gets no other window pictured.
+    @Test func withTheSoftStyleOnlyTheRowIsPictured() async throws {
+        let (bench, host) = try await onPictures(isSoft: true)
+        let row = Set(strip.placements(on: Workspace.get(byName: "1").stripScreen).map { UInt32($0.window) })
+        bench.window("elsewhere", on: "2")
+        try await bench.settle()
+        bench.command("focus right"); await bench.pass(1000)
+        #expect(host.enabled && !host.notesAll && row.count == 5)
+        #expect(!host.noted.isEmpty && host.noted.allSatisfy { Set($0.map(\.id)).isSubset(of: row) }, "\(host.noted.map { $0.map(\.id) })")
+        // The row goes out of view, and all of it is dropped
+        let count = host.noted.count
+        bench.command("workspace 2"); await bench.pass(1000)
+        #expect(!host.enabled && !SwitchDriver.shared.hasRowPictures(1))
+        workspaceMenuFingersDown(at: middle)
+        #expect(host.noted.count == count && host.freshened.isEmpty)
+        bench.command("workspace 1"); await bench.pass(1000)
+        #expect(host.enabled && host.noted.count > count && host.noted.allSatisfy { Set($0.map(\.id)).isSubset(of: row) })
+        try await bench.finish()
+    }
+
+    @Test(arguments: ["no gesture", "instant", "switched off", "less motion", "no row"]) func otherwiseNobodyIsPictured(_ why: String) async throws {
+        let (bench, host) = try await onPictures(isSoft: true)
+        switch why {
+            case "no gesture": rowGestureIsOn = false
+            case "instant": SwitchMotion.style = .off
+            case "switched off": swipesPictures = false
+            case "less motion": SwitchMotion.reducesMotion = { true }
+            default: workspaceMenuSetTilingLayouts(default: .free, workspaces: [:])
+        }
+        bench.command("focus right"); await bench.pass(1000)
+        let count = host.noted.count
+        bench.command("workspace 2"); await bench.pass(1000)
+        bench.command("workspace 1"); await bench.pass(1000)
+        workspaceMenuFingersDown(at: middle)
+        #expect(!host.enabled && host.noted.count == count && host.freshened.isEmpty && host.holds.isEmpty)
+        try await bench.finish()
+    }
+
+    /// The slide has them all, as before.
+    @Test func withTheSlideAllArePictured() async throws {
+        let (bench, host) = try await onPictures()
+        rowGestureIsOn = false
+        bench.command("focus right"); await bench.pass(1000)
+        #expect(host.enabled && host.notesAll)
+        try await bench.finish()
+    }
+
     /// While the fingers are there no app is asked for anything. After that each goes to its last place, once.
     @Test(arguments: [0, 20, 100], [false, true]) func noWindowMovesInTheHand(_ answer: Int, _ isSoft: Bool) async throws {
         let (bench, host) = try await onPictures(isSoft: isSoft), before = strip, frames = bench.windows.map(\.frame.cgRect)
@@ -481,7 +528,7 @@ struct StripPanTest {
         try await bench.finish()
     }
 
-    enum Interruption: CaseIterable { case key, click, silence, command, opens, lock, pictures }
+    enum Interruption: CaseIterable { case click, silence, command, opens, lock, pictures }
     /// Whatever ends it, no picture stays, and the row stands where the arrow keys can leave it.
     @Test(arguments: Interruption.allCases) func nothingHidesTheWindowsForLong(_ what: Interruption) async throws {
         let (bench, host) = try await onPictures()
@@ -490,7 +537,6 @@ struct StripPanTest {
         #expect(host.held[1] != nil)
         host.liftsAtOnce = true
         switch what {
-            case .key: secondsSinceKey = { 0 }
             case .click: SwitchDriver.shared.pressed(); bench.click(bench["a"])
             case .silence: await bench.pass(1400); #expect(host.held[1] != nil)
             case .command: bench.command("focus right")
@@ -504,7 +550,6 @@ struct StripPanTest {
         #expect(!host.isCovered(1) && !SwitchDriver.shared.isHeld(1))
         if what == .lock { SwitchDriver.shared.woke() }
         #expect(ask(.changed, -400) == .busy) // The rest of the gesture counts for nothing
-        secondsSinceKey = { 1_000_000 }
         try await expectRest(bench)
         try await bench.finish()
     }

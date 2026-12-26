@@ -63,7 +63,7 @@ final class MotionOnMac: MotionHosting {
     func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? 0 : nil }
     func displaysChanged() { cancel("displays changed", on: nil, fading: false) }
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { for display in displays { lift(display) } }
-    func noteWindows(_: [MotionWindow]) {}
+    func noteWindows(_: [MotionWindow], isAll _: Bool) {}
     func restack(_: MotionScene) {}
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
 

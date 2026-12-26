@@ -52,7 +52,7 @@ protocol MotionStage: AnyObject, Sendable {
     @MainActor func refreshDisplays()
     /// Finds the overlays' layers for `isCovering` and `hide`. False if this display has none yet.
     @MainActor func findOverlay(_ display: CGDirectDisplayID) -> Bool
-    @MainActor func noteWindows(_ windows: [MotionWindow])
+    @MainActor func noteWindows(_ windows: [MotionWindow], isAll: Bool)
     @MainActor func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>)
     @MainActor func observe(_ host: MotionHost)
     @MainActor var overlayWindows: Set<CGWindowID> { get }
@@ -273,6 +273,7 @@ final class DefiStage: MotionStage {
 
     /// Now, and again once a capture that was under way has put its picture back.
     @MainActor private func dropPictures() {
+        WindowCaptureCache.shared.forget()
         WindowCaptureStore.shared.clear()
         Task { [weak self] in
             for _ in 0..<50 {
@@ -303,16 +304,17 @@ final class DefiStage: MotionStage {
             .isClose(to: frame, within: 1)
     }
 
-    @MainActor func noteWindows(_ windows: [MotionWindow]) {
+    @MainActor func noteWindows(_ windows: [MotionWindow], isAll: Bool) {
         let screens = RibbonProxyStore.shared.allScreens, own = getpid()
         let noted = Set(windows.map(\.id.motion))
         // Our own Settings window stands still on the cover, so it needs a picture as well.
-        let ownWindows = RibbonProxyStore.shared.onScreen.filter {
+        let ownWindows = !isAll ? [] : RibbonProxyStore.shared.onScreen.filter {
             $0.processID == own && $0.layer == 0 && !noted.contains($0.id)
         }
         func distance(_ frame: Rect) -> Double {
             screens.map { ribbonProxyDistance(frame, $0.overlayArea) }.min() ?? 0
         }
+        WindowCaptureCache.shared.only = isAll ? nil : noted
         WindowCaptureCache.shared.noteWindows(windows.map {
             RibbonProxyRefresh(id: $0.id.motion, appID: $0.bundleId.isEmpty ? "?" : $0.bundleId, processID: $0.pid,
                 frame: $0.now.motion, distance: distance($0.now.motion))

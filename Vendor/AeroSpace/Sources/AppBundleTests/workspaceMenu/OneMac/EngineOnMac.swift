@@ -91,7 +91,6 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         CloseHides.shared.reset()
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
-        secondsSinceKey = { [mac] in mac.keyboard.keyAt.map { Double(mac.clock.now - $0) / 1_000_000 } ?? 3600 }
         RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 
@@ -186,7 +185,6 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func finish() {
         workspaceMenuMovePointer = movesPointer
         makeRowDisplayLink = { _, _ in nil }
-        secondsSinceKey = { 1_000_000 }
         swipesPictures = false
         RowFill.shared.end()
         RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))

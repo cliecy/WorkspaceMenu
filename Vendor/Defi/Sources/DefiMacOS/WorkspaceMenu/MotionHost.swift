@@ -112,6 +112,7 @@ final class MotionStart: Sendable {
     private var spaceChanges = 0
     /// The windows as last told, for the moment motion can run again: its pictures are gone by then.
     private var noted: [MotionWindow] = []
+    private var notesAll = true
     private var covered = 0
     private var plain: [String: Int] = [:]
     private var watchdogs = 0
@@ -257,8 +258,11 @@ final class MotionStart: Sendable {
     public func freshen(_ windows: [MotionWindow]) {
         guard running, standstill == nil, !stage.isMoving else { return }
         let input = CACurrentMediaTime() - stage.secondsSinceInput
-        let old = windows.filter { window in stage.pictureTakenAt(window.id).map { $0 < input } ?? true }
-        if !old.isEmpty { stage.capture(Array(old.prefix(3))) }
+        let missing = windows.filter { stage.pictureTakenAt($0.id) == nil }
+        let old = windows.filter { window in stage.pictureTakenAt(window.id).map { $0 < input } ?? false }
+        // Without one a window would be gone while the fingers move the row, so those come first
+        let due = missing.prefix(6) + old.prefix(max(3 - missing.count, 0))
+        if !due.isEmpty { stage.capture(Array(due)) }
     }
 
     private func endHold(_ display: CGDirectDisplayID) {
@@ -403,7 +407,7 @@ final class MotionStart: Sendable {
     }
 
     private func noteAgain() {
-        if running, !noted.isEmpty { stage.noteWindows(noted) }
+        if running, !noted.isEmpty { stage.noteWindows(noted, isAll: notesAll) }
     }
 
     /// Asking the system can take 10 to 30 ms, so nobody waits for it: the answer counts from the next motion on.
@@ -492,10 +496,10 @@ final class MotionStart: Sendable {
         stage.setFullscreenDisplays(displays)
     }
 
-    public func noteWindows(_ windows: [MotionWindow]) {
-        if enabled { noted = windows }
+    public func noteWindows(_ windows: [MotionWindow], isAll: Bool = true) {
+        if enabled { (noted, notesAll) = (windows, isAll) }
         update()
-        if running { stage.noteWindows(windows) }
+        if running { stage.noteWindows(windows, isAll: isAll) }
     }
 
     public var overlayWindows: Set<CGWindowID> { stage.overlayWindows }

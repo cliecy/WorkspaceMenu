@@ -428,6 +428,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if model.trackpadActive != trackpad.isRunning { model.trackpadActive = trackpad.isRunning }
             if model.trackpadRefused != trackpad.isRefused { model.trackpadRefused = trackpad.isRefused }
+            modes.engine?.setRowGesture(trackpad.movesRow)
         }
         trackpad.pan = { [weak self] phase, translation, velocity, point in
             guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
@@ -566,6 +567,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                           axTrusted: trusted)
         trackpad.sync(bindings: model.activeTrackpad, canRun: ready && model.connection == .online, axTrusted: trusted,
                       isRecording: model.recordingGesture)
+        modes.engine?.setRowGesture(trackpad.movesRow)
         holdShortcuts.sync(canRun: ready && model.connection == .online && trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning

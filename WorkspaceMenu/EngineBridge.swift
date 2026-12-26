@@ -94,6 +94,7 @@ final class EmbeddedWindowEngine: WindowEngine {
     func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { workspaceMenuSwitch(arguments, then: then) }
     func pressesKeys(isCommand: Bool) { workspaceMenuPressesKeys(isCommand: isCommand) }
     func renewEscape() { workspaceMenuRenewEscape() }
+    func setRowGesture(_ isOn: Bool) { workspaceMenuSetRowGesture(isOn) }
     func fingersDown(at pointer: CGPoint) { workspaceMenuFingersDown(at: pointer) }
 
     func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer {

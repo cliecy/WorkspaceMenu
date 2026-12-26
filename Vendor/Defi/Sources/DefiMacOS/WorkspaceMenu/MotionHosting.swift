@@ -41,7 +41,8 @@ import Foundation
     func restack(_ scene: MotionScene)
 
     /// Tells which windows exist, on every workspace, so that their pictures and icons are ready. Cheap; call it after each layout.
-    func noteWindows(_ windows: [MotionWindow])
+    /// `isAll` false: no other window may have a picture that lasts. Those of the others are dropped.
+    func noteWindows(_ windows: [MotionWindow], isAll: Bool)
 
     /// The displays or their arrangement may have changed. The host also notices this by itself.
     /// Without a real change a running motion goes on.
