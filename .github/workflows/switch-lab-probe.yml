@@ -19,7 +19,7 @@ jobs:
   probe:
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         runner: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.runner }}

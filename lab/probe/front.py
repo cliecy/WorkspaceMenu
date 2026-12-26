@@ -76,15 +76,18 @@ def act(kind, what, words, also=None):
     print(f"{kind}, {what}: {dict(seen)}" + (f"; changed after ms {late}" if late else ""), flush=True)
 
 
-for kind in ("own app", "own app, needs 300 ms to close", "TextEdit", "Chrome", "Electron", "Electron that hides its window"):
-    act(kind, "Command-W on its only window", "command 13 0 100")
-act("own app, two windows", "Command-W twice, both windows", "command 13,13 300 100")
-act("own app", "Command-H", "command 4 0 100")
+for kind in ("TextEdit", "Chrome", "Electron"):  # The own app has no Hide in its menu
+    act(kind, "Command-H", "command 4 0 100")
+act("TextEdit", "it quits (as from the Dock)", None, lambda bundle: run("osascript", "-l", "JavaScript", "-e", f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationsWithBundleIdentifier("{bundle}").js.forEach(a => a.terminate)'))
 act("own app", "it ends (SIGTERM)", None, lambda bundle: run("pkill", "-TERM", "-f", "Lab-a.app/Contents/MacOS/TabApp"))
-for held in (50, 400, 900):
-    act("own app", f"Command-Tab, Command up {held} ms after Tab (times count from Command down, 50 ms before Tab)", f"command 48 0 {held}")
-for held in (100, 500):
-    act("own app", f"Command-W, 300 ms, Tab, Command up {held} ms later", f"command 13,48 300 {held}")
+if "all" in sys.argv:
+    for kind in ("own app", "own app, needs 300 ms to close", "TextEdit", "Chrome", "Electron", "Electron that hides its window"):
+        act(kind, "Command-W on its only window", "command 13 0 100")
+    act("own app, two windows", "Command-W twice, both windows", "command 13,13 300 100")
+    for held in (50, 400, 900):
+        act("own app", f"Command-Tab, Command up {held} ms after Tab (times count from Command down, 50 ms before Tab)", f"command 48 0 {held}")
+    for held in (100, 500):
+        act("own app", f"Command-W, 300 ms, Tab, Command up {held} ms later", f"command 13,48 300 {held}")
 behind.stop()
 if chromium:
     chromium.kill()
