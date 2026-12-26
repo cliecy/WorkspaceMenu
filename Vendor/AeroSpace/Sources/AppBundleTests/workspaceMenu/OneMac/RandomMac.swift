@@ -245,7 +245,7 @@ extension FakeApp.Traits {
     }
 
     fileprivate mutating func addRandom(_ random: inout BenchRandom) {
-        leavesWithLastWindow = random.number(0 ... 2) == 0
+        endsWithLastWindow = random.number(0 ... 2) == 0 ? 5.ms ... 80.ms : nil
         asksBeforeClosing = random.number(0 ... 9) == 0
         opensAfter = random.pick([0 ... 0, 0 ... 0, 0 ... 20.ms, 10.ms ... 60.ms])
         cutsSizesFor = random.pick([0, 0, 30.ms, 80.ms])

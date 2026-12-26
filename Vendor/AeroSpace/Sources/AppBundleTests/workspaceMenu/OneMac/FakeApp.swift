@@ -104,8 +104,9 @@ final class FakeApp: @unchecked Sendable {
         var flagAgainAfter: Micro?
         /// It answers with an error and does it all the same, as Electron with the flag.
         var errsOnFlag = false
-        /// It hands the front to the next app once its last window has closed. Most stay in front without one.
-        var leavesWithLastWindow = true
+        /// It ends this long after its last window has closed, as System Settings and the calculator do. All others stay in front without one: macOS shows
+        /// another app by itself only if the one in front has ended or is hidden (measured on macOS 26, 60 of 60).
+        var endsWithLastWindow: ClosedRange<Micro>?
         /// From listing a new window until it is on the screen and has the keyboard.
         var opensAfter = 0 ... 0
         /// This long after a window has come from another display, macOS cuts its size where that display ends. The app says that
@@ -144,6 +145,8 @@ final class FakeApp: @unchecked Sendable {
     fileprivate var isToldHidden = false
     fileprivate var hiddenToldAt: Micro = 0
     private(set) var hasEnded = false
+    /// When a window of it closed last.
+    fileprivate(set) var closedAt: Micro?
     /// macOS has said so.
     fileprivate(set) var isKnownToHaveEnded = false
     /// This many requests from now on fail at once: nothing happens, and the app says so.
@@ -646,6 +649,15 @@ extension FakeMac {
         watcher?.keysChanged()
     }
 
+    /// macOS has put this app in front itself, because the one before has ended. The window closed while Command was down, and Command went up right before the
+    /// program hears of the app: that looks like Cmd-Tab, and nobody can tell them apart.
+    private func looksChosen(_ pid: Int32) -> Bool {
+        guard let picked, picked.pid == pid else { return false }
+        self.picked = nil
+        guard let commandUpAt, !keyboard.isCommandDown else { return false }
+        return commandDownAt - 10.ms <= picked.closedAt && picked.closedAt <= commandUpAt + 10.ms && clock.now - commandUpAt <= 110.ms
+    }
+
     private func tellFront() {
         let app = front, pid = app?.pid ?? (isProgramInFront ? myPid : Self.finder)
         if pid == frontToTell { return }
@@ -654,6 +666,7 @@ extension FakeMac {
         later(frontToldAt - clock.now) { [self] in
             main.post("in front: \(app?.name ?? String(pid))") { [self] in
                 toldFront = pid
+                if looksChosen(pid) { watcher?.mayBeChosen() }
                 program?.workspace(NSWorkspace.didActivateApplicationNotification, pid)
             }
         }
@@ -739,9 +752,15 @@ extension FakeMac {
         }
         leavesSpaces(window)
         window.place = .closed
+        window.app.closedAt = clock.now
         fades(window)
         window.app.says(kAXUIElementDestroyedNotification, about: window)
         leaves(window)
+        if let after = window.app.traits.endsWithLastWindow, !window.app.hasEnded {
+            later(window.app.pick(after)) { [self] in
+                if !windows.values.contains(where: { $0.app === window.app && $0.place != .closed }) { quits(window.app) }
+            }
+        }
     }
 
     private func fades(_ window: FakeWindow) {
@@ -931,8 +950,7 @@ extension FakeMac {
                 }
                 return comesToFront(app)
             }
-            // With its last window in the Dock it stays in front
-            if app.hasEnded || window.place == .closed && app.traits.leavesWithLastWindow { picksNext(after: app) }
+            if app.hasEnded { picksNext(after: app) }
         }
     }
 
@@ -940,6 +958,7 @@ extension FakeMac {
     private func picksNext(after app: FakeApp) {
         later(pick(2.ms ... 30.ms)) { [self] in
             guard front === app else { return }
+            if app.hasEnded, let closedAt = app.closedAt { picked = (order.first { $0.app !== app && $0.isOnScreen }?.app.pid ?? Self.finder, closedAt) }
             guard let next = order.first(where: { $0.app !== app && $0.isOnScreen }) else { return comesToFront(nil) }
             comesToFront(next.app, next)
         }

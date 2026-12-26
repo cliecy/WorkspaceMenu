@@ -129,7 +129,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         FocusOwner.shared.appInFront = { [mac] in mac.toldFront }
         FocusOwner.shared.app = { [unowned self] in apps[$0] }
         FocusOwner.shared.isNoApp = { [mac] pid in pid != myPid && !mac.apps.contains { $0.pid == pid } }
-        FocusOwner.shared.keys = { [mac] in (mac.keyboard.isCommandDown, mac.keyboard.keyAt.map { .microseconds(mac.clock.now - $0) } ?? .seconds(3600)) }
+        FocusOwner.shared.keys = { [mac] in (mac.keyboard.isCommandDown, mac.toldKeyAt.map { .microseconds(mac.clock.now - $0) } ?? .seconds(3600)) }
         FocusOwner.shared.windows = { [mac] tell in
             let numbers = mac.isListReadable ? Set(mac.windows.values.filter { $0.place != .closed }.map(\.id)) : nil
             mac.clock.after(mac.main.least == 0 ? 0 : mac.pick(1.ms ... 5.ms)) { mac.main.post("all windows") { tell(numbers) } }

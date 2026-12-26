@@ -34,6 +34,8 @@ protocol FakeMacWatcher: AnyObject {
     func wrote(_ window: FakeWindow, _ write: FakeMac.Write)
     /// Not by the person.
     func pointerWasPut(at point: CGPoint)
+    /// macOS has put another app in front, and that looks as if the person had chosen it.
+    func mayBeChosen()
 }
 
 /// What happened in one run, to read afterwards.
@@ -132,6 +134,10 @@ final class FakeMac: @unchecked Sendable {
         var holdsCommandForShortcuts: Micro?
         /// Command stays down from one shortcut to the next one: Cmd-W, and then only Tab.
         var keepsCommand = false
+        /// Whoever asks when a key went down last gets no better answer than this. Measured on macOS 27.2.1: it is renewed about every half second, and
+        /// then it names the beginning of the half second in which the key fell. So for up to that long it is still the one before, and the key
+        /// always seems to have gone down too early. 0: always the last key.
+        var looksAtKeysEvery: Micro = 500.ms
         /// "Displays have separate Spaces". On: macOS shows a window only on the display that has most of it. Off: on every display
         /// that it touches, and one in native fullscreen takes them all. Nil is how the seeds up to 30,000 were counted: every display
         /// shows what touches it, and the engine is told that they have separate Spaces.
@@ -208,6 +214,17 @@ final class FakeMac: @unchecked Sendable {
     var handMoves: ((_ isDown: Bool, _ at: CGPoint) -> Void)?
     /// The keyboard, for anybody who asks: whether Command is held, and when a key went down last. macOS doesn't say which one.
     private(set) var keyboard: (isCommandDown: Bool, keyAt: Micro?) = (false, nil)
+    /// The last keys, as long as macOS can still name one of them.
+    private var keyTimes: [Micro] = []
+    /// When macOS looks at them for the first time.
+    private let firstLook: Micro
+    /// What `CGEventSource.secondsSinceLastEventType` goes by. See `Habits.looksAtKeysEvery`.
+    var toldKeyAt: Micro? {
+        let every = habits.looksAtKeysEvery
+        if every == 0 { return keyboard.keyAt }
+        func look(before time: Micro) -> Micro { time - ((time - firstLook) % every + every) % every }
+        return keyTimes.last { [last = look(before: clock.now)] in $0 < last }.map(look)
+    }
     private var commandPresses = 0
     weak var program: (any FakeMacProgram)?
     weak var watcher: (any FakeMacWatcher)?
@@ -219,6 +236,7 @@ final class FakeMac: @unchecked Sendable {
         main = FakeMain(clock)
         trace = MacTrace(clock)
         random = BenchRandom(seed: seed)
+        firstLook = Micro(((seed &+ 1) &* 0x9E37_79B9_7F4A_7C15) >> 34) % 500.ms // Its own number, so that nothing else changes with it
     }
 
     func pick(_ range: ClosedRange<Micro>) -> Micro { range.lowerBound == range.upperBound ? range.lowerBound : random.number(range) }
@@ -261,7 +279,11 @@ final class FakeMac: @unchecked Sendable {
         watcher?.pointerWasPut(at: point)
     }
 
-    func pressKey() { (keyboard.keyAt, touchedAt) = (clock.now, clock.now) }
+    func pressKey() {
+        (keyboard.keyAt, touchedAt) = (clock.now, clock.now)
+        if keyTimes.count > 60 { keyTimes.removeFirst(30) }
+        keyTimes.append(clock.now)
+    }
     /// The last key or click, and the last shortcut of the program: the only keys that it gets itself.
     private(set) var touchedAt = Micro.min / 2, shortcutAt = Micro.min / 2
     func pressedShortcut() { shortcutAt = clock.now }
@@ -283,8 +305,14 @@ final class FakeMac: @unchecked Sendable {
 
     func letGoOfCommand() { if keyboard.isCommandDown { changeCommand(isDown: false) } }
 
+    /// When Command went down and up last.
+    private(set) var commandDownAt: Micro = .min / 2, commandUpAt: Micro?
+    /// The app that macOS has put in front after one that has ended, and when the last window of that one closed.
+    var picked: (pid: Int32, closedAt: Micro)?
+
     private func changeCommand(isDown: Bool) {
         keyboard.isCommandDown = isDown
+        if isDown { (commandDownAt, commandUpAt) = (clock.now, nil) } else { commandUpAt = clock.now }
         tell(isDown ? "Command down" : "Command up") { [time = clock.now] in $0.commandChanged(isDown: isDown, at: time) }
     }
 
