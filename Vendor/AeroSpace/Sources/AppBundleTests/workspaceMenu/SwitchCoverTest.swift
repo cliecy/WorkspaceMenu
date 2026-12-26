@@ -47,6 +47,7 @@ final class FakeHost: MotionHosting {
         if mood == .waits { await withCheckedContinuation { waiting.append($0) } }
         var answers: [CGDirectDisplayID: MotionAnswer] = [:]
         for plan in plans {
+            held[plan.display] = nil
             let planner = MotionPlanner(area: areas[plan.display]!, areas: Array(areas.values), ownPid: 99, ownBundleId: "own", hasPicture: { _ in true }, settled: { $1 })
             let outcome: MotionPlanner.Outcome = mood == .refuses ? .plain("no") : planner.plan(plan, in: scene, running: isCovered(plan.display) ? runs[plan.display] : nil)
             outcomes[plan.display, default: []].append(outcome)
@@ -67,10 +68,30 @@ final class FakeHost: MotionHosting {
         return answers
     }
 
+    /// The row is in the hand, and what was asked of it since.
+    private(set) var held: [CGDirectDisplayID: Set<CGWindowID>] = [:]
+    private(set) var travels: [CGFloat] = []
+    private(set) var throwing: [CGFloat] = []
+    private(set) var freshened: [[MotionWindow]] = []
+    private(set) var holds: [MotionPlan] = []
+    func hold(_ plan: MotionPlan, in scene: MotionScene, deadline _: ContinuousClock.Instant) async -> CGFloat? {
+        holds.append(plan)
+        if mood == .waits { await withCheckedContinuation { waiting.append($0) } }
+        let planner = MotionPlanner(area: areas[plan.display]!, areas: Array(areas.values), ownPid: 99, ownBundleId: "own", hasPicture: { _ in true }, settled: { $1 })
+        guard mood != .refuses, let (slide, row) = planner.hold(plan, in: scene, running: isCovered(plan.display) ? runs[plan.display] : nil) else { return nil }
+        (runs[plan.display], held[plan.display], travels, throwing) = (slide.run, row, [], [])
+        unsafe covered.insert(plan.display)
+        return shift
+    }
+    func travel(_ points: CGFloat, on display: CGDirectDisplayID, at _: TimeInterval) { if held[display] != nil { travels.append(points) } }
+    func letGo(_ display: CGDirectDisplayID, velocity: CGFloat) { if held[display] != nil { throwing.append(velocity) } }
+    func freshen(_ windows: [MotionWindow]) { freshened.append(windows) }
+
     var shift: CGFloat = 0
     func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? shift : nil }
 
     func lift(_ display: CGDirectDisplayID) {
+        held[display] = nil
         guard unsafe covered.remove(display) != nil else { return }
         DispatchQueue.main.async { self.onLifted?(display) }
     }
@@ -83,7 +104,8 @@ final class FakeHost: MotionHosting {
     /// The pictures go as soon as the engine says so.
     var liftsAtOnce = false
     func land(_ display: CGDirectDisplayID) { landed.append(display); if liftsAtOnce { lift(display) } }
-    func noteWindows(_ windows: [MotionWindow]) { noted.append(windows) }
+    private(set) var notesAll = true
+    func noteWindows(_ windows: [MotionWindow], isAll: Bool) { noted.append(windows); notesAll = isAll }
     func restack(_ scene: MotionScene) { order = scene.order }
     func displaysChanged() {}
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { fullscreen.append(displays) }

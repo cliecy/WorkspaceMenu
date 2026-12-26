@@ -26,6 +26,10 @@ final class TrackpadGesturesController {
     var note: @MainActor (String) -> Void = { _ in }
     /// Three fingers are down that may do something with the modifiers held, so this is no waiting for the shortcuts.
     var onFingers: @MainActor () -> Void = {}
+    /// Three fingers have come down at this place and may be about to move the row there.
+    var onRowNear: @MainActor (CGPoint) -> Void = { _ in }
+    /// When the fingers were where the last call of `pan` says, in seconds since the Mac started.
+    var eventTime: TimeInterval { lastEvent.time }
     var onStateChange: @MainActor () -> Void = {}
     /// The panel is open, or the screen is locked.
     var isBlocked: @MainActor () -> Bool = { false }
@@ -184,6 +188,7 @@ final class TrackpadGesturesController {
         switch event {
         case .gathered:
             if !isRecording, mayAct() { onFingers() }
+            if !isRecording, !isDragging(), mayMoveRow() { onRowNear(pointer()) }
         case .began(let fingers, let direction):
             letGo(.cancelled)
             (row, way, repeated) = (.none, 0, nil)
@@ -244,6 +249,15 @@ final class TrackpadGesturesController {
             return bindings.action(held) != .passThrough && (bindings.has(held) || !isShowing)
         }
     }
+
+    private func mayMoveRow() -> Bool {
+        (3 ... 4).contains { fingers in
+            [MouseDirection.left, .right].contains { direction in found(fingers, direction).map { $0.1 == .followRow || $0.1 == .scrollRow } ?? false }
+        }
+    }
+
+    /// Whether some gesture moves the row, with or without modifiers, and is listened to.
+    var movesRow: Bool { isRunning && canRun && bindings.gestures.contains { $0.isHorizontal && [.followRow, .scrollRow].contains(bindings[$0]) } }
 
     /// The gesture with the modifiers held now, and what it does. Nil if nothing.
     private func found(_ fingers: Int, _ direction: MouseDirection?) -> (TrackpadGesture, MouseButtonAction)? {

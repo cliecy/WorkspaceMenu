@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 @testable import DefiMacOS
 @testable import AppBundle
@@ -51,11 +52,18 @@ final class MotionOnMac: MotionHosting {
         if mac.uncover(display) { mac.main.post("lifted") { self.onLifted?(display) } }
     }
 
+    func hold(_ plan: MotionPlan, in scene: MotionScene, deadline: ContinuousClock.Instant) async -> CGFloat? {
+        await begin([plan], in: scene, deadline: deadline)[plan.display] == .covered ? 0 : nil
+    }
+    func travel(_: CGFloat, on _: CGDirectDisplayID, at _: TimeInterval) {}
+    func letGo(_: CGDirectDisplayID, velocity _: CGFloat) {}
+    func freshen(_: [MotionWindow]) {}
+
     /// The pictures of this Mac have no places in between.
     func shift(on display: CGDirectDisplayID) async -> CGFloat? { isCovered(display) ? 0 : nil }
     func displaysChanged() { cancel("displays changed", on: nil, fading: false) }
     func setFullscreenDisplays(_ displays: Set<CGDirectDisplayID>) { for display in displays { lift(display) } }
-    func noteWindows(_: [MotionWindow]) {}
+    func noteWindows(_: [MotionWindow], isAll _: Bool) {}
     func restack(_: MotionScene) {}
     func health() -> MotionHealth { .init(state: "", covered: 0, plain: [:], watchdog: 0, missingCalls: [], pictureBytes: 0) }
 

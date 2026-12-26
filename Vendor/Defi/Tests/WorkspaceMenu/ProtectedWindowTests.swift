@@ -65,3 +65,26 @@ struct ProtectedWindowTests {
         #expect(store.pictureIDs.isEmpty)
     }
 }
+
+/// With the soft style only the windows of a scrolling row have a picture that lasts.
+@Suite(.serialized) @MainActor struct OnlyTheseWindowsTests {
+    private func refresh(_ id: UInt64) -> RibbonProxyRefresh {
+        RibbonProxyRefresh(id: WindowID(rawValue: 6_000_000 + id), appID: "app", processID: 1, frame: Rect(x: 0, y: 0, width: 1, height: 1), distance: 0)
+    }
+
+    @Test func thePicturesOfTheOthersAreDropped() {
+        let store = WindowCaptureStore.shared, cache = WindowCaptureCache.shared
+        defer { cache.only = nil; store.clear() }
+        for id in 1...3 as ClosedRange<UInt64> {
+            store.setPicture(WindowPicture(contents: NSObject(), size: CGSize(width: 1, height: 1), capturedAt: 1), for: refresh(id))
+        }
+        cache.only = [refresh(1).id, refresh(2).id]
+        #expect(store.pictureIDs == [refresh(1).id, refresh(2).id])
+        // One that comes in between lasts until the next word, also if that says the same
+        store.setPicture(WindowPicture(contents: NSObject(), size: CGSize(width: 1, height: 1), capturedAt: 1), for: refresh(3))
+        cache.only = [refresh(1).id, refresh(2).id]
+        #expect(store.pictureIDs == [refresh(1).id, refresh(2).id])
+        cache.only = nil
+        #expect(store.pictureIDs.count == 2)
+    }
+}

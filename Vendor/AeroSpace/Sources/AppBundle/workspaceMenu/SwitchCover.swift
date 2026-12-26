@@ -94,12 +94,12 @@ final class SwitchCover {
         for action in actions {
             switch action {
                 case .cover(let display, let number): asks.append((display, number))
-                case .hold(let display, let number): Task { tell(.cover(display, number: number, isUp: false)) } // The host can't hold any yet
+                case .hold(let display, let number): hold(display, number, after)
                 case .land(let display):
                     restack() // The windows are there. From here on only the pictures are still on their way
                     host.land(display)
                 case .cancelCover(let display):
-                    pictures[display] = nil
+                    (pictures[display], shifts[display], asking[display]) = (nil, nil, nil)
                     host.cancel("the engine", on: display, fading: false)
                 default: break
             }
@@ -131,7 +131,7 @@ final class SwitchCover {
         let world = world(), isDragging = isDragging()
         var plans: [MotionPlan] = []
         for (display, number) in asks {
-            asking[display] = number
+            (asking[display], shifts[display]) = (number, nil)
             if !isDragging, !world.onScreen.isEmpty, let plan = plan(display, before, after, world) { plans.append(plan) }
         }
         let scene = scene(world)
@@ -150,10 +150,90 @@ final class SwitchCover {
         }
     }
 
+    // MARK: In the hand
+
+    /// How far right of its places the row was drawn when the fingers got it. Nil: they don't have it.
+    private(set) var shifts: [DisplayId: CGFloat] = [:]
+
+    /// Pictures of the whole row, also of what is out of view, for the fingers to move.
+    private func hold(_ display: DisplayId, _ number: Int, _ state: SwitchOwner.State) {
+        let world = world(), plan = isDragging() || world.onScreen.isEmpty ? nil : row(display, state, world)
+        (asking[display], shifts[display]) = (number, nil)
+        Task {
+            var shift: CGFloat?
+            if let plan { shift = await host.hold(plan.plan, in: scene(world), deadline: .now + .milliseconds(SwitchOwner.Limit.holdAnswer)) }
+            guard asking[display] == number else { return tell(.cover(display, number: number, isUp: shift != nil)) }
+            asking[display] = nil
+            (shifts[display], pictures[display]) = (shift, shift == nil ? nil : plan?.pictures)
+            // The windows are about to move themselves, and the picture of the scroll before must not hide that
+            if shift == nil { host.cancel("no hold", on: display, fading: true) }
+            tell(.cover(display, number: number, isUp: shift != nil))
+        }
+    }
+
+    private func row(_ display: DisplayId, _ state: SwitchOwner.State, _ world: World) -> (plan: MotionPlan, pictures: Pictures)? {
+        guard let stage = state.stages.first(where: { $0.display.id == display }), let scene = stage.scene, let strip = scene.strip else { return nil }
+        let isUp = host.isCovered(display), area = stage.display.area
+        let rows = Dictionary(world.onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+        var windows: [MotionWindow] = [], roles: [WindowId: MotionWindow.Role] = [:]
+        // As far as two swipes in a row can bring in sight
+        let near = area.insetBy(dx: -3 * area.width, dy: 0)
+        for (id, place) in strip.sorted(by: { $0.key < $1.key }) where place.intersects(near) {
+            guard let known = world.windows[id], !known.isClosed else { continue }
+            // Where it really is, its app may have rounded that. Under pictures the windows can be anywhere
+            let seen = isUp || !Self.shows(place, on: area) ? nil : rows[id].flatMap { shows($0, stage.display, state, world) ? $0 : nil }
+            windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: seen ?? place, asked: place, role: .moves))
+            if Self.shows(place, on: area) { roles[id] = .moves }
+        }
+        if roles.isEmpty { return nil }
+        for (id, known) in world.windows.sorted(by: { $0.key < $1.key }) where strip[id] == nil && !known.isClosed {
+            guard let now = rows[id], shows(now, stage.display, state, world), state.windows[id]?.goal != .hidden else { continue }
+            windows.append(MotionWindow(id: id, pid: known.pid, bundleId: known.bundleId, now: now, asked: now, role: .still))
+            roles[id] = .still
+        }
+        let focused = world.focused.flatMap { strip[$0] == nil ? nil : $0 }
+        return (MotionPlan(display: display, kind: .strip(travel: .zero), windows: windows, focused: focused),
+                Pictures(workspace: scene.workspace, goesUp: true, strip: strip, isScroll: true, roles: roles))
+    }
+
+    /// The row is this far right of where the fingers got it.
+    func travel(_ points: CGFloat, on display: DisplayId, at time: TimeInterval) { if shifts[display] != nil { host.travel(points, on: display, at: time) } }
+
+    /// Right before the wish that says where it goes.
+    func letGo(_ display: DisplayId, velocity: CGFloat) { host.letGo(display, velocity: velocity) }
+
+    /// The fingers are about to take what this display shows. Also what the engine leaves alone lies under the pictures then.
+    func freshen(_ display: SwitchOwner.Display, _ state: SwitchOwner.State) {
+        let world = world()
+        tidy()
+        host.freshen(world.onScreen.sorted { $0.id < $1.id }.compactMap { row in
+            let known = world.windows[row.id]
+            guard known.map({ !$0.isClosed }) ?? (row.layer == 0), shows(row.frame, display, state, world) else { return nil }
+            return MotionWindow(id: row.id, pid: row.pid, bundleId: known?.bundleId ?? "", now: row.frame, asked: row.frame, role: .still)
+        })
+    }
+
+    /// What isn't in the row had its picture for this gesture only. It goes once that is over, or if after two seconds none has come of it.
+    private func tidy() {
+        if only() == nil { return }
+        secondsOfRest = 0
+        if isTidying { return }
+        isTidying = true
+        Task {
+            while secondsOfRest < 2 {
+                await sleep(.seconds(1))
+                secondsOfRest = host.isMoving || !shifts.isEmpty || !asking.isEmpty ? 0 : secondsOfRest + 1
+            }
+            isTidying = false
+            noteWindows()
+        }
+    }
+    private var isTidying = false, secondsOfRest = 0
+
     private func lifted(_ display: DisplayId) {
         // The end of an older cover, and the next one is up already. That one will have its own end.
         if host.isCovered(display) { return }
-        if asking[display] == nil { pictures[display] = nil }
+        if asking[display] == nil { (pictures[display], shifts[display]) = (nil, nil) }
         tell(.lifted(display))
     }
 
@@ -268,6 +348,9 @@ final class SwitchCover {
 
     // MARK: - Pictures ahead of time
 
+    /// The windows that may have a picture. Nil: all.
+    var only: () -> Set<WindowId>? = { nil }
+
     /// Tells the host which windows there are. Soon and together, because wishes come in bursts, and never during a slide.
     func noteWindows() {
         guard host.enabled, !noting else { return }
@@ -276,12 +359,12 @@ final class SwitchCover {
             repeat { await sleep(.milliseconds(120)) } while host.isMoving
             noting = false
             guard host.enabled else { return }
-            let world = world()
+            let world = world(), only = only()
             host.noteWindows(world.onScreen.compactMap { row in
-                world.windows[row.id].flatMap { window in
+                only?.contains(row.id) == false ? nil : world.windows[row.id].flatMap { window in
                     window.isClosed ? nil : MotionWindow(id: row.id, pid: window.pid, bundleId: window.bundleId, now: row.frame, asked: row.frame, role: .still)
                 }
-            })
+            }, isAll: only == nil)
         }
     }
 }

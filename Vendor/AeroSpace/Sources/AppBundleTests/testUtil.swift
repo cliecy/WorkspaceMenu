@@ -102,6 +102,8 @@ func setUpWorkspacesForTests() {
     unsafe mouseForTests = mouseAtRest
     picturesPerSecond = { _ in 60 }
     makeRowDisplayLink = { _, _ in nil }
+    swipesPictures = false
+    rowGestureIsOn = true
     resetPanForTests()
     RowGlides.shared.end()
     SwitchMotion.reducesMotion = { false }

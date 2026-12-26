@@ -763,6 +763,25 @@ final package class WindowCaptureCache {
 
   /// Keeps pictures warm for the next navigation. Missing or resized pictures are
   /// captured promptly; others refresh rarely.
+  /// WorkspaceMenu: only these windows, and what is attached to them, may have a picture that lasts. Nil: any.
+  package var only: Set<WindowID>? {
+    didSet {
+      guard let only else { return }
+      forget(besides: only)
+      let store = WindowCaptureStore.shared, others = store.pictureIDs.subtracting(only)
+      if others.isEmpty { return }
+      store.retainPictures(only.union(ribbonProxyAttachedOwners(Array(others), managed: only, parents: SkyLight.parentIDs).keys))
+    }
+  }
+
+  /// WorkspaceMenu: nobody asks for the others any more.
+  package func forget(besides ids: Set<WindowID> = []) {
+    pendingRefresh.removeAll { !ids.contains($0.id) }
+    pendingStills = []
+    urgent.formIntersection(ids)
+    warmIDs.formIntersection(ids)
+  }
+
   package func noteWindows(_ windows: [RibbonProxyRefresh], afterLanding: Bool) {
     RibbonProxyRenderer.shared.refreshEnvironment()
     guard RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized else { return }
@@ -958,7 +977,8 @@ final package class WindowCaptureCache {
     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
-    pendingRefresh.removeAll { !alive.contains($0.id) }
+    pendingRefresh.removeAll { !alive.contains($0.id) || only?.contains($0.id) == false }
+    if only != nil { pendingStills.removeAll { !$0.attached } }
     // A sheet opened since the last landing gets its picture before it first slides.
     let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
     let unpictured = onScreen.filter { window in

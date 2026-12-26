@@ -2,6 +2,7 @@ import CoreGraphics
 import DefiModel
 import Foundation
 import OSLog
+import QuartzCore
 import Synchronization
 
 /// The clock of the deadline and the watchdog.
@@ -88,6 +89,10 @@ final class MotionStart: Sendable {
     private static let logger = Logger(subsystem: "local.cliecy.WorkspaceMenu", category: "motion")
 
     private var pending: [MotionStart] = []
+    /// What the fingers hold, and the number of the hold.
+    private var holds: [CGDirectDisplayID: UInt64] = [:]
+    private var lastHold: UInt64 = 0
+    private var heart: Timer?
     private var fullscreen: Set<CGDirectDisplayID> = []
     private var away: Set<Away> = []
     private var observing = false
@@ -107,6 +112,7 @@ final class MotionStart: Sendable {
     private var spaceChanges = 0
     /// The windows as last told, for the moment motion can run again: its pictures are gone by then.
     private var noted: [MotionWindow] = []
+    private var notesAll = true
     private var covered = 0
     private var plain: [String: Int] = [:]
     private var watchdogs = 0
@@ -157,7 +163,11 @@ final class MotionStart: Sendable {
         // The last plan of a display counts.
         let plans = Dictionary(plans.map { ($0.display, $0) }, uniquingKeysWith: { $1 })
         var refused: [CGDirectDisplayID: String] = [:]
+        // Up already, and with the row anywhere. Taken away now it would jump, so nothing but a real end refuses these.
+        let isHeld = !plans.isEmpty && plans.keys.allSatisfy { holds[$0] != nil && stage.isCovering($0) }
         for display in plans.keys {
+            endHold(display)
+            if isHeld, standstill == nil, !fullscreen.contains(display) { continue }
             if let reason = standstill ?? (wallpaperIsOld ? MotionReason.wallpaper : nil) {
                 refused[display] = reason
             } else if fullscreen.contains(display) {
@@ -172,7 +182,7 @@ final class MotionStart: Sendable {
         if refused.count == plans.count, !plans.keys.contains(where: stage.isCovering) {
             answers = refused.mapValues { .plain($0) }
         } else {
-            answers = await start(plans, refused: refused, in: scene, deadline: deadline)
+            answers = await start(plans, refused: refused, in: scene, deadline: isHeld ? clock.now() + .seconds(1) : deadline)
         }
         count(answers)
         if answers.values.contains(.covered) {
@@ -182,6 +192,93 @@ final class MotionStart: Sendable {
         }
         return answers
     }
+
+    // MARK: - In the hand
+
+    public func hold(_ plan: MotionPlan, in scene: MotionScene, deadline: ContinuousClock.Instant) async -> CGFloat? {
+        update()
+        let display = plan.display
+        let refused: String? = if let reason = standstill ?? (wallpaperIsOld ? MotionReason.wallpaper : nil) {
+            reason
+        } else if fullscreen.contains(display) {
+            MotionReason.fullscreen
+        } else if holds[display] != nil {
+            MotionReason.held
+        } else if !stage.findOverlay(display) {
+            MotionReason.display
+        } else {
+            nil
+        }
+        if let refused {
+            count([display: .plain(refused)])
+            return nil
+        }
+        lastHold += 1
+        let number = lastHold, start = MotionStart(deadline: deadline), clock = clock, runner = runner
+        holds[display] = number
+        pending.append(start)
+        defer { pending.removeAll { $0 === start } }
+        let answer: Result<CGFloat, MotionPlain> = await withCheckedContinuation { continuation in
+            clock.at(deadline) {
+                if start.expire() { continuation.resume(returning: .failure(MotionPlain(reason: MotionReason.late))) }
+            }
+            NavigationActor.enqueue {
+                switch start.claim(now: clock.now()) {
+                case .won(let dropped):
+                    continuation.resume(returning: dropped(display).map { .failure(MotionPlain(reason: $0)) } ?? runner.hold(plan, number, in: scene))
+                case .late: continuation.resume(returning: .failure(MotionPlain(reason: MotionReason.late)))
+                case .tooLate: break
+                }
+            }
+        }
+        switch answer {
+        case .success(let shift):
+            count([display: .covered])
+            travelling = true
+            // Ended while the answer was on its way: whatever did that has taken the pictures away behind this one.
+            guard holds[display] == number else { return nil }
+            keepAlive()
+            return shift
+        case .failure(let plain):
+            count([display: .plain(plain.reason)])
+            if holds[display] == number { endHold(display) }
+            return nil
+        }
+    }
+
+    public func travel(_ points: CGFloat, on display: CGDirectDisplayID, at time: TimeInterval) {
+        if let number = holds[display] { stage.travel(points, number: number, at: time) }
+    }
+
+    public func letGo(_ display: CGDirectDisplayID, velocity: CGFloat) {
+        let runner = runner
+        NavigationActor.enqueue { runner.throwing(display, velocity) }
+    }
+
+    public func freshen(_ windows: [MotionWindow]) {
+        guard running, standstill == nil, !stage.isMoving else { return }
+        let input = CACurrentMediaTime() - stage.secondsSinceInput
+        let missing = windows.filter { stage.pictureTakenAt($0.id) == nil }
+        let old = windows.filter { window in stage.pictureTakenAt(window.id).map { $0 < input } ?? false }
+        // Without one a window would be gone while the fingers move the row, so those come first
+        let due = missing.prefix(6) + old.prefix(max(3 - missing.count, 0))
+        if !due.isEmpty { stage.capture(Array(due)) }
+    }
+
+    private func endHold(_ display: CGDirectDisplayID) {
+        holds[display] = nil
+        if holds.isEmpty { heart?.invalidate(); heart = nil }
+    }
+
+    /// Tells the watchdog that the main thread, which moves the row, still runs.
+    private func keepAlive() {
+        guard heart == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
+        RunLoop.main.add(timer, forMode: .common)
+        heart = timer
+    }
+
+    func beat() { for display in holds.keys { watchdog.beat(display) } }
 
     private func start(_ plans: [CGDirectDisplayID: MotionPlan], refused: [CGDirectDisplayID: String],
         in scene: MotionScene, deadline: ContinuousClock.Instant) async -> [CGDirectDisplayID: MotionAnswer] {
@@ -220,6 +317,7 @@ final class MotionStart: Sendable {
 
     public func cancel(_ reason: String, on display: CGDirectDisplayID?, fading: Bool) {
         for start in pending { start.drop(display, reason) }
+        for display in display.map({ [$0] }) ?? Array(holds.keys) { endHold(display) }
         let runner = runner
         NavigationActor.enqueue { runner.cancel(reason, on: display, fading: fading) }
     }
@@ -271,6 +369,7 @@ final class MotionStart: Sendable {
             case .lifted(let display):
                 self.onLifted?(display)
             case .expired(let display):
+                self.endHold(display)
                 self.watchdogs += 1
                 Self.logger.error("watchdog")
                 self.onLifted?(display)
@@ -308,7 +407,7 @@ final class MotionStart: Sendable {
     }
 
     private func noteAgain() {
-        if running, !noted.isEmpty { stage.noteWindows(noted) }
+        if running, !noted.isEmpty { stage.noteWindows(noted, isAll: notesAll) }
     }
 
     /// Asking the system can take 10 to 30 ms, so nobody waits for it: the answer counts from the next motion on.
@@ -397,10 +496,10 @@ final class MotionStart: Sendable {
         stage.setFullscreenDisplays(displays)
     }
 
-    public func noteWindows(_ windows: [MotionWindow]) {
-        if enabled { noted = windows }
+    public func noteWindows(_ windows: [MotionWindow], isAll: Bool = true) {
+        if enabled { (noted, notesAll) = (windows, isAll) }
         update()
-        if running { stage.noteWindows(windows) }
+        if running { stage.noteWindows(windows, isAll: isAll) }
     }
 
     public var overlayWindows: Set<CGWindowID> { stage.overlayWindows }
@@ -422,6 +521,8 @@ final class MotionRunner: Sendable {
     @NavigationActor private var landings: [CGDirectDisplayID: Int] = [:]
     @NavigationActor private var managedBefore: Set<CGWindowID> = []
     @NavigationActor private var tracked: Set<CGWindowID> = []
+    /// How fast the row leaves the hand, for the start that follows.
+    @NavigationActor private var velocities: [CGDirectDisplayID: CGFloat] = [:]
     /// Closed windows that macOS still lists, because it is animating them out.
     @NavigationActor private var gone: Set<CGWindowID> = []
     /// Every display that was ever covered, for whoever cannot wait for the queue.
@@ -453,6 +554,49 @@ final class MotionRunner: Sendable {
         return answers
     }
 
+    @NavigationActor func hold(_ plan: MotionPlan, _ number: UInt64, in scene: MotionScene) -> Result<CGFloat, MotionPlain> {
+        let display = plan.display
+        guard let planner = stage.planner(for: display) else { return .failure(MotionPlain(reason: MotionReason.display)) }
+        // The watchdog has hidden the row in the hand, and the word of that hasn't come here yet.
+        if runs[display]?.isHeld == true {
+            takeFromHand(display)
+            stage.cancel(MotionReason.held, on: display, fading: false)
+            runs[display] = nil
+        }
+        let isUp = stage.isCovering(display)
+        // The motion that runs goes on as if nobody had asked.
+        guard let (slide, row) = planner.hold(plan, in: scene, running: isUp ? runs[display] : nil) else {
+            return .failure(MotionPlain(reason: MotionReason.noPictures))
+        }
+        landings[display, default: 0] += 1
+        velocities[display] = nil
+        _ = known.withLock { $0.insert(display) }
+        watchdog.starting(display)
+        let answer = stage.hold(slide, row: row, rows: scene.onScreen, floating: scene.floating, number: number, on: display)
+        guard case .success = answer else {
+            watchdog.refused(display)
+            runs[display] = nil
+            return answer
+        }
+        runs[display] = slide.run
+        guard watchdog.started(display) else {
+            cancel(MotionReason.watchdog, on: display, fading: false)
+            return .failure(MotionPlain(reason: MotionReason.watchdog))
+        }
+        watchdog.holds(display)
+        return answer
+    }
+
+    @NavigationActor func throwing(_ display: CGDirectDisplayID, _ velocity: CGFloat) {
+        if runs[display]?.isHeld == true { velocities[display] = velocity }
+    }
+
+    /// First of all in every start and every end: while the fingers have it, nothing else moves the row, and it cannot land.
+    @NavigationActor private func takeFromHand(_ display: CGDirectDisplayID) {
+        guard runs[display]?.isHeld == true else { return }
+        stage.letGo(display, velocity: velocities.removeValue(forKey: display) ?? 0)
+    }
+
     @NavigationActor private func begin(_ plan: MotionPlan, on display: CGDirectDisplayID, in scene: MotionScene,
         rows: [MotionScene.Row], refused: String?) -> MotionAnswer {
         func answerPlain(_ reason: String) -> MotionAnswer {
@@ -460,6 +604,7 @@ final class MotionRunner: Sendable {
             leave([display], reason)
             return .plain(reason)
         }
+        takeFromHand(display)
         if let refused { return answerPlain(refused) }
         guard let planner = stage.planner(for: display) else { return answerPlain(MotionReason.display) }
         let running = stage.isCovering(display) ? runs[display] : nil
@@ -513,6 +658,7 @@ final class MotionRunner: Sendable {
     /// Fades out whatever is still up on these displays.
     @NavigationActor func leave(_ displays: some Sequence<CGDirectDisplayID>, _ reason: String) {
         for display in displays where stage.isCovering(display) {
+            takeFromHand(display)
             stage.cancel(reason, on: display, fading: true)
             runs[display] = nil
         }
@@ -520,6 +666,7 @@ final class MotionRunner: Sendable {
 
     @NavigationActor func cancel(_ reason: String, on display: CGDirectDisplayID?, fading: Bool) {
         for display in display.map({ [$0] }) ?? displays where stage.isCovering(display) {
+            takeFromHand(display)
             stage.cancel(reason, on: display, fading: fading)
             runs[display] = nil
         }
@@ -528,6 +675,7 @@ final class MotionRunner: Sendable {
     /// The watchdog has hidden this overlay. Unless a new motion has covered the display since, Defi must let go of it.
     @NavigationActor func cancelExpired(_ display: CGDirectDisplayID) {
         guard !stage.isCovering(display) else { return }
+        takeFromHand(display)
         stage.cancel(MotionReason.watchdog, on: display, fading: false)
         runs[display] = nil
     }

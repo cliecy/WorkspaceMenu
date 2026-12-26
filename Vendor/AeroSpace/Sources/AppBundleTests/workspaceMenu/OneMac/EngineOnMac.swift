@@ -187,6 +187,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
     func finish() {
         workspaceMenuMovePointer = movesPointer
         makeRowDisplayLink = { _, _ in nil }
+        swipesPictures = false
         RowFill.shared.end()
         RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
         pictures.finish()

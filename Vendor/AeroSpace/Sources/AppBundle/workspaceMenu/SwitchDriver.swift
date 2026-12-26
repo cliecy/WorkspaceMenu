@@ -352,6 +352,7 @@ final class SwitchDriver {
         return SwitchOwner.Wish(
             number: state.wish + 1, scenes: scenes, hidden: Dictionary(plan.hidden.map { ($0.window.number, $0.window.app.pid) }) { $1 },
             focus: hasFocus ? currentFocus.live.windowOrNil.map { .window($0.number) } ?? .desktop : nil, slides: motion?.slides ?? false,
+            held: slidesPictures ? [] : Set(state.stages.map(\.display.id).filter { goesOnPictures($0) }),
             panned: RowGlides.shared.displays.union(bareDisplay().map { [$0] } ?? []),
             isCommand: isCommand,
             released: releasedDisplay,
@@ -372,6 +373,9 @@ final class SwitchDriver {
 
     /// Pictures would slide if a row scrolled now.
     var slidesPictures: Bool { motion?.slides ?? false }
+    /// The row of this display goes to its place on pictures: always with the slide style, else if the fingers had pictures of it.
+    func goesOnPictures(_ display: UInt32) -> Bool { slidesPictures || releasedDisplay == display || hasHeldPictures(display) }
+    private func hasHeldPictures(_ display: UInt32) -> Bool { motion?.holdsRows == true && hasRowPictures(display) }
     /// A row that scrolls glides there without them.
     var glidesRows: Bool { motion?.glides ?? false }
 
@@ -405,7 +409,7 @@ final class SwitchDriver {
     /// Call it once more every few seconds while they are there, or the hold ends. False: there will be no pictures, so the windows have
     /// to be moved themselves. If it is true and `isHeld` is false later, somebody else has ended it, or there were none after all.
     func hold(_ display: UInt32, isScroll: Bool) -> Bool {
-        guard state.stages.contains(where: { $0.display.id == display && $0.isHeld }) || slidesPictures && (isScroll ? mayPan(display) : mayHold(display)) else { return false }
+        guard state.stages.contains(where: { $0.display.id == display && $0.isHeld }) || (isScroll ? motion?.holdsRows == true && mayPan(display) : slidesPictures && mayHold(display)) else { return false }
         tell(.hold(display, isScroll: isScroll))
         return isHeld(display)
     }
@@ -415,6 +419,17 @@ final class SwitchDriver {
     /// Any workspace can be held, also while the pictures of the last swipe or switch are still on their way.
     private func mayHold(_ display: UInt32) -> Bool {
         !state.isPaused && !state.isLocked && !state.hasQuit && plan != nil && state.stages.contains { $0.display.id == display && !$0.isOutOfSight }
+    }
+
+    /// How far right of its places the row was drawn when the fingers got it. Nil: there are no pictures of it yet.
+    func heldShift(_ display: UInt32) -> CGFloat? { isHeld(display) ? motion?.heldShift(on: display) : nil }
+    /// The row is this far right of there. `time`: when the fingers were there, in seconds since the Mac started.
+    func travel(_ points: CGFloat, on display: UInt32, at time: TimeInterval) { motion?.travel(points, on: display, at: time) }
+    /// Its speed in points per second, right before `releases`.
+    func throwing(_ display: UInt32, _ velocity: CGFloat) { motion?.letGo(display, velocity: velocity) }
+    /// Three fingers have come down.
+    func freshen(_ display: UInt32) {
+        if motion?.holdsRows == true, mayPan(display), let stage = state.stages.first(where: { $0.display.id == display }) { motion?.freshen(stage.display, state) }
     }
 
     /// They have let go, and the next wish says where it goes, also if that is where it was. Follow it with that wish in the same turn.

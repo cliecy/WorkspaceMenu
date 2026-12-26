@@ -960,7 +960,12 @@ protocol WindowEngine: AnyObject {
     /// Takes Escape for the active key mode again, because a held button had it for a while.
     func renewEscape()
     /// Moves the scrolling row under the pointer with the fingers.
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer
+    /// `time`: when the fingers were there, in seconds since the Mac started.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer
+    /// Whether a gesture moves the row. Without one there is no need for pictures of it.
+    func setRowGesture(_ isOn: Bool)
+    /// They have come down there and may be about to move the row.
+    func fingersDown(at pointer: CGPoint)
     /// Why a swipe over a row came to nothing, for the switch log of test builds.
     func noteSwipe(_ text: String)
     /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
@@ -989,7 +994,9 @@ extension WindowEngine {
     func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { then(false) }
     func pressesKeys(isCommand: Bool) {}
     func renewEscape() {}
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer { .noRow }
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer { .noRow }
+    func fingersDown(at pointer: CGPoint) {}
+    func setRowGesture(_ isOn: Bool) {}
     func noteSwipe(_ text: String) {}
     var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }

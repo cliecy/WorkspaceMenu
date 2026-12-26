@@ -94,14 +94,17 @@ final class EmbeddedWindowEngine: WindowEngine {
     func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { workspaceMenuSwitch(arguments, then: then) }
     func pressesKeys(isCommand: Bool) { workspaceMenuPressesKeys(isCommand: isCommand) }
     func renewEscape() { workspaceMenuRenewEscape() }
-    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint) -> RowPanAnswer {
+    func setRowGesture(_ isOn: Bool) { workspaceMenuSetRowGesture(isOn) }
+    func fingersDown(at pointer: CGPoint) { workspaceMenuFingersDown(at: pointer) }
+
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer {
         let phase: StripPanPhase = switch phase {
         case .began: .began
         case .changed: .changed
         case .ended: .ended
         case .cancelled: .cancelled
         }
-        return switch workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer) {
+        return switch workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer, time: time) {
         case .taken: .taken
         case .busy: .busy
         case .noRow: .noRow
