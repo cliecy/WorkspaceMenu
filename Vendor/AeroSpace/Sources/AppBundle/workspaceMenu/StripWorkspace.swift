@@ -54,6 +54,14 @@ extension KeptStrip {
 }
 
 extension Workspace {
+    /// The row is in the hand, and a window has come that may be a tab in the place of another one. The next layout pass finds that out
+    /// (`NativeTabs`). The steps until then go on with the columns there are: with one for the tab the focus would be on a stranger, and the
+    /// row out of the hand.
+    @MainActor var isPannedBeforeTabsAreKnown: Bool {
+        guard scrolls, let kept = strips[name], kept.isCurrent, !kept.isWaiting, kept.strip.isPanned else { return false }
+        return rootTilingContainer.allLeafWindowsRecursive.contains { kept.strip.lacksUnseen($0) }
+    }
+
     /// Brings the strip in line with the windows, and the tree in line with the strip. `order` is the window order of
     /// the layout the workspace had until now, if it kept one.
     @MainActor func conformToStrip(order: [OpaqueWindowId]?) {
@@ -103,6 +111,9 @@ extension Workspace {
 }
 
 extension ColumnStrip {
+    /// It has no column for this window, and nobody knows yet whether it is a tab.
+    @MainActor func lacksUnseen(_ window: Window) -> Bool { !contains(window.windowId.rawId) && NativeTabs.shared.isUnseen(window.windowId) }
+
     /// The tree of this strip. A stack that is alone is the root itself, as normalization leaves it. Slot i is window
     /// i of `order`. Nil without windows.
     var shape: LayoutShape? {

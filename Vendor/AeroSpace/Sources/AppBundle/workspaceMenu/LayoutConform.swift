@@ -145,7 +145,7 @@ private struct ConformedRecipe: Equatable {
         forgetConformState(name)
     }
     if !SavedPlaces.shared.isWaiting { strips = strips.filter { names.contains($0.key) } } // Else its windows may still come back
-    for workspace in Workspace.all { workspace.conformToLayout() }
+    for workspace in Workspace.all where !workspace.isPannedBeforeTabsAreKnown { workspace.conformToLayout() }
     noteWorkspaceWindowSets()
     workspaceMenuArrangementNoted?()
 }

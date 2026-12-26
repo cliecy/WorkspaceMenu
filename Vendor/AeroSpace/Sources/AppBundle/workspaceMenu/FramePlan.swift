@@ -508,13 +508,14 @@ struct FramePlan {
 
         /// A scrolling workspace. The tree has the same columns, but not their places. Its sizes stay as they are.
         @MainActor private mutating func addColumns(_ root: TilingContainer, _ kept: ColumnStrip) {
-            let windows = root.allLeafWindowsRecursive, live = windows.filter(\.lifeStatus.isInhabited)
+            let isPanned = kept.isPanned // `Workspace.isPannedBeforeTabsAreKnown`
+            let windows = root.allLeafWindowsRecursive, live = windows.filter { $0.lifeStatus.isInhabited && !(isPanned && kept.lacksUnseen($0)) }
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
             let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
             note(root, context.area, context.area)
-            leftAlone += windows.filter { !$0.lifeStatus.isInhabited }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
+            leftAlone += windows.filter { it in !live.contains { $0 === it } }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]
             var stacks: [(container: TilingContainer, frame: CGRect)] = []
             defer { self.strip = stands }
