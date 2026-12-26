@@ -2,7 +2,7 @@ With the soft style only the windows of a scrolling row in view may have a pictu
 warm until that closes, also after it was switched off, and one that a motion drew becomes one of those.
 
 diff --git a/Sources/DefiMacOS/Capture/WindowCapture.swift b/Sources/DefiMacOS/Capture/WindowCapture.swift
-index bbecdf92..e20313c6 100644
+index bbecdf92..e2e765b1 100644
 --- a/Sources/DefiMacOS/Capture/WindowCapture.swift
 +++ b/Sources/DefiMacOS/Capture/WindowCapture.swift
 @@ -763,6 +763,25 @@ final package class WindowCaptureCache {
@@ -31,12 +31,13 @@ index bbecdf92..e20313c6 100644
    package func noteWindows(_ windows: [RibbonProxyRefresh], afterLanding: Bool) {
      RibbonProxyRenderer.shared.refreshEnvironment()
      guard RibbonProxyRenderer.shared.enabled, RibbonProxyStore.shared.isAuthorized else { return }
-@@ -958,7 +977,7 @@ final package class WindowCaptureCache {
+@@ -958,7 +977,8 @@ final package class WindowCaptureCache {
      guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
      ribbon.onScreen = onScreen
      store.retainPictures(alive)
 -    pendingRefresh.removeAll { !alive.contains($0.id) }
 +    pendingRefresh.removeAll { !alive.contains($0.id) || only?.contains($0.id) == false }
++    if only != nil { pendingStills.removeAll { !$0.attached } }
      // A sheet opened since the last landing gets its picture before it first slides.
      let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
      let unpictured = onScreen.filter { window in

@@ -978,6 +978,7 @@ final package class WindowCaptureCache {
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
     pendingRefresh.removeAll { !alive.contains($0.id) || only?.contains($0.id) == false }
+    if only != nil { pendingStills.removeAll { !$0.attached } }
     // A sheet opened since the last landing gets its picture before it first slides.
     let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
     let unpictured = onScreen.filter { window in

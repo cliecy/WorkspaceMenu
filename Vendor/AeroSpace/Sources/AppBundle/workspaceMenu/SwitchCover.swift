@@ -205,12 +205,30 @@ final class SwitchCover {
     /// The fingers are about to take what this display shows. Also what the engine leaves alone lies under the pictures then.
     func freshen(_ display: SwitchOwner.Display, _ state: SwitchOwner.State) {
         let world = world()
+        tidy()
         host.freshen(world.onScreen.sorted { $0.id < $1.id }.compactMap { row in
             let known = world.windows[row.id]
             guard known.map({ !$0.isClosed }) ?? (row.layer == 0), shows(row.frame, display, state, world) else { return nil }
             return MotionWindow(id: row.id, pid: row.pid, bundleId: known?.bundleId ?? "", now: row.frame, asked: row.frame, role: .still)
         })
     }
+
+    /// What isn't in the row had its picture for this gesture only. It goes once that is over, or if after two seconds none has come of it.
+    private func tidy() {
+        if only() == nil { return }
+        secondsOfRest = 0
+        if isTidying { return }
+        isTidying = true
+        Task {
+            while secondsOfRest < 2 {
+                await sleep(.seconds(1))
+                secondsOfRest = host.isMoving || !shifts.isEmpty || !asking.isEmpty ? 0 : secondsOfRest + 1
+            }
+            isTidying = false
+            noteWindows()
+        }
+    }
+    private var isTidying = false, secondsOfRest = 0
 
     private func lifted(_ display: DisplayId) {
         // The end of an older cover, and the next one is up already. That one will have its own end.

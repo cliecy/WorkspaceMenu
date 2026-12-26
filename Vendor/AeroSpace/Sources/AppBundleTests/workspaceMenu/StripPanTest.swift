@@ -429,6 +429,32 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// What only lies beside the row had its picture for the gesture. The next word to the host, which names the row alone, drops it.
+    @Test(arguments: ["nothing", "a swipe", "a long hold"]) func theOthersArePicturedForTheGestureOnly(_ comes: String) async throws {
+        let (bench, host) = try await onPictures(isSoft: true)
+        let row = Set(strip.placements(on: Workspace.get(byName: "1").stripScreen).map { UInt32($0.window) })
+        bench.command("focus right"); await bench.pass(3000)
+        let count = host.noted.count
+        workspaceMenuFingersDown(at: middle)
+        #expect(host.freshened.count == 1)
+        if comes != "nothing" {
+            #expect(pan(.began))
+            await drag(bench, to: -300)
+            if comes == "a long hold" {
+                for step in 1 ... 8 { await bench.pass(500); #expect(pan(.changed, -300 - CGFloat(step))) }
+                #expect(host.held[1] != nil && host.noted.count == count, "The picture is still needed")
+            }
+            host.liftsAtOnce = true
+            #expect(pan(.ended, -300, -900))
+        }
+        await bench.pass(4000)
+        #expect(host.noted.count > count && !host.notesAll && host.noted.last.map { Set($0.map(\.id)).isSubset(of: row) } == true)
+        let last = host.noted.count
+        await bench.pass(5000)
+        #expect(host.noted.count == last, "Once is enough")
+        try await bench.finish()
+    }
+
     /// The slide has them all, as before.
     @Test func withTheSlideAllArePictured() async throws {
         let (bench, host) = try await onPictures()
