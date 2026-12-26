@@ -2563,6 +2563,27 @@ import Testing
         }
     }
 
+    /// "Open…" of a slow app, and `close` twice. It may close the dialog or nothing, never the window below as long as the dialog is there. On hosted Macs
+    /// 13 of 198 tries closed that one.
+    @Test(arguments: [1, 40, 100, 150], ["dialog", "dialog, no button", "no window", "no window, no button"]) func e69CloseWithAFileDialogInFront(_ cost: Int, _ kind: String) {
+        for level in [0, 8] {
+            for wait in [300, 600, 1000, 2000] {
+                for pause in [30, 100, 350, 600, 1200] {
+                    on(world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(0, 1), w(1, 2)])) { run in
+                        run.does("click -1; wait \(1500 + cost * 25); dialog")
+                        guard let dialog = run.mac.windows.values.first(where: { $0.isDialog }) else { return #expect(Bool(false), "no dialog") }
+                        (dialog.level, dialog.hasNoCloseButton, dialog.isNoWindow) = (level, kind.hasSuffix("no button"), kind.hasPrefix("no window"))
+                        run.does("wait \(wait); close; wait \(pause)")
+                        let isThere = dialog.isOnScreen
+                        run.does("close; wait \(3000 + cost * 20)")
+                        let others = run.gone.filter { $0 != dialog.id }
+                        #expect(others.count <= (isThere ? 0 : 1), "level \(level), \(wait) ms after it came, \(pause) ms between two, it was \(isThere ? "there" : "gone"): \(run.gone)")
+                    }
+                }
+            }
+        }
+    }
+
     /// Cmd-Tab away from a window that stays on top of the others, and `close`. macOS says a little later which app is in front, but the window of that one
     /// is there. Seed 120044.
     @Test(arguments: [1, 15, 40], [3, 8]) func e65AwayFromAWindowOnTop(_ cost: Int, _ level: Int) {

@@ -784,7 +784,7 @@ final class EngineApp: AbstractApp, @unchecked Sendable {
 
     /// `MacApp.getAxUiElementWindowType`
     @MainActor fileprivate func kind(of id: UInt32, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType>? {
-        let kind: AxUiElementWindowType = fake.mac.windows[id]?.isDialog == true ? .dialog : engine.sabotage.kind(id)
+        let kind: AxUiElementWindowType = fake.mac.windows[id].flatMap { $0.isNoWindow ? .popup : $0.isDialog ? .dialog : nil } ?? engine.sabotage.kind(id)
         return try await fake.thread.ask(cm) { [self] _ in
             guard known.contains(id) else { return nil }
             return switch ask(id, calls: 5) {

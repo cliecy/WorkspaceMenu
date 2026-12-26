@@ -30,6 +30,8 @@ final class FakeWindow: @unchecked Sendable {
     fileprivate var isOpening = false
     /// "Open…", or the settings of an app: Accessibility calls it a dialog.
     fileprivate(set) var isDialog = false
+    /// It has no close button: "Open…" and "Save as…" of macOS have none. And Accessibility may call it something that isn't a window at all.
+    var hasNoCloseButton = false, isNoWindow = false
     /// Above the windows of lower levels, whichever was used last: 3 is one that somebody keeps on top, 8 a file dialog or an alert.
     var level = 0 { didSet { row = nil } }
     /// The display that it left a moment ago, as far as macOS cuts its sizes there.
@@ -410,7 +412,7 @@ final class FakeApp: @unchecked Sendable {
     func pressClose(_ id: UInt32, limit: Duration) -> AppReply<Void> {
         ask(limit, "close \(id)") { [self] in
             guard let window = window(id) else { return .gone }
-            if fails() { return .refused }
+            if fails() || window.hasNoCloseButton { return .refused }
             if !traits.asksBeforeClosing { mac.close(window) }
             return .answer(())
         }
