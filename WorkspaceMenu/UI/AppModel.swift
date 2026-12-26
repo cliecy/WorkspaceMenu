@@ -49,6 +49,10 @@ struct ScreenSnapshot: Equatable {
     let name: String
     let frame: CGRect
     let builtIn: Bool
+    /// The most a status item can get in this menu bar: what is right of the notch. Without a notch this is a guess, the right half:
+    /// it can get more while the app in front has few menus. The other status items take some of it as well.
+    var menuBarRoom: CGFloat { besideNotch ?? frame.width / 2 }
+    var besideNotch: CGFloat?
 }
 
 // MARK: - Pinning [R3]
@@ -102,6 +106,8 @@ enum AppAction {
     case openConfigFile, revealConfigFile, createConfigFile, openAccessibilitySettings, openDisplaysSettings, launchAeroSpace
     /// Turns window pictures on and brings up the Screen Recording prompt or its privacy pane.
     case allowWindowPictures
+    /// Brings up the same for windows that slide between workspaces.
+    case allowSliding
     case setEngine(EngineMode)
     case windowMode(ModeAction, workspace: String?), setDefaultMode(WindowMode)
     case openURL(URL)
@@ -197,9 +203,19 @@ final class AppModel: ObservableObject {
     @Published var focusMode: WindowMode?
     /// Changes whenever window behaviour settings change, so views reading `modes` refresh.
     @Published var modeRevision = 0
+    /// Set by `noteAccess`, and by the image tool (tools/render-panel).
     @Published var axTrusted = Permission.trusted
+    /// Why not, while `axTrusted` is false.
+    @Published private(set) var accessProblem = AccessProblem.notAllowed
+    /// That has been so for a while (`PermissionWait`).
+    @Published var accessOffersRestart = false
+    /// Apps whose windows macOS keeps from WorkspaceMenu although it has the permission, by name.
+    @Published var refusedApps: [String] = []
     /// True while the built-in CGEventTap for mouse side buttons is active.
     @Published var mouseButtonsActive = false
+    /// The same for trackpad gestures, and that macOS doesn't let WorkspaceMenu listen for them.
+    @Published var trackpadActive = false
+    @Published var trackpadRefused = false
 
     @Published var stripMayBeHidden = false
     @Published var showEmpty: Bool { didSet { defaults.set(showEmpty, forKey: Self.showEmptyKey) } }
@@ -216,7 +232,22 @@ final class AppModel: ObservableObject {
     @Published var customMouseButtons: MouseButtonBindings {
         didSet { defaults.set(try? JSONEncoder().encode(customMouseButtons), forKey: Self.mouseButtonsKey) }
     }
-    /// What the Back, Forward and Middle buttons do now: the preset's buttons, or the Custom ones.
+    static let trackpadModeKey = "workspaceMenu.trackpad"
+    static let trackpadGesturesKey = "workspaceMenu.trackpadGestures"
+    /// Trackpad gestures, off until someone switches them on.
+    @Published var trackpadMode: TrackpadMode { didSet { defaults.set(trackpadMode.rawValue, forKey: Self.trackpadModeKey) } }
+    /// The Custom gestures, kept while a preset is selected.
+    @Published var customTrackpad: TrackpadBindings {
+        didSet { defaults.set(try? JSONEncoder().encode(customTrackpad), forKey: Self.trackpadGesturesKey) }
+    }
+    var trackpadBindings: TrackpadBindings { TrackpadBindings.preset(trackpadMode) ?? customTrackpad }
+    var activeTrackpad: TrackpadBindings { trackpadBindings.usable(integrated: integrated) }
+    /// Settings waits for the gesture to use.
+    @Published var recordingGesture = false
+    var gestureMade: (TrackpadGesture) -> Void = { _ in }
+    /// Settings waits for the mouse button to use, so every click goes through to its window.
+    @Published var recordingMouse = false
+    /// What the mouse buttons do now: the preset's buttons, or the Custom ones.
     var mouseBindings: MouseButtonBindings { MouseButtonBindings.preset(mouseSideButtons) ?? customMouseButtons }
     /// What the buttons actually do with the current engine. Layout actions need built-in tiling.
     var activeMouseBindings: MouseButtonBindings { mouseBindings.usable(integrated: integrated) }
@@ -272,6 +303,12 @@ final class AppModel: ObservableObject {
     var perform: (AppAction) -> Void = { _ in }
     /// Runs an AeroSpace command and calls back on the main thread with its output, or nil when it failed.
     var runCommand: ([String], @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
+    /// Tells the engine.
+    var switchStyleChanged: (SwitchStyle?) -> Void = { _ in }
+    var pointerStaysChanged: (Bool) -> Void = { _ in }
+    /// The configuration in use moves the pointer with the focus. Only then is there something to choose.
+    var pointerFollowsFocus: () -> Bool = { false }
+    var wallpaperClick: WallpaperClickSwitch = SystemWallpaperClick()
     /// The connected screens. Replaced in tests.
     var screens: () -> [ScreenSnapshot] = AppModel.systemScreens
 
@@ -293,6 +330,9 @@ final class AppModel: ObservableObject {
             .flatMap(MouseSideButtonsMode.init(rawValue:)) ?? .workspaces
         customMouseButtons = defaults.data(forKey: Self.mouseButtonsKey)
             .flatMap { try? JSONDecoder().decode(MouseButtonBindings.self, from: $0) } ?? .workspaces
+        trackpadMode = defaults.string(forKey: Self.trackpadModeKey).flatMap(TrackpadMode.init(rawValue:)) ?? .off
+        customTrackpad = defaults.data(forKey: Self.trackpadGesturesKey)
+            .flatMap { try? JSONDecoder().decode(TrackpadBindings.self, from: $0) } ?? .workspaces
         holdShortcuts = defaults.object(forKey: Self.holdShortcutsKey) as? Bool ?? true
         holdModifier = defaults.string(forKey: Self.holdModifierKey).flatMap(HoldModifier.init(rawValue:)) ?? .option
         holdDelay = defaults.string(forKey: Self.holdDelayKey).flatMap(HoldDelay.init(rawValue:)) ?? .normal
@@ -318,11 +358,21 @@ final class AppModel: ObservableObject {
         NSScreen.screens.enumerated().map { index, screen in
             let number = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             return ScreenSnapshot(number: number, index: index, name: screen.localizedName, frame: screen.frame,
-                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0)
+                                  builtIn: number != 0 && CGDisplayIsBuiltin(number) != 0,
+                                  besideNotch: screen.auxiliaryTopRightArea?.width)
         }
     }
 
     // MARK: Derived state
+
+    /// Why the strip can't be seen on some display, or not always, in words, or nil. It only says so: the strip never gets narrower by itself.
+    func stripTooWide(_ width: CGFloat) -> String? {
+        let small = screens().filter { $0.menuBarRoom < width }
+        if small.isEmpty { return nil }
+        return L.stripTooWide(Int(width.rounded(.up)), room: Int(small.compactMap(\.besideNotch).min() ?? 0),
+                              besideNotch: small.filter { $0.besideNotch != nil }.map(\.name), elsewhere: small.filter { $0.besideNotch == nil }.map(\.name))
+    }
+    var stripTooWide: String? { stripTooWide(MenuBarStrip(content: MenuBarStrip.content(self), appearance: NSAppearance.currentDrawing(), icons: icons).width) }
 
     var connected: Bool { connection == .online }
     var integrated: Bool { engine == .integrated }
@@ -535,7 +585,7 @@ final class AppModel: ObservableObject {
 
     /// `stageManager: false` leaves out the Stage Manager part for surfaces that show it separately.
     func liveStatus(stageManager: Bool) -> String {
-        guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem) }
+        guard connection == .online, integrated else { return L.status(connection, engine: engine, problem: problem, access: accessProblem) }
         if let full = focusedFullscreen { return full.label }
         let visible = spaces.filter(\.visible).sorted { $0.focus && !$1.focus }
         guard !visible.isEmpty else { return L.status(connection, engine: engine, problem: problem) }
@@ -1208,10 +1258,21 @@ final class AppModel: ObservableObject {
 
     /// What the shortcuts with these modifiers do, or every shortcut with nil.
     func shortcutSheet(held: NSEvent.ModifierFlags?) -> ShortcutSheet {
-        ShortcutSheet(bindings: (keyMode == "main" ? nil : config.config.otherModes[keyMode]) ?? config.config.bindings,
-                      app: availableShortcuts, mouse: activeMouseBindings,
-                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held, unified: unified,
-                      notes: config.config.notes[config.config.otherModes[keyMode] == nil ? "main" : keyMode] ?? [:])
+        ShortcutSheet(catalogue, mouse: activeMouseBindings, trackpad: activeTrackpad,
+                      mode: config.config.otherModes[keyMode] == nil ? "main" : keyMode, held: held)
+    }
+
+    /// Everything a shortcut can do now, by the names it has everywhere.
+    var catalogue: ShortcutCatalogue {
+        ShortcutCatalogue(bindings: config.config.bindings, otherModes: config.config.otherModes, notes: config.config.notes,
+                          app: availableShortcuts, actions: ShortcutCatalogue.actions(integrated: integrated, workspaces: config.workspaces),
+                          layouts: layoutChoices, unified: unified)
+    }
+
+    /// Every layout by name, as the panel lists them.
+    private var layoutChoices: [(id: String, title: String)] {
+        guard integrated, let modes else { return [] }
+        return (LayoutFamily.allCases.map(\.id) + LayoutFamily.moreIds(modes.layouts)).map { ($0, modes.keptLayoutTitle($0)) }
     }
 
     /// Whether holding the chosen modifier would show anything, for lines that teach it. Watching the modifiers needs
@@ -1301,7 +1362,7 @@ final class AppModel: ObservableObject {
         hotkeys.reserved = { [weak self] in
             MainActor.assumeIsolated { self?.config.config.bindings.keys.compactMap(Shortcut.init(aerospace:)) ?? [] }
         }
-        config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.hotkeys.refresh() }
         }.store(in: &observers)
     }
@@ -1357,16 +1418,81 @@ final class AppModel: ObservableObject {
         setPreference(\.mouseSideButtons, value, L.settingNow(tr("Mouse buttons", "鼠标按键"), value.title))
     }
 
-    /// Changes what one mouse button does, starting from what the buttons do now. Choices that equal a
-    /// preset select that preset; anything else is Custom. One Undo restores both.
-    func setMouseButton(_ button: MouseButton, _ action: MouseButtonAction) {
-        var bindings = mouseBindings
-        guard bindings[button] != action else { return }
-        bindings[button] = action
+    func setTrackpadMode(_ value: TrackpadMode) {
+        setPreference(\.trackpadMode, value, L.settingNow(tr("Trackpad", "触控板"), value.title))
+    }
+
+    func setGesture(_ gesture: TrackpadGesture, _ action: MouseButtonAction) {
+        let place = ActionPlace.trackpad(gesture)
+        changeTrackpad(L.settingNow(gesture.title, action == .passThrough ? place.title(action) : catalogue.title(action) ?? "")) { $0[gesture] = action }
+    }
+
+    func addGesture(_ gesture: TrackpadGesture) {
+        changeTrackpad(tr("Added: \(gesture.title)", "已添加：\(gesture.title)")) { $0.add(gesture) }
+    }
+
+    func removeGesture(_ gesture: TrackpadGesture) {
+        changeTrackpad(tr("Removed: \(gesture.title)", "已移除：\(gesture.title)")) { $0.remove(gesture) }
+    }
+
+    /// As `changeMouse`.
+    private func changeTrackpad(_ summary: String, _ change: (inout TrackpadBindings) -> Void) {
+        let bindings = Self.changed(trackpadBindings, stored: customTrackpad, isOff: trackpadMode == .off, change)
+        guard let bindings else { return }
+        let previous = (trackpadMode, customTrackpad)
+        if bindings.mode == .custom { customTrackpad = bindings }
+        trackpadMode = bindings.mode
+        feedback.post(summary, symbol: "hand.draw", kind: .success, undo: { [weak self] in
+            self?.customTrackpad = previous.1
+            self?.trackpadMode = previous.0
+        })
+    }
+
+    /// Changes what a click or a direction does.
+    func setMouse(_ slot: MouseSlot, _ action: MouseButtonAction) {
+        let title = catalogue.title(action).map { action == .passThrough ? action.title(for: slot) : $0 } ?? ""
+        changeMouse(L.settingNow(slot.title, title)) { $0[slot] = action }
+    }
+
+    func setMouseButton(_ button: MouseButton, _ action: MouseButtonAction) { setMouse(MouseSlot(MouseTrigger(button: button)), action) }
+
+    /// Switches the four directions of a button on, with the config's keys for the next window in each, or off.
+    func setMouseDirections(_ trigger: MouseTrigger, _ on: Bool) {
+        let directions = on ? catalogue.focusDirections : nil
+        changeMouse(L.settingNow("\(trigger.title) · \(L.mouseDirections)", L.onOff(on))) { $0.setDirections(trigger, directions) }
+    }
+
+    func addMouse(_ trigger: MouseTrigger) {
+        changeMouse(tr("Added: \(trigger.title)", "已添加：\(trigger.title)")) { $0.add(trigger) }
+    }
+
+    func removeMouse(_ trigger: MouseTrigger) {
+        changeMouse(tr("Removed: \(trigger.title)", "已移除：\(trigger.title)")) { $0.remove(trigger) }
+    }
+
+    /// What a change leads to while a preset is selected: Custom, with everything that was set up there before. `Off` is only a pause
+    /// for it. Another preset goes before, and what it doesn't show stays. Nil if nothing changes.
+    static func changed<Bindings: CustomBindings>(_ shown: Bindings, stored: Bindings, isOff: Bool, _ change: (inout Bindings) -> Void) -> Bindings? {
+        var result = shown
+        change(&result)
+        guard result != shown else { return nil }
+        // A stored preset means that nobody has set anything up yet
+        guard stored.isCustom, shown != stored else { return result }
+        result = isOff ? stored : shown
+        if !isOff { result.addHidden(from: stored) }
+        change(&result)
+        return result
+    }
+
+    /// Starts from what the buttons do now. Choices that equal a preset select that preset; anything else is Custom.
+    /// One Undo restores both.
+    private func changeMouse(_ summary: String, _ change: (inout MouseButtonBindings) -> Void) {
+        let bindings = Self.changed(mouseBindings, stored: customMouseButtons, isOff: mouseSideButtons == .off, change)
+        guard let bindings else { return }
         let previous = (mouseSideButtons, customMouseButtons)
         if bindings.mode == .custom { customMouseButtons = bindings }
         mouseSideButtons = bindings.mode
-        feedback.post(L.settingNow(button.title, action.title(unified: unified)), symbol: "computermouse", kind: .success,
+        feedback.post(summary, symbol: "computermouse", kind: .success,
                       undo: { [weak self] in
                           self?.customMouseButtons = previous.1
                           self?.mouseSideButtons = previous.0
@@ -1410,11 +1536,63 @@ final class AppModel: ObservableObject {
                       undo: { [weak self] in self?.applyLanguage(previous) })
     }
 
+    /// Nil until the user chooses.
+    var switchStyle: SwitchStyle? { SwitchStyle.load(defaults) }
+
+    func setSwitchStyle(_ style: SwitchStyle) {
+        let previous = switchStyle
+        guard previous != style else { return }
+        applySwitchStyle(style)
+        feedback.post(L.settingNow(SwitchStyle.settingTitle, style.title), symbol: "rectangle.on.rectangle", kind: .success,
+                      undo: { [weak self] in self?.applySwitchStyle(previous) })
+    }
+
+    private func applySwitchStyle(_ style: SwitchStyle?) {
+        objectWillChange.send()
+        SwitchStyle.save(style, defaults)
+        switchStyleChanged(style)
+    }
+
+    static let pointerStaysKey = "workspaceMenu.pointerStaysOnSwitch"
+    var pointerStaysOnSwitch: Bool { defaults.object(forKey: Self.pointerStaysKey) as? Bool ?? true }
+
+    func setPointerStaysOnSwitch(_ stays: Bool) {
+        guard pointerStaysOnSwitch != stays else { return }
+        objectWillChange.send()
+        defaults.set(stays, forKey: Self.pointerStaysKey)
+        pointerStaysChanged(stays)
+        feedback.post(L.settingNow(L.pointerStays, L.onOff(stays)), symbol: "cursorarrow", kind: .success,
+                      undo: { [weak self] in self?.setPointerStaysOnSwitch(!stays) })
+    }
+
+    /// A setting of macOS, and only the user changes it.
+    func setWallpaperClick(_ on: Bool) {
+        guard wallpaperClick.isOn != on else { return }
+        objectWillChange.send()
+        wallpaperClick.set(on)
+        feedback.post(L.settingNow(L.wallpaperClick, L.onOff(on)), symbol: "menubar.dock.rectangle", kind: .success,
+                      undo: { [weak self] in self?.setWallpaperClick(!on) })
+    }
+
     private func applyLanguage(_ value: AppLanguage) {
         value.save(defaults)
         AppLanguage.current = value
         language = value
         NotificationCenter.default.post(name: Self.languageChanged, object: self)
+    }
+
+    /// Notes what macOS allows now. It can still say yes when no app lets WorkspaceMenu in any more, for example once
+    /// WorkspaceMenu was removed from the list. The engine finds that out, and `problem` says so.
+    func noteAccess(_ access: Permission.Access = Permission.access, isReplaced: Bool = AppFiles.replaced) {
+        let trusted = access == .all && problem != .accessibility
+        let reason = AccessProblem.of(access, isReplaced: isReplaced)
+        if axTrusted != trusted { axTrusted = trusted }
+        if accessProblem != reason { accessProblem = reason }
+    }
+
+    /// What helps when the permission is missing.
+    var accessFix: (title: String, action: AppAction) {
+        accessProblem == .replaced ? (GuidedPermission.restartButton, .relaunch) : (L.openAccessibilitySettings, .openAccessibilitySettings)
     }
 
     // MARK: Health
@@ -1424,20 +1602,24 @@ final class AppModel: ObservableObject {
         switch connection {
         case .online: engineState = .running
         case .paused: engineState = .paused
-        case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem))
-        case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem))
+        case .connecting: engineState = problem == .none ? .connecting : .problem(L.problemSentence(problem, access: accessProblem))
+        case .offline: engineState = .problem(L.status(.offline, engine: engine, problem: problem, access: accessProblem))
         }
-        return HealthContext(integrated: integrated, accessibility: axTrusted, engine: engineState, config: config.state,
+        return HealthContext(integrated: integrated, accessibility: axTrusted, accessProblem: accessProblem,
+                             offersRestart: accessOffersRestart, refusedApps: refusedApps, engine: engineState, config: config.state,
                              configChangedOutside: config.changedOutside, stageManagerWorkspace: stageManagerReason,
                              mouseSideButtons: mouseSideButtons, mouseButtonsActive: mouseButtonsActive,
                              fullscreenCount: presentedFullscreen.count, autoUpdates: updates.autoCheckUpdates,
-                             mouseBindings: activeMouseBindings, unified: unified)
+                             mouseBindings: activeMouseBindings, mouseSummary: activeMouseBindings.summary(catalogue),
+                             trackpad: trackpadMode == .off ? nil : activeTrackpad.report, trackpadSummary: activeTrackpad.summary(catalogue),
+                             trackpadActive: trackpadActive, trackpadRefused: trackpadRefused, unified: unified)
     }
 
     /// The action behind a health row's fix. "Load changes" reloads the config, which also rereads the file.
     func action(for fix: HealthFix) -> AppAction? {
         switch fix {
         case .openAccessibility: return .openAccessibilitySettings
+        case .restart: return .relaunch
         case .reconnect: return .reconnect
         case .resume: return .togglePause
         case .createConfig: return .createConfigFile
@@ -1448,6 +1630,8 @@ final class AppModel: ObservableObject {
         case .openGuide: return .openURL(ArrangementWarning.guide)
         case .openGeneral: return .showWindow(.general)
         case .openShortcuts: return .showWindow(.shortcuts)
+        case .openInputMonitoring: return TrackpadSettings.listening.map(AppAction.openURL)
+        case .bringWindowsBack: return nil // The page does it: it ends the app
         }
     }
 }

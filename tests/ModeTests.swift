@@ -19,10 +19,19 @@ final class FakeEngine: WindowEngine {
         promotions += 1
         return true
     }
+    var scrolling: Set<String> = []
+    var stripActions: [StripAction] = []
+    func scrolls(_ workspace: String) -> Bool { scrolling.contains(workspace) }
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        stripActions.append(action)
+        return true
+    }
     var focused = "1"
     var spaces: [String: EngineWorkspace] = [:]
     var applied: [[UInt64: CGRect]] = []
     var paused = false
+    var allowed = true
+    func canMoveWindows() -> Bool { allowed }
     var sessions = 0
     var toggle: FloatingToggle = .floated
     /// Like an app with a minimum width: wider than requested, and pushed back inside x 0...1200.
@@ -196,7 +205,7 @@ private func testParsing() {
 
 @MainActor
 private func testController() async {
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
@@ -287,6 +296,11 @@ private func testController() async {
     engine.paused = true
     outcome = await modes.trigger(.cycleMode)
     checkModes(!outcome.ok && modes.settings.mode(for: "1") == .automatic, "Do nothing while paused")
+    engine.allowed = false
+    let refused = await modes.trigger(.cycleMode)
+    checkModes(!refused.ok && refused.message == L.accessSentence(.current) && refused.message != outcome.message,
+               "Without the permission it says that instead")
+    engine.allowed = true
     engine.paused = false
 
     // Persistence survives a restart; defaults and per-workspace overrides are separate.
@@ -328,7 +342,7 @@ private func testController() async {
 
 @MainActor
 private func testControllerRules() async {
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modes-\(UUID().uuidString)")
@@ -389,6 +403,7 @@ private func testControllerRules() async {
     engine.minWidth = 500
     modes.setOverride(.onDemand, for: "7")
     _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
+    for _ in 0 ..< 100 { await Task.yield() } // The windows are at rest, and then their frames are read
     let firstPass = engine.spaces["7"]!.windows
     let applied = engine.applied.count
     _ = await modes.trigger(.applyLayout("columns"), workspace: "7")
@@ -488,7 +503,7 @@ private func testCaptureAndLayoutFile() async {
     let spec = LayoutSpec(id: "captured", name: "C", kind: .custom, slots: slots)
     checkModes(spec.problem() == nil, "Captured slots are a valid layout")
 
-    let suite = "WorkspaceMenu.tests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)")
@@ -558,7 +573,7 @@ private func testCaptureAndLayoutFile() async {
 /// stores it as the workspace's own choice.
 @MainActor
 private func testFlipOrientation() async {
-    let suite = "WorkspaceMenu.tests.flip.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.tests.flip")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("flip-\(UUID().uuidString)/layouts.json")

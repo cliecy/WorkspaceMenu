@@ -1,26 +1,47 @@
 import Foundation
 import Combine
 
-/// Stable numeric tags only. GitHub marks preview releases separately.
+/// A release (3.0.0) or a test version of it (3.0.0-beta.1), which comes before it. No other tag is a version.
 struct AppVersion: Comparable, Sendable {
     let major: Int
     let minor: Int
     let patch: Int
+    let beta: Int?
 
     init?(_ tag: String) {
-        let parts = tag.dropFirst(tag.hasPrefix("v") ? 1 : 0).split(separator: ".", omittingEmptySubsequences: false)
-        guard (2...3).contains(parts.count),
-              parts.allSatisfy({ !$0.isEmpty && ($0.count == 1 || $0.first != "0") &&
-                  $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
-        let numbers = parts.compactMap { Int($0) }
-        guard numbers.count == parts.count else { return nil }
-        major = numbers[0]
-        minor = numbers[1]
-        patch = numbers.count == 3 ? numbers[2] : 0
+        func numbers(_ text: Substring) -> [Int]? {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.allSatisfy({ !$0.isEmpty && ($0.count == 1 || $0.first != "0") &&
+                $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
+            let read = parts.compactMap { Int($0) }
+            return read.count == parts.count ? read : nil
+        }
+        var text = tag.dropFirst(tag.hasPrefix("v") ? 1 : 0)
+        var beta: Int?
+        if let mark = text.range(of: "-beta.") {
+            guard let count = numbers(text[mark.upperBound...]), count.count == 1, count[0] > 0 else { return nil }
+            beta = count[0]
+            text = text[..<mark.lowerBound]
+        }
+        guard let parts = numbers(text), parts.count == 3 || parts.count == 2 && beta == nil else { return nil }
+        major = parts[0]
+        minor = parts[1]
+        patch = parts.count == 3 ? parts[2] : 0
+        self.beta = beta
     }
 
     static func < (lhs: Self, rhs: Self) -> Bool {
-        (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
+        (lhs.major, lhs.minor, lhs.patch, lhs.beta ?? .max) < (rhs.major, rhs.minor, rhs.patch, rhs.beta ?? .max)
+    }
+
+    /// Whether a copy of this version may be told about `other`, a release that GitHub marks as a pre-release or not.
+    /// The mark is there for copies of version 2: a new 3.x keeps it until it is promoted. Whoever has 3.x already
+    /// hears about every newer 3.x, because the fix for their version comes out with the mark too.
+    /// Test versions are only for copies that test the same version.
+    func offers(_ other: Self, prerelease: Bool) -> Bool {
+        guard other > self else { return false }
+        if other.beta != nil { return (other.major, other.minor, other.patch) == (major, minor, patch) }
+        return !prerelease || major >= 3 && other.major == major
     }
 }
 
@@ -96,8 +117,8 @@ struct UnsupportedMajor: Equatable, Sendable {
     }
 }
 
-/// One page of GitHub's release list. Entries that cannot be read or trusted are left out; drafts and pre-releases
-/// are never offered, so promoting a pre-release is what starts offering it.
+/// One page of GitHub's release list. Entries that cannot be read or trusted are left out. Drafts are never
+/// offered, and pre-releases never to version 2, so promoting one is what starts offering it there.
 struct ReleaseList {
     struct Item: Decodable {
         struct Asset: Decodable { let name: String; let browserDownloadUrl: URL }
@@ -152,11 +173,11 @@ struct ReleaseList {
 
     func contains(_ version: AppVersion) -> Bool { items.contains { AppVersion($0.tagName) == version } }
 
-    /// Published releases newer than `current`, newest first.
+    /// Published releases that a copy of `current` may be told about, newest first.
     private func newer(than current: AppVersion) -> [(version: AppVersion, item: Item)] {
-        items.filter { !$0.draft && !$0.prerelease }
+        items.filter { !$0.draft }
             .compactMap { item in AppVersion(item.tagName).map { ($0, item) } }
-            .filter { $0.0 > current }.sorted { $0.0 > $1.0 }
+            .filter { current.offers($0.0, prerelease: $0.1.prerelease) }.sorted { $0.0 > $1.0 }
     }
 
     func newest(after current: AppVersion, for mac: MacHost) -> UpdateRelease? {

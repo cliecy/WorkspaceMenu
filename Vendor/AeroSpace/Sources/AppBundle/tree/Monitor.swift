@@ -2,6 +2,8 @@ import AppKit
 import Common
 
 @MainActor private var pointToMonitor: [Point: Monitor] = [:]
+/// WorkspaceMenu: how often displays came, went or moved. Each time workspaces may have changed their display.
+@MainActor private(set) var monitorRearrangements = 0
 
 final class Monitor: TreeNode, NonLeafTreeNodeObject {
     fileprivate var _info: MonitorInfo
@@ -24,6 +26,7 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
 }
 
 @MainActor private func rearrangeMonitors() {
+    monitorRearrangements += 1
     var newMonitorPoints = globalUnsortedMonitorInfos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
 
     var oldPointToMonitor = pointToMonitor
@@ -96,8 +99,7 @@ extension MonitorInfo {
         if let existing = pointToMonitor[rect.topLeftCorner] {
             return existing
         }
-        // If monitor configuration changed. Without any display there is nothing to arrange the workspaces on
-        if !globalUnsortedMonitorInfos.isEmpty { rearrangeMonitors() }
+        rearrangeMonitors() // If monitor configuration changed
         if let existing = pointToMonitor[rect.topLeftCorner] {
             return existing
         }
@@ -122,6 +124,9 @@ extension MonitorInfo {
     check(isUnitTest)
     rearrangeMonitors()
 }
+
+/// WorkspaceMenu: displays have come, gone or moved, and the tree doesn't know it yet.
+@MainActor var haveMonitorsMoved: Bool { Set(pointToMonitor.keys) != Set(globalUnsortedMonitorInfos.map(\.rect.topLeftCorner)) }
 
 @MainActor func gcMonitors() {
     let infos = globalUnsortedMonitorInfos

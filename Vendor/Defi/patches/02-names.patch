@@ -1,0 +1,73 @@
+Our names on what others can see: the log subsystem, the overlay window's title, a notification and a queue.
+With Defi's, a log or a window list would point at an app that is not running.
+
+diff --git a/Sources/DefiMacOS/Capture/CaptureTimeout.swift b/Sources/DefiMacOS/Capture/CaptureTimeout.swift
+index 241d3a3..a135a47 100644
+--- a/Sources/DefiMacOS/Capture/CaptureTimeout.swift
++++ b/Sources/DefiMacOS/Capture/CaptureTimeout.swift
+@@ -5,7 +5,7 @@ import os
+ // Workers may overlap image processing, but only one macOS capture/consent call
+ // may be outstanding. Cancellation does not dismiss a system consent dialog.
+ package let overviewCaptureLimiter = OverviewCaptureLimiter(limit: 1)
+-private let overviewCaptureLogger = Logger(subsystem: "com.qeude.defi", category: "overview-capture")
++private let overviewCaptureLogger = Logger(subsystem: "local.cliecy.WorkspaceMenu", category: "overview-capture")
+ 
+ struct OverviewCaptureTimeoutError: Error {}
+ 
+diff --git a/Sources/DefiMacOS/Capture/WindowCapture.swift b/Sources/DefiMacOS/Capture/WindowCapture.swift
+index 26e1965..95ad797 100644
+--- a/Sources/DefiMacOS/Capture/WindowCapture.swift
++++ b/Sources/DefiMacOS/Capture/WindowCapture.swift
+@@ -423,7 +423,7 @@ func ribbonProxyCapturedPoints(_ image: CGImage, native: Rect) -> (size: CGSize,
+ }
+ 
+ extension Notification.Name {
+-  package static let windowCapturesArrived = Notification.Name("com.qeude.defi.window-captures-arrived")
++  package static let windowCapturesArrived = Notification.Name("local.cliecy.WorkspaceMenu.window-captures-arrived")
+ }
+ 
+ func announceWindowCaptures() {
+@@ -478,7 +478,7 @@ final package class WindowCaptureStore: @unchecked Sendable {
+   private var restoring: Set<WindowID> = []
+   private var budgetDeferred = false
+   /// Serial: each reduction allocates a full-size surface; restorations of a batch run in parallel.
+-  private let pixelQueue = DispatchQueue(label: "com.qeude.defi.capture-pixels", qos: .userInitiated)
++  private let pixelQueue = DispatchQueue(label: "local.cliecy.WorkspaceMenu.capture-pixels", qos: .userInitiated)
+   private var backgrounds: [CGDirectDisplayID: CGImage] = [:]
+   private var icons: [Int32: CGImage] = [:]
+   private var limit: Int
+diff --git a/Sources/DefiMacOS/Motion/MotionSignpost.swift b/Sources/DefiMacOS/Motion/MotionSignpost.swift
+index 4142cdd..888f754 100644
+--- a/Sources/DefiMacOS/Motion/MotionSignpost.swift
++++ b/Sources/DefiMacOS/Motion/MotionSignpost.swift
+@@ -4,7 +4,7 @@ import os
+ /// Brackets every animation in Points of Interest so `script/tools/fluidity_probe` judges render
+ /// gaps only while something moves; a still screen renders nothing and is not a dropped frame.
+ package enum MotionSignpost {
+-  private static let log = OSLog(subsystem: "com.qeude.defi", category: .pointsOfInterest)
++  private static let log = OSLog(subsystem: "local.cliecy.WorkspaceMenu", category: .pointsOfInterest)
+ 
+   package static func begin(_ kind: StaticString, _ key: UInt64 = 0) {
+     guard log.signpostsEnabled else { return }
+diff --git a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+index 57971f5..283513e 100644
+--- a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
++++ b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+@@ -9,7 +9,7 @@ import QuartzCore
+ import ScreenCaptureKit
+ import VideoToolbox
+ 
+-let ribbonProxyLogger = Logger(subsystem: "com.qeude.defi", category: "ribbon-proxy")
++let ribbonProxyLogger = Logger(subsystem: "local.cliecy.WorkspaceMenu", category: "ribbon-proxy")
+ 
+ /// Main-thread side: owns the overlay window and keeps pictures warm.
+ @MainActor
+@@ -123,7 +123,7 @@ final class RibbonProxyRenderer {
+       level: NSWindow.Level(rawValue: elevatedWindowDimLevel + 1),
+       collectionBehavior: [.canJoinAllSpaces, .stationary, .ignoresCycle]
+     )
+-    panel.title = "Defi Ribbon"
++    panel.title = "WorkspaceMenu Motion"
+     panel.alphaValue = ribbonProxyDrawingAlpha
+     let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
+     view.wantsLayer = true

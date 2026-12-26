@@ -113,7 +113,7 @@ func testLayoutDirection() async {
                    "The thumbnails follow the direction")
 
     // ⇆ and ⌥\ (arrange flip) both run .flipOrientation: stored per workspace, arranged right away, undoable.
-    let suite = "WorkspaceMenu.direction.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.direction")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("direction-\(UUID().uuidString)")

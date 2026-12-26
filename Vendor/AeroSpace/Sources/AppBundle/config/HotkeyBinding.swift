@@ -3,7 +3,17 @@ import Common
 import Foundation
 import HotKey
 
-@MainActor private var hotkeys: [String: HotKey] = [:]
+@MainActor private var hotkeys: [String: any BindingKey] = [:]
+
+/// WorkspaceMenu: a key combination that no other app gets while it is enabled. Tests bring their own, or they would take
+/// keys from the Mac they run on.
+@MainActor protocol BindingKey: AnyObject {
+    var isEnabled: Bool { get set }
+}
+extension HotKey: BindingKey {}
+@MainActor var makeBindingKey: @MainActor (HotkeyBinding, _ pressed: @escaping () -> Void) -> any BindingKey = {
+    HotKey(key: $0.keyCode, modifiers: $0.modifiers, keyDownHandler: $1)
+}
 
 @MainActor func resetHotKeys() {
     // Explicitly unregister all hotkeys. We cannot always rely on destruction of the HotKey object to trigger
@@ -12,6 +22,15 @@ import HotKey
         key.isEnabled = false
     }
     hotkeys = [:]
+}
+
+/// WorkspaceMenu: see `workspaceMenuRenewEscape`.
+@MainActor func renewEscape() {
+    let escape = Key.escape.toString()
+    for (binding, key) in hotkeys where key.isEnabled && (binding == escape || binding.hasSuffix("-" + escape)) {
+        key.isEnabled = false
+        key.isEnabled = true
+    }
 }
 
 extension HotKey {
@@ -28,18 +47,18 @@ extension HotKey {
 @MainActor var activeMode: String? = mainModeId
 @MainActor func activateMode_nonCancellable(_ targetMode: String?) async {
     workspaceMenuBindingsWillChange?() // WorkspaceMenu integration
+    // WorkspaceMenu: without the permission the keys of a mode do nothing, and the bare ones would be missing everywhere else
+    let targetMode = targetMode != nil && WindowPermission.shared.isAway ? mainModeId : targetMode
     let targetBindings = targetMode.flatMap { config.modes[$0] }?.bindings ?? [:]
     for binding in targetBindings.values where !hotkeys.keys.contains(binding.descriptionWithKeyCode) {
-        hotkeys[binding.descriptionWithKeyCode] = HotKey(key: binding.keyCode, modifiers: binding.modifiers, keyDownHandler: {
-            Task.startUnstructured {
-                if let activeMode {
-                    broadcastEvent(.bindingTriggered(
-                        mode: activeMode,
-                        binding: binding.descriptionWithKeyNotation,
-                    ))
-                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie()) { () throws in
-                        _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
-                            .run(.defaultEnv, .emptyStdin)
+        hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
+            SwitchLog.shared?.reached(.heard)
+            let mode = activeMode // One that began since doesn't know this key
+            FocusTurn.$keyAt.withValue(FocusOwner.shared.lastKeyAt) {
+                OrderPlace.run(closes: binding.commands.closes) {
+                    if let mode, activeMode != nil {
+                        try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode,
+                                             .checkServerIsEnabledOrDie())
                     }
                 }
             }
@@ -53,6 +72,23 @@ extension HotKey {
     if oldMode != targetMode {
         broadcastEvent(.modeChanged(mode: targetMode))
         _ = await config.onModeChanged.run(.defaultEnv, .emptyStdin)
+    }
+}
+
+/// WorkspaceMenu: what a key does. A mouse button that stands for the key does the same (`workspaceMenuRunBinding`).
+@MainActor func runBinding(_ key: String, notation: String, mode: String, _ token: @autoclosure () -> RunSessionGuard) async throws {
+    broadcastEvent(.bindingTriggered(mode: mode, binding: notation))
+    guard let commands = config.modes[mode]?.bindings[key]?.commands else { return }
+    try await runShortcut(commands, token())
+}
+
+/// WorkspaceMenu: also for a button or a gesture that has a command and no key (`workspaceMenuRunCommand`).
+@MainActor func runShortcut(_ commands: Shell<any Command>, _ token: @autoclosure () -> RunSessionGuard) async throws {
+    // One that starts a program is what the user has done for it to come, also if Option was down before
+    if commands.startsOthers { FocusOwner.shared.pressed(isCommand: false) } else { FocusOwner.shared.usedShortcut() }
+    try await runCommandSession(.hotkeyBinding, token(), picksWorkspace: commands.picksWorkspace,
+                                picksFocus: commands.picksFocus, closes: commands.closes) { () throws in
+        _ = await commands.run(.defaultEnv, .emptyStdin)
     }
 }
 

@@ -16,7 +16,7 @@ private func checkModeGap(_ ok: Bool, _ msg: String, line: UInt = #line) {
 /// A fresh controller with its own defaults and layouts file, removed when `body` returns.
 @MainActor
 private func withModeGapController(_ body: (WindowModeController, FakeEngine) async -> Void) async {
-    let suite = "WorkspaceMenu.gaps.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.gaps")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mode-gaps-\(UUID().uuidString)")

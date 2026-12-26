@@ -184,7 +184,7 @@ private func testNamesFit() {
             // Full displays less the menu bar and a Dock.
             for display in [CGSize(width: 1920, height: 985), CGSize(width: 1512, height: 875), CGSize(width: 1080, height: 1825)] {
                 for held in [nil, NSEvent.ModifierFlags.option, [.option, .shift], [.control, .option]] {
-                    let sheet = ShortcutSheet(bindings: config.bindings, app: app, mouse: mouse, held: held, unified: true, notes: config.notes["main"] ?? [:])
+                    let sheet = ShortcutSheet(ShortcutCatalogue(bindings: config.bindings, notes: config.notes, app: app, unified: true), mouse: mouse, held: held)
                     let metrics = SheetFit.Metrics(), fit = SheetFit(sheet, visible: display, metrics: metrics)
                     let name = "\(language) \(display) \(sheet.held) comments \(comments)"
                     checkName(fit.hidden == 0 && fit.size.width <= display.width && fit.size.height <= display.height, "\(name): \(fit.size), \(fit.hidden) hidden")

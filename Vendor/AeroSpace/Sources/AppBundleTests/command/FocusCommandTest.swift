@@ -315,9 +315,9 @@ struct FocusCommandTest {
         assertEquals(await parseCommand("focus --dfs-index 3").cmdOrDie.run(.defaultEnv, .emptyStdin).exitCode.rawValue, 2)
         assertEquals(globalFocus.windowOrNil?.windowId, 7)
 
-        // --window-id still focuses tombstones
+        // WorkspaceMenu: not --window-id either. A window that is gone never has the focus, or the keyboard would wait for it
         await parseCommand("focus --window-id 2").cmdOrDie.run(.defaultEnv, .emptyStdin)
-        assertEquals(globalFocus.windowOrNil?.windowId, 2)
+        assertEquals(globalFocus.windowOrNil?.windowId, 7)
     }
 
     @Test func testFocusDfsRelativeWrapping() async {

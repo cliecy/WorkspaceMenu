@@ -6,7 +6,7 @@ The [example config](aerospace.toml) includes display assignments, app launch sh
 
 **Start gently.** A new install without an existing config starts in Manual. Upgrades and existing configs keep their settings. The starter `⌥Tab` returns to the previous desktop. The example uses next/previous instead. For an occupied-only cycle, use `list-workspaces --monitor all --empty no` with the bundled CLI. Its complement is `--empty yes`.
 
-Enable **Settings → Shortcuts → Mouse buttons → Switch workspaces** to cycle occupied numbered desktops on the pointer’s display. Fewer than two pass clicks through. Native fullscreen windows stay separate. With built-in tiling, open the panel or Workspaces to collect them on a visible desktop or expand **Show windows** to exit one (Workspaces can also visit one).
+Enable **Settings → Shortcuts → Mouse buttons → Workspaces** to cycle occupied numbered desktops on the pointer’s display. Fewer than two pass clicks through. Native fullscreen windows stay separate. With built-in tiling, open the panel or Workspaces to collect them on a visible desktop or expand **Show windows** to exit one (Workspaces can also visit one).
 
 **温和起步。** 首次安装且没有配置时默认手动摆放，升级或已有配置时沿用原设置。初始 `⌥Tab` 返回上一个桌面工作区，示例配置则前后轮换。仅轮换在用桌面时，请用内置 CLI 的 `list-workspaces --monitor all --empty no`，反向筛选用 `--empty yes`。
 

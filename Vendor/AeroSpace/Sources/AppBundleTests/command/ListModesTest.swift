@@ -21,6 +21,7 @@ struct ListModesTest {
 
     @MainActor
     @Test func testListModesOutput() async {
+        activeMode = mainModeId // WorkspaceMenu: the test before may have ended in another mode
         config.modes = [
             "main": Mode(bindings: [:]),
             "service": Mode(bindings: [:]),

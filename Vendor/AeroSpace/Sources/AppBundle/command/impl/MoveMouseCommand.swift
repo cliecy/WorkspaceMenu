@@ -39,19 +39,13 @@ struct MoveMouseCommand: Command {
     }
 }
 
-private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
-    let event = CGEvent(
-        mouseEventSource: nil,
-        mouseType: CGEventType.mouseMoved,
-        mouseCursorPosition: point.asCGPoint,
-        mouseButton: CGMouseButton.left,
-    )
-    switch event {
-        case nil: return .fail(io.err("Failed to move mouse"))
-        case let event?:
-            event.post(tap: CGEventTapLocation.cghidEventTap)
-            return .succ
-    }
+@MainActor private func moveMouse(_ io: CmdIo, _ point: Point) -> BinaryExitCode {
+    // WorkspaceMenu: the host is told, and tests replace what moves the pointer
+    workspaceMenuPointerMoved?(point.asCGPoint)
+    guard workspaceMenuMovePointer(point.asCGPoint) else { return .fail(io.err("Failed to move mouse")) }
+    // The window there was put there, as when the pointer stays and the windows move: the next small movement doesn't give it the focus
+    pointerIsOverSomethingNew(at: point)
+    return .succ
 }
 
 @MainActor
@@ -67,25 +61,13 @@ private func windowSubjectRectOrReportError(_ target: LiveFocus, _ io: CmdIo) as
     return rect
 }
 
-/// Both window centering commands can run from focus callbacks before layoutWorkspaces.
-/// Never use a parked AX origin, even when an AX read suspends across a workspace switch.
+/// WorkspaceMenu: where the window is going to be, and of that the part in view. `on-focus-changed` runs before the pass that works
+/// out the places, so what the last pass noted can be the place of another window by now, or on another display.
 @MainActor
 func mouseTargetRect(_ window: Window) async -> Rect? {
+    let driver = SwitchDriver.shared
+    if let place = placeInStrip(window, size: { driver.sizeTaken(by: window, of: $0) }) { return place }
+    if let place = driver.placeToBe(of: window) { return place }
     if !window.isFloating, let tile = window.lastAppliedLayoutPhysicalRect { return tile }
-    if window.isHiddenInCorner {
-        guard window.isFloating else { return nil }
-        if window.lastFloatingSize == nil {
-            let size = try? await window.getAxSize(.nonCancellable)
-            if window.isHiddenInCorner, window.isFloating, window.lastFloatingSize == nil {
-                window.lastFloatingSize = size
-            }
-        }
-        if window.isHiddenInCorner {
-            guard window.isFloating, let position = window.hiddenProportionalPosition,
-                  let size = window.lastFloatingSize, let workspace = window.nodeWorkspace else { return nil }
-            return workspace.workspaceMonitorInfo.rect.restoredFrame(position: position, size: size)
-        }
-    }
-    guard let live = try? await window.getAxRect(.nonCancellable), !window.isHiddenInCorner else { return nil }
-    return window.cornerSafeRect(live)
+    return try? await window.getAxRect(.nonCancellable) // Never a parked place, see there
 }

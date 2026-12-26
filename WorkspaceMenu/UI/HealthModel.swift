@@ -11,8 +11,10 @@ enum HealthStatus: Equatable {
 
 /// The one action a health row offers. The app model maps each to an AppAction.
 enum HealthFix: Equatable {
-    case openAccessibility, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
-    case openDisplays, openGuide, openGeneral, openShortcuts
+    case openAccessibility, restart, reconnect, resume, createConfig, revealConfigs([URL]), openConfig, loadConfigChanges
+    case openDisplays, openGuide, openGeneral, openShortcuts, openInputMonitoring
+    /// Quits, and starts the app once more only to bring windows back (StuckWindows).
+    case bringWindowsBack
 }
 
 struct HealthCheck: Identifiable, Equatable {
@@ -42,6 +44,12 @@ struct HealthContext {
 
     var integrated: Bool
     var accessibility: Bool
+    /// Why not, while `accessibility` is false. `.replaced` counts either way: apps can refuse WorkspaceMenu then.
+    var accessProblem = AccessProblem.notAllowed
+    /// macOS has said no for a while, which can be an old answer.
+    var offersRestart = false
+    /// Apps that macOS keeps from WorkspaceMenu although it has the permission.
+    var refusedApps: [String] = []
     var engine: Engine
     var config: ConfigService.State
     var configChangedOutside: Bool
@@ -52,6 +60,15 @@ struct HealthContext {
     var fullscreenCount = 0
     var autoUpdates = true
     var mouseBindings: MouseButtonBindings = .workspaces
+    /// The same in words.
+    var mouseSummary = ""
+    /// Nil while the trackpad gestures are off.
+    var trackpad: String?
+    /// The same in words, nil if no gesture does anything.
+    var trackpadSummary: String?
+    var trackpadActive = false
+    /// macOS doesn't let WorkspaceMenu listen.
+    var trackpadRefused = false
     var unified = false
 }
 
@@ -119,11 +136,17 @@ final class HealthModel: ObservableObject {
         } else if context.accessibility {
             rows.append(HealthCheck(id: "accessibility", status: .ok, title: accessibility, detail: tr("Allowed", "已允许")))
         } else {
-            rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility,
-                                    detail: tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。"),
-                                    fix: .openAccessibility,
-                                    fixTitle: L.openAccessibilitySettings))
+            let isStuck = context.offersRestart && context.accessProblem != .replaced
+            var detail = context.accessProblem == .notAllowed
+                ? tr("Not allowed. WorkspaceMenu can't move windows.", "未允许，WorkspaceMenu 无法移动窗口。") : L.accessSentence(context.accessProblem)
+            if isStuck {
+                detail += tr(" If System Settings shows that it is allowed, restart WorkspaceMenu.", "如果系统设置里显示已经允许，请重新启动 WorkspaceMenu。")
+            }
+            let fix = Self.accessFix(context)
+            rows.append(HealthCheck(id: "accessibility", status: .error, title: accessibility, detail: detail, fix: fix.fix, fixTitle: fix.title,
+                                    link: isStuck ? .restart : nil, linkTitle: GuidedPermission.restartButton))
         }
+        if let refused = Self.refusedCheck(context) { rows.append(refused) }
 
         let engine = tr("Tiling engine", "平铺引擎")
         switch context.engine {
@@ -136,8 +159,10 @@ final class HealthModel: ObservableObject {
         case .connecting:
             rows.append(HealthCheck(id: "engine", status: .idle, title: engine, detail: tr("Connecting…", "正在连接…")))
         case .problem(let sentence):
+            // Without the permission nothing can bring them back
             rows.append(HealthCheck(id: "engine", status: .error, title: engine, detail: sentence, fix: .reconnect,
-                                    fixTitle: tr("Reconnect", "重新连接")))
+                                    fixTitle: tr("Reconnect", "重新连接"), link: context.integrated && context.accessibility ? .bringWindowsBack : nil,
+                                    linkTitle: tr("Quit and bring back lost windows", "退出并找回看不见的窗口")))
         }
 
         rows.append(configCheck(context))
@@ -169,7 +194,28 @@ final class HealthModel: ObservableObject {
         }
 
         rows.append(Self.mouseCheck(context))
+        rows.append(Self.trackpadCheck(context))
         return rows
+    }
+
+    nonisolated private static func accessFix(_ context: HealthContext) -> (fix: HealthFix, title: String) {
+        context.accessProblem == .replaced ? (.restart, GuidedPermission.restartButton) : (.openAccessibility, L.openAccessibilitySettings)
+    }
+
+    /// Only while an app refuses. macOS keeps newly opened apps from a WorkspaceMenu whose files were replaced, for
+    /// example by an update, until it restarts. Otherwise there is nothing the user has to do.
+    nonisolated static func refusedCheck(_ context: HealthContext) -> HealthCheck? {
+        guard context.integrated, context.accessibility, !context.refusedApps.isEmpty else { return nil }
+        let title = tr("Apps that can't be moved", "无法移动的 App")
+        let apps = L.names(context.refusedApps)
+        guard context.accessProblem == .replaced else {
+            return HealthCheck(id: "refused", status: .info, title: title,
+                               detail: tr("macOS keeps the windows of \(apps) from WorkspaceMenu.", "macOS 不让 WorkspaceMenu 控制 \(apps) 的窗口。"))
+        }
+        return HealthCheck(id: "refused", status: .warn, title: title,
+                           detail: tr("WorkspaceMenu was updated while it was running. Until it restarts, macOS keeps the windows of \(apps) from it.",
+                                      "WorkspaceMenu 在运行时被更新了。重新启动之前，macOS 不让它控制 \(apps) 的窗口。"),
+                           fix: .restart, fixTitle: GuidedPermission.restartButton)
     }
 
     nonisolated static func mouseCheck(_ context: HealthContext) -> HealthCheck {
@@ -202,10 +248,11 @@ final class HealthModel: ObservableObject {
                     id: "mouse",
                     status: context.integrated ? .idle : .warn,
                     title: title,
-                    detail: tr("Needs \(L.permission) permission to listen for mouse side buttons.",
-                               "需要\(L.permission)权限才能监听鼠标侧键。"),
-                    fix: .openAccessibility,
-                    fixTitle: L.openAccessibilitySettings
+                    detail: context.accessProblem == .notAllowed
+                        ? tr("Needs \(L.permission) permission to listen for mouse side buttons.", "需要\(L.permission)权限才能监听鼠标侧键。")
+                        : L.accessSentence(context.accessProblem),
+                    fix: accessFix(context).fix,
+                    fixTitle: accessFix(context).title
                 )
             }
             if context.engine != .running {
@@ -236,8 +283,7 @@ final class HealthModel: ObservableObject {
                 tr("Forward cycles \(targets). Back stays normal. Hold ⌘ to pass through.",
                    "前进键循环切换\(targets)，后退键保持默认。按住 ⌘ 透传。")
             default:
-                tr("\(context.mouseBindings.summary(unified: context.unified)). Hold ⌘ to pass through.",
-                   "\(context.mouseBindings.summary(unified: context.unified))。按住 ⌘ 透传。")
+                tr("\(context.mouseSummary). Hold ⌘ to pass through.", "\(context.mouseSummary)。按住 ⌘ 透传。")
             }
             return HealthCheck(
                 id: "mouse",
@@ -248,6 +294,23 @@ final class HealthModel: ObservableObject {
                 fixTitle: tr("Settings…", "设置…")
             )
         }
+    }
+
+    nonisolated static func trackpadCheck(_ context: HealthContext) -> HealthCheck {
+        func row(_ status: HealthStatus, _ detail: String, _ fix: HealthFix = .openShortcuts, _ fixTitle: String = tr("Settings…", "设置…")) -> HealthCheck {
+            HealthCheck(id: "trackpad", status: status, title: tr("Trackpad gestures", "触控板手势"), detail: detail, fix: fix, fixTitle: fixTitle)
+        }
+        guard context.trackpad != nil, let summary = context.trackpadSummary else { return row(.idle, tr("Off", "已关闭")) }
+        if !context.accessibility {
+            return row(context.integrated ? .idle : .warn,
+                       context.accessProblem == .notAllowed ? tr("Needs \(L.permission) permission to notice gestures.", "需要\(L.permission)权限才能识别手势。")
+                           : L.accessSentence(context.accessProblem), accessFix(context).fix, accessFix(context).title)
+        }
+        if context.trackpadRefused { return row(.warn, TrackpadCard.refused, .openInputMonitoring, TrackpadCard.listeningTitle) }
+        if context.engine != .running {
+            return row(.idle, tr("Paused: gestures do nothing while tiling is paused or offline.", "已暂停：平铺暂停或未连接时，手势不起作用。"))
+        }
+        return context.trackpadActive ? row(.ok, summary) : row(.info, tr("Starting…", "正在启动…"))
     }
 
     private func configCheck(_ context: HealthContext) -> HealthCheck {
@@ -296,12 +359,13 @@ final class HealthModel: ObservableObject {
         }
         let engine = context.integrated ? "integrated" : "companion"
         let mouse = context.mouseSideButtons == .custom
-            ? MouseButton.allCases.map { "\($0.rawValue)=\(context.mouseBindings[$0].rawValue)" }.joined(separator: " ")
+            ? context.mouseBindings.report
             : context.mouseSideButtons.rawValue
+        let reason = context.accessProblem == .chosenApps ? " (chosen apps only)" : context.accessProblem == .replaced ? " (app replaced on disk)" : ""
         var lines = [
             "WorkspaceMenu \(version) (build \(build))",
             "macOS \(macOS) | \(architecture)",
-            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)",
+            "Engine: \(engine) | connection: \(connection) | accessibility: \(context.accessibility)\(reason)",
             "Mouse: \(mouse) | tap active: \(context.mouseButtonsActive)",
             "Fullscreen windows: \(context.fullscreenCount)",
             "Auto-check updates: \(context.autoUpdates)",
@@ -311,12 +375,13 @@ final class HealthModel: ObservableObject {
             "Config: \(config) | changed outside: \(context.configChangedOutside)",
             "Displays: \(displays.count) (AppKit points)",
         ]
+        if let trackpad = context.trackpad { lines.append("Trackpad: \(trackpad)") }
         if let keep = settings.newWorkspaceKeepLayout {
             // Counts only: workspace names can be personal.
             let stored = settings.workspaces.values.compactMap(\.keepLayout)
             let free = settings.newWorkspaceLayout == WindowModeSettings.freeLayout
             lines.append("Keep layout: \(stored.filter { $0 }.count) on, \(stored.filter { !$0 }.count) off"
-                         + " | new workspaces: \(keep ? "on" : "off")\(free ? ", free tiling" : "")"
+                         + " | new workspaces: \(keep ? "on" : "off")\(settings.newWorkspaceChoice == WindowModeSettings.scrollingLayout ? ", scrolling" : free ? ", free tiling" : "")"
                          + " | restore available: \(settings.canRestore)")
         }
         for (index, frame) in displays.enumerated() {
@@ -327,9 +392,12 @@ final class HealthModel: ObservableObject {
             let id = check.id.hasPrefix("arrangement.") ? "arrangement" : check.id
             let summary: String
             switch id {
-            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted")
+            case "accessibility": summary = "Accessibility permission: " + (context.accessibility ? "granted" : "not granted") + reason
+            // How many, not which: the names of someone's apps can be personal.
+            case "refused": summary = "Apps that refuse: \(context.refusedApps.count)"
             case "engine": summary = "Tiling engine: \(engine), \(connection)"
             case "mouse": summary = "Mouse side buttons: \(mouse), tap active: \(context.mouseButtonsActive)"
+            case "trackpad": summary = "Trackpad gestures: \(context.trackpad ?? "off"), tap active: \(context.trackpadActive), refused: \(context.trackpadRefused)"
             case "config": summary = "Config file: \(config)" + (context.configChangedOutside ? " (external changes)" : "")
             case "arrangement": summary = "Display arrangement: " + (check.status.isIssue ? "check display corners" : "clear")
             case "stageManager":

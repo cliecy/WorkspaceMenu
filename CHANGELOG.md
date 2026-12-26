@@ -6,6 +6,91 @@
 
 ### Unreleased
 
+### v3.0.0
+
+3.0 rebuilds how windows are switched, moved and brought back, and adds a scrolling layout and trackpad gestures. It needs **macOS 15.4 or later and a Mac with Apple silicon**; on macOS 14 or an Intel Mac, stay on 2.x, which keeps getting fixes.
+
+#### New
+
+- **Switching workspaces with Slide, Soft or Instant.** The new windows come first, the one you type in gets the keyboard, and only then do the old ones go, so a slow app no longer holds up the others. Press several shortcuts quickly and the last one wins. Choose the style under Settings → General → Switching workspaces; Slide takes pictures of your windows, only in memory, so it needs Screen Recording and macOS shows its dot by the clock. If you allowed Screen Recording, Soft uses pictures too, but only in Scrolling: of the row you see, and of what else that display shows while your fingers move it.
+- **Scrolling, a new layout.** Windows line up in one long row and scroll sideways instead of getting narrower. Your shortcuts work along the row, and the panel says how many windows are out of view. Choose it in the panel or in Settings → Layouts, with Keep layout on.
+- **Mouse buttons can do everything a shortcut can.** Give any button of your mouse, also with ⌃, ⌥ or ⇧ held, any action, any key of your `aerospace.toml` or any other keys such as ⌘C. With Hold and move, a button does four more things: hold it and move the mouse left, down, up or right.
+- **Trackpad gestures.** Swipe or tap with three or four fingers and give each gesture any action. In the Scrolling layout the row follows your fingers. If Screen Recording is allowed, it does so as pictures, and its windows move once, after you let go. Without the permission, or with Instant, the windows move themselves. Off until you choose it under Settings → Shortcuts → Trackpad.
+- **Direction keys that go over displays.** The key goes to the nearest display the window faces, and the opposite key right after goes back. `swap` can go to the next display too, and with Keep layout off, the move keys take floating windows there. A new installation has this from the start; in your own `aerospace.toml`, add `--boundaries all-monitors-outer-frame` to the keys.
+- **Everything is back after a restart, an update or a crash.** Windows are in their workspaces in the same order and sizes, every display shows what it showed, and the focused window has the focus. A display you plug in again gets its workspaces back, and a window that returns from full screen or the Dock its old place. If WorkspaceMenu no longer starts, `open -n -a WorkspaceMenu --args --bring-windows-back` in Terminal brings back the windows it had hidden.
+
+#### Upgrading from 2.x
+
+These are different without you choosing them:
+
+- **Workspaces change under a soft blur.** To have it as before, choose **Instant** under Settings → General → Switching workspaces.
+- **The pointer stays where it is when you switch workspaces.** This matters only if your configuration has `move-mouse` in `on-focus-changed`: it still moves the pointer between windows and to another display. Settings → General can turn this off.
+- **Closing, minimizing or hiding a window keeps you where you are.** macOS then often brings another app to the front, and that no longer takes you to its workspace. An app you choose yourself, with ⌘Tab or in the Dock, is followed as before.
+- **Your `aerospace.toml` isn't changed.** The keys of the new starter configuration, such as ⌃⌥H/J/K/L to join windows, are only in new installations. Your mouse buttons do what they did.
+- **Going back to 2.1.3** is safe: quit 3.0, then install the 2.1.3 ZIP. It reads your settings and puts the windows back into their workspaces, though not in their order and sizes. A workspace with Scrolling has the layout from before it, mouse buttons with one of the new actions click normally, and gestures and the switching style are ignored. If you gave a key in your `aerospace.toml` a command that is new in 3.0, take it out first.
+
+#### Fixed
+
+*Closing and tabs*
+
+- `close` closes the window that is in front when you press the key, no longer the one behind it, and on a window with tabs one tab. "Known in 3.0.0" says what is left. If that can't be closed, or WorkspaceMenu can't tell which window has the keyboard, nothing is.
+- `close --quit-if-last-window` no longer quits an app that has other tabs or hidden windows.
+- When an app asks "Save?", the question keeps the keyboard, and a second `close` closes nothing meanwhile.
+- A tab that changes during a switch, a move or a change of displays keeps its place, and leaves no empty tile.
+- Two windows get their old sizes back after a third one opened and closed.
+
+*Keyboard and focus*
+
+- Shortcuts, mouse buttons, gestures and commands from a script run in the order in which they come, also with a slow app in front.
+- After you close, minimize or quit the last window of a workspace, no hidden window gets what you type.
+- After `close`, the window you used before gets the keyboard, also in apps that keep hidden windows.
+- With `focus-follows-mouse`, a small movement of the pointer no longer ends a full screen, and a floating window behind another one no longer comes to the front.
+
+*Full screen, the Dock and hidden apps*
+
+- Hiding an app with ⌘H no longer shows another workspace on any display.
+- A window in full screen or in the Dock no longer jumps into the layout when its app is slow or the screen is locked.
+- After a window comes out of the Dock, shortcuts act on it.
+- From a window in full screen, `workspace-back-and-forth` goes to the last desktop you used.
+- Full screen (⌥F) can be undone for windows with a fixed size.
+
+*Displays*
+
+- `focus-monitor` goes to the window in full screen there, not to one hidden behind it, and otherwise to the one you used last.
+- A window you drag quickly to another display stays there and keeps the focus.
+- A tile that you move a little and let go no longer jumps to another display when you click elsewhere right after.
+- Floating windows stay where you put them when the Dock moves or when they lie across two displays.
+
+*Slow apps*
+
+- The edge of a window stays where you let it go, also when the app is slow.
+- An app that hung for a while puts its windows in their place as soon as it answers again.
+- A window that a slow app opens right after a switch keeps the keyboard, and a new window or dialog stays on the workspace where it came up when you go on to another one.
+- After a crash or an update, slow apps no longer hold up the others, and an app that always opens on another workspace no longer brings that workspace to the front.
+- Windows hardly ever slide into or out of view any more while an assistive program is on, and after a crash the next start puts back what VoiceOver needs.
+- Tiled windows no longer get narrower or lower than 100 points while there is room for it.
+
+*Pause, lock and permission*
+
+- After Pause, Quit or an unlock, no window stays in a corner or on the wrong workspace, and quitting leaves tiled windows where they are.
+- If macOS stops letting WorkspaceMenu move windows, tiling pauses, shortcuts say why, and it goes on where it was once you allow it again. On macOS 27.3 it says when it is allowed for chosen apps only.
+- A restart is offered only where a restart helps, and Settings → Health names the apps that macOS keeps from WorkspaceMenu.
+
+*Settings and messages*
+
+- With `[key-mapping]` (Dvorak, Colemak or your own names), every shortcut is shown and recorded with the right keys (#85).
+- Settings → General and the first setup have the switch for the macOS click on the wallpaper that moves all windows aside (#90).
+- Settings → Menu bar says on which display the menu bar has no room for all your workspaces (#25).
+- While you drag in the panel, a dashed outline and a line of text say where it will go (#40). On the Workspaces page, displays keep their places when the details open (#43).
+- Long messages are no longer cut off and stay for six seconds, and they name the permission as your macOS does.
+
+#### Known in 3.0.0
+
+Two faults are known. 3.0.1 will repair them.
+
+- Press ⌘W on the last window of a workspace and then Tab with ⌘ still held, and the app you chose is taken back: the empty workspace stays, and nothing has the keyboard. Choose the app once more. The same can happen if you let go of ⌘ but press ⌘Tab at once.
+- If you leave a window that stays on top of all others (a note, a player) with ⌘Tab and press the `close` shortcut within a moment, the window on top can close instead of the one you went to. With slow apps, a `close` pressed right after going to another window can reach the wrong one too. Wait until the new window is in front.
+
 ### v2.1.3
 
 Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.3.
@@ -185,6 +270,91 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+### v3.0.0
+
+3.0 重写了窗口的切换、移动和恢复，并新增卷轴布局和触控板手势。它需要 **macOS 15.4 或更高版本，以及 Apple 芯片的 Mac**；macOS 14 或 Intel Mac 请继续用 2.x，它会继续得到修复。
+
+#### 新功能
+
+- **切换工作区有三种方式：滑动、柔和、无动画。** 先显示新工作区的窗口，把键盘交给你要用的那个，之后才收起旧窗口，所以反应慢的应用不再拖慢其他窗口。连续快速按快捷键时，以最后一次为准。在“设置 → 通用 → 切换工作区时”里选择；滑动会给你的窗口拍画面，只留在内存里，所以需要“录屏”权限，macOS 会在时钟旁显示小圆点。如果你允许了“录屏”，柔和也会用到画面，但只在卷轴布局里：眼前这一排的窗口，以及手指移动它时那块屏幕上看得见的其他窗口。
+- **新布局：卷轴。** 窗口排成一长条，横向滚动，不会越挤越窄。平时的快捷键沿着长条起作用，面板会写出还有几个窗口没露出来。保持布局打开时，在面板或“设置 → 布局”里选择。
+- **快捷键能做的，鼠标按键都能做。** 鼠标上的每个键，也可以配合 ⌃、⌥ 或 ⇧，都能指定任意操作、`aerospace.toml` 里的任意按键，或 ⌘C 这样的其他按键。打开“按住并移动”，一个键就多出四个操作：按住它，把鼠标往左、下、上、右移。
+- **触控板手势。** 用三指或四指轻扫、轻点，每个手势都能指定任意操作。在卷轴布局里，整排窗口跟着手指走。允许“录屏”后，移动的是画面，松手后窗口才一次移到位；没有权限或选了“无动画”时，移动的是窗口本身。默认关闭，在“设置 → 快捷键 → 触控板”里打开。
+- **方向键可以跨显示器。** 方向键去窗口正对着的最近一块显示器，紧接着按反方向的键就会回去。`swap` 也能与相邻显示器上的窗口交换；保持布局关闭时，移动键能把浮动窗口移过去。新安装一开始就是这样；已有的 `aerospace.toml` 需要给这些键加上 `--boundaries all-monitors-outer-frame`。
+- **重启、更新或崩溃后，一切照旧。** 窗口回到原来的工作区，顺序和大小不变，每台显示器显示原来的工作区，焦点也在原来的窗口。重新接上的显示器会拿回它的工作区，从全屏或程序坞回来的窗口会回到原位。如果 WorkspaceMenu 再也打不开，在“终端”运行 `open -n -a WorkspaceMenu --args --bring-windows-back`，就能找回它收起的窗口。
+
+#### 从 2.x 升级
+
+下面这些不用你选择就会不同：
+
+- **切换工作区时有柔和的模糊。** 想和以前一样，在“设置 → 通用 → 切换工作区时”里选**无动画**。
+- **切换工作区时，鼠标留在原处。** 只有配置的 `on-focus-changed` 里写了 `move-mouse` 时才有区别：在窗口之间移动焦点或换到另一台显示器时，鼠标仍会跟过去。可以在“设置 → 通用”里改回来。
+- **关闭、最小化或隐藏窗口后，你留在原来的工作区。** 这时 macOS 常会把别的应用带到前面，现在不会再因此切到它的工作区。你自己用 ⌘Tab 或程序坞选的应用，仍会像以前一样跟过去。
+- **你的 `aerospace.toml` 不会改动。** 新初始配置里的按键（例如合并窗口的 ⌃⌥H/J/K/L）只有新安装才有。鼠标按键的作用也和以前一样。
+- **可以放心退回 2.1.3**：先退出 3.0，再安装 2.1.3 的 ZIP。它能读取你的设置，并把窗口放回原来的工作区，但不恢复顺序和大小。用卷轴的工作区会变回之前的布局，指定了新操作的鼠标按键变回普通点击，手势和切换方式会被忽略。如果你在 `aerospace.toml` 里用了 3.0 才有的命令，请先删掉。
+
+#### 修复
+
+*关闭窗口与标签页*
+
+- `close` 关闭你按键时最前面的窗口，不再关掉它后面的；有标签页时只关一个标签页。还没解决的情况见“3.0.0 的已知问题”。它关不掉，或者看不出键盘在哪个窗口时，什么都不关。
+- 应用还有其他标签页或隐藏的窗口时，`close --quit-if-last-window` 不再退出它。
+- 应用询问是否保存时，键盘留在这个询问上，这期间再按 `close` 不会关闭任何窗口。
+- 在切换、移动窗口或显示器变化时换了标签页，它仍留在原位，不会空出一块。
+- 第三个窗口打开又关闭后，原来的两个窗口恢复原来的大小。
+
+*键盘与焦点*
+
+- 快捷键、鼠标按键、手势和脚本发来的命令按先后顺序执行，前台应用反应慢时也一样。
+- 关闭、最小化或退出工作区里的最后一个窗口后，你打的字不会再进到隐藏的窗口里。
+- `close` 之后，键盘回到你之前用的窗口，应用还有隐藏的窗口时也一样。
+- 开启 `focus-follows-mouse` 时，稍微移动鼠标不再让窗口退出全屏，被挡住的浮动窗口也不会再自己跑到前面。
+
+*全屏、程序坞与隐藏的应用*
+
+- 用 ⌘H 隐藏应用后，任何显示器都不会再跳到别的工作区。
+- 应用反应慢或屏幕锁定时，全屏或在程序坞里的窗口不再跳进布局。
+- 窗口从程序坞出来后，快捷键就对它起作用。
+- 在全屏窗口中使用 `workspace-back-and-forth`，会回到你上次使用的桌面。
+- 大小固定的窗口按 ⌥F 最大化后可以还原。
+
+*显示器*
+
+- `focus-monitor` 会切到那块显示器上的全屏窗口，不再切到它后面看不见的窗口；没有全屏窗口时，切到你最后使用的那个。
+- 快速拖到另一台显示器的窗口会留在那里，焦点也不变。
+- 轻轻挪动平铺窗口后松手、随即点击别处时，窗口不再跳到另一台显示器。
+- 程序坞移动，或浮动窗口横跨两台显示器时，窗口留在你放的位置。
+
+*反应慢的应用*
+
+- 拖动窗口边缘后松手，边缘会停在松手的位置，应用反应慢时也一样。
+- 卡住一阵的应用恢复响应后，窗口马上回到该在的位置。
+- 切换后，慢应用刚打开的窗口不会再丢掉键盘；它打开新窗口或对话框后，即使你马上切到别的工作区，窗口也会留在原来的工作区。
+- 崩溃或更新后，反应慢的应用不再拖慢其他应用；设为“总是在某个工作区打开”的应用，也不会再把那个工作区带到最前面。
+- 开着辅助类程序时，窗口几乎不再滑进滑出；崩溃后，下次启动会恢复旁白（VoiceOver）需要的设置。
+- 只要还有空间，平铺窗口的宽和高不会小于 100 点。
+
+*暂停、锁屏与权限*
+
+- 暂停、退出或解锁后，不会再有窗口留在屏幕角落或跑到别的工作区；退出时，平铺窗口留在原位。
+- macOS 不再允许 WorkspaceMenu 移动窗口时，平铺会暂停，快捷键会说明原因，重新允许后接着原来的状态继续。在 macOS 27.3 上，只允许了部分应用时也会提醒。
+- 只有重新打开才有用时，才会建议重新打开。“设置 → 状态检查”会列出 macOS 不让 WorkspaceMenu 控制的应用。
+
+*设置与提示*
+
+- 配置里有 `[key-mapping]`（Dvorak、Colemak 或自定义名称）时，快捷键的显示和录制都用正确的按键（#85）。
+- “设置 → 通用”和首次设置里可以关掉 macOS 点击墙纸时移开所有窗口的功能（#90）。
+- “设置 → 菜单栏”会写明哪台显示器的菜单栏放不下你的全部工作区（#25）。
+- 在面板里拖动时，虚线框和一行字会说明将放到哪里（#40）。在“工作区”页打开详情时，显示器不再移位（#43）。
+- 较长的提示不再被截断，会显示六秒，权限的名称也与你的 macOS 一致。
+
+#### 3.0.0 的已知问题
+
+已知有两个问题，会在 3.0.1 里修复。
+
+- 用 ⌘W 关闭工作区里的最后一个窗口后，如果按着 ⌘ 不放，接着按 Tab 选别的应用，刚选的应用会又被收走，留下空的工作区，键盘也不在任何窗口上。再选一次那个应用即可。松开过 ⌘ 但马上按 ⌘Tab 时，也可能这样。
+- 用 ⌘Tab 离开一个总在最前面的窗口（便笺、播放器等）后，如果立刻按 `close` 的快捷键，关掉的可能是那个窗口，而不是你刚切过去的。应用反应慢时，刚切到另一个窗口就按 `close`，也可能关错。请等新窗口到了最前面再按。
 
 ### v2.1.3
 

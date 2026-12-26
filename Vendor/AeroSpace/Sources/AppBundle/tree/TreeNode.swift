@@ -7,7 +7,7 @@ open class TreeNode: Equatable, AeroAny {
     fileprivate final weak var _parent: NonLeafTreeNodeObject? = nil
     final var parent: NonLeafTreeNodeObject? { _parent }
     private var adaptiveWeight: CGFloat
-    let _mruChildren: MruStack<TreeNode> = MruStack()
+    let _mruChildren: MruStack<TreeNode> = MruStack() // WorkspaceMenu: only decides among workspaces, see `childrenByUse`
     // Usages:
     // - resize with mouse
     // - makeFloatingWindowsSeenAsTiling in focus command
@@ -95,11 +95,8 @@ open class TreeNode: Equatable, AeroAny {
         newParent._children.insert(self, at: index != INDEX_BIND_LAST ? index : newParent._children.count)
         _parent = newParent
         unboundStack = []
-        // todo consider disabling automatic mru propogation
-        // 1. "floating windows" in FocusCommand break the MRU because of that :(
-        // 2. Misbehaved apps that abuse real window as popups https://github.com/nikitabobko/AeroSpace/issues/106 (the
-        //    last appeared window, is not necessarily the one that has the focus)
-        markAsMostRecentChild()
+        // WorkspaceMenu: upstream counts this as a use, and then has to put the order right in many places
+        newParent._mruChildren.pushOrRaise(self)
         return result
     }
 
@@ -114,16 +111,32 @@ open class TreeNode: Equatable, AeroAny {
         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
     }
 
-    func markAsMostRecentChild() {
-        guard let _parent else { return }
-        _parent._mruChildren.pushOrRaise(self)
-        _parent.markAsMostRecentChild()
+    /// WorkspaceMenu: the window, or the one used last in here, is used now.
+    @MainActor func markAsMostRecentChild() {
+        mostRecentWindowRecursive?.usedAt = Window.nextUse()
+        raise()
     }
 
-    var mostRecentChild: TreeNode? { _mruChildren.mostRecent ?? children.last }
+    private func raise() {
+        guard let _parent else { return }
+        _parent._mruChildren.pushOrRaise(self)
+        _parent.raise()
+    }
+
+    /// WorkspaceMenu: when a window in here was used last.
+    private var lastUse: Int { (self as? Window)?.usedAt ?? _children.lazy.map(\.lastUse).max() ?? .min }
+
+    /// WorkspaceMenu: the one used last comes first. What happens to a window in the tree is no use of it.
+    var childrenByUse: [TreeNode] {
+        let order = Array(_mruChildren)
+        if order.count < 2 || order[0] is Workspace { return order }
+        return order.map { ($0, $0.lastUse) }.enumerated().sorted { ($0.element.1, $1.offset) > ($1.element.1, $0.offset) }.map(\.element.0)
+    }
+
+    var mostRecentChild: TreeNode? { childrenByUse.first ?? children.last }
 
     var mostRecentInhabitedChild: TreeNode? {
-        _mruChildren.first { $0.tilingTreeNodeCasesOrDie().isInhabited } ?? inhabitedChildren.last
+        childrenByUse.first { $0.tilingTreeNodeCasesOrDie().isInhabited } ?? inhabitedChildren.last
     }
 
     var inhabitedChildren: [TreeNode] {

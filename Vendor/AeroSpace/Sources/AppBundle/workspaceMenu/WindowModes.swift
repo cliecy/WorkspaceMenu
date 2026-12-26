@@ -68,6 +68,7 @@ public enum WorkspaceMenuWindowMode: String, Sendable, CaseIterable {
 /// workspace sit in a screen corner and can't be arranged.
 @MainActor func noteWorkspaceMonitorShapes() {
     NativeTabs.shared.beforeModelChanges() // This runs in every model refresh, before any command
+    SavedPlaces.shared.beforeCommands()
     var changed: [String] = []
     for workspace in Workspace.all {
         guard let shape = workspace.nodeMonitorInfo?.autoRootOrientation else { continue }
@@ -218,12 +219,40 @@ enum NewWindowOrigin {
     knownOnDemandWindows[workspace]?.insert(new)
 }
 
+@MainActor func isDialog(_ id: OpaqueWindowId) -> Bool { dialogWindows.contains(id) }
+
+/// Why a window floats where others are tiled. Nil when it doesn't, or only because of its workspace.
+@MainActor func floatReason(_ id: OpaqueWindowId) -> SavedWindow.Float? {
+    dialogWindows.contains(id) ? .dialog : !pinnedWindows.contains(id) ? nil : handFloatedWindows.contains(id) ? .hand : .rule
+}
+
+/// Where a floating window was before `fullscreen` maximized it.
+@MainActor func frameBeforeMaximizing(_ id: OpaqueWindowId) -> CGRect? { floatingFullscreenRestoreFrames[id] }
+@MainActor func noteBeforeMaximizing(_ id: OpaqueWindowId, _ frame: CGRect) { floatingFullscreenRestoreFrames[id] = frame }
+/// It floats only because its workspace doesn't keep its layout, so it becomes a tile in one that does.
+@MainActor func isFloatedByMode(_ id: OpaqueWindowId) -> Bool { modeFloatedWindows.contains(id) && !pinnedWindows.contains(id) }
+
+@MainActor func becomesTile(_ id: OpaqueWindowId) { modeFloatedWindows.remove(id) }
+
+/// A window is back after a restart (SavedPlaces.swift), about to go to `workspace`. Nobody asked for anything just now,
+/// so nothing is announced, and its place counts more than what a rule or a guess made of it.
+@MainActor func restoreWindowFlags(_ id: OpaqueWindowId, _ reason: SavedWindow.Float?, before: CGRect?, in workspace: Workspace) {
+    func set(_ flags: inout Set<OpaqueWindowId>, _ value: Bool) { if value { flags.insert(id) } else { flags.remove(id) } }
+    set(&dialogWindows, reason == .dialog)
+    set(&pinnedWindows, reason == .hand || reason == .rule)
+    set(&handFloatedWindows, reason == .hand)
+    set(&modeFloatedWindows, reason == nil && workspace.floatsByMode)
+    floatingFullscreenRestoreFrames[id] = before
+    knownOnDemandWindows[workspace.name]?.insert(id) // Not a new window to arrange
+}
+
 /// Binds a window as floating without touching its frame, so its current geometry is kept.
 @MainActor func floatKeepingGeometry(_ window: Window, in workspace: Workspace, byMode: Bool) {
     if let rect = window.lastAppliedLayoutPhysicalRect {
         // Corner unhiding clamps with lastFloatingSize, so record the size the user currently sees.
         window.lastFloatingSize = CGSize(width: rect.width, height: rect.height)
     }
+    leavesStrip(window, in: workspace)
     window.bindAsFloatingWindow(to: workspace)
     if byMode { modeFloatedWindows.insert(window.windowId) }
 }
@@ -231,8 +260,10 @@ enum NewWindowOrigin {
 /// Keeps each workspace consistent with its mode. Runs at the start of every enabled layout pass,
 /// before any frame is applied, so windows moved between workspaces by any path follow the target mode.
 @MainActor func enforceWorkspaceWindowModes() async throws {
+    LeftPlaces.leaveHiddenApps()
     try await NativeTabs.shared.beforeLayout()
-    let alive = Set(MacWindow.allWindowsMap.keys)
+    try await SavedPlaces.shared.beforeLayout()
+    let alive = Set(Window.all.map(\.windowId))
     // Keep flags of windows that may come back from the closed-windows cache (lock screen, display sleep).
     let keep = { (id: OpaqueWindowId) in alive.contains(id) || isInClosedWindowsCache(id) }
     modeFloatedWindows = modeFloatedWindows.filter(keep)
@@ -247,7 +278,6 @@ enum NewWindowOrigin {
     for workspace in Workspace.all {
         if workspace.floatsByMode {
             let tiled = workspace.rootTilingContainer.allLeafWindowsRecursive
-            let mru = workspace.mostRecentWindowRecursive
             for window in tiled {
                 floatKeepingGeometry(window, in: workspace, byMode: true)
             }
@@ -256,8 +286,6 @@ enum NewWindowOrigin {
             {
                 modeFloatedWindows.insert(window.windowId)
             }
-            // Rebinding marks each window most recent. Keep the user's focus memory.
-            if !tiled.isEmpty { mru?.markAsMostRecentChild() }
             if workspace.windowMode == .onDemand {
                 // Keep tracking windows that temporarily leave the visible floating set (hidden in corner on
                 // workspace switch, macOS native fullscreen, or minimized) so returning to the workspace or
@@ -295,26 +323,20 @@ enum NewWindowOrigin {
             modeFloatedWindows.contains($0.windowId) && !pinnedWindows.contains($0.windowId) && $0.lifeStatus.isInhabited
         }
         if candidates.isEmpty { continue }
-        let mru = workspace.mostRecentWindowRecursive
         // Tile in reading order so the new tree resembles the floating arrangement.
         var ordered: [(window: Window, x: CGFloat, y: CGFloat, index: Int)] = []
         for (index, window) in candidates.enumerated() {
-            if let hidden = window.hiddenProportionalPosition {
-                // A hidden window sits in a screen corner. Use where it will reappear.
-                ordered.append((window, hidden.x, hidden.y, index))
-            } else {
-                let rect = try await window.getAxRect(.cancellable)
-                let monitor = workspace.workspaceMonitorInfo.rect
-                ordered.append((window, ((rect?.topLeftX ?? monitor.maxX) - monitor.topLeftX) / max(1, monitor.width),
-                                ((rect?.topLeftY ?? 0) - monitor.topLeftY) / max(1, monitor.height), index))
-            }
+            // Of a hidden window, where it will reappear
+            let rect = try await window.getAxRect(.cancellable)
+            let monitor = workspace.workspaceMonitorInfo.rect
+            ordered.append((window, ((rect?.topLeftX ?? monitor.maxX) - monitor.topLeftX) / max(1, monitor.width),
+                            ((rect?.topLeftY ?? 0) - monitor.topLeftY) / max(1, monitor.height), index))
         }
         ordered.sort { ($0.x, $0.y, $0.index) < ($1.x, $1.y, $1.index) }
         // A workspace that keeps a layout: each window goes to the slot nearest to where it floats.
         if workspace.rootTilingContainer.allLeafWindowsRecursive.isEmpty {
             seedSlotOrderFromFloating(workspace, ordered.map { ($0.window.windowId, $0.x, $0.y) })
         }
-        var changed = false
         for (window, _, _, _) in ordered {
             // A suspension point above may have moved the window. Recheck before changing the tree.
             // A skipped window keeps its flag, so the next pass handles it wherever it now lives.
@@ -323,9 +345,7 @@ enum NewWindowOrigin {
             else { continue }
             modeFloatedWindows.remove(window.windowId)
             _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
-            changed = true
         }
-        if changed, let mru, mru.nodeWorkspace == workspace { mru.markAsMostRecentChild() }
     }
 }
 
@@ -336,6 +356,11 @@ enum NewWindowOrigin {
     if workspaceMenuSetRootLayout(layout, workspace: workspace.name) {
         appliedTilingLayouts[workspace.name] = (WeakTilingContainer(value: root), layout)
     }
+}
+
+/// The root layout from before a restart is back. It may be the preferred one, or what the user made of it since.
+@MainActor func noteTilingLayoutKept(_ workspace: Workspace) {
+    if let layout = workspaceTilingLayouts[workspace.name] { noteTilingLayoutApplied(workspace, layout) }
 }
 
 /// Records that a preferred tiling layout is in effect, for example after the host applied it.
@@ -419,6 +444,16 @@ public enum WorkspaceMenuShowResult: Sendable, Equatable {
     case notAllowed
 }
 
+/// Does what `aerospace <arguments>` does, without a program that has to start and ask for it first. It has its place among the other orders
+/// from now on. `then` hears false if there was no switch.
+@MainActor public func workspaceMenuSwitch(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) {
+    guard workspaceMenuEngineReady || isUnitTest, RunSessionGuard.isServerEnabled != nil, let command = parseCommand(arguments).cmdOrNil else { return then(false) }
+    OrderPlace.run {
+        guard let token: RunSessionGuard = .isServerEnabled else { return then(false) } // Paused since
+        then((try? await runSocketCommand(command, token) { () throws in await command.run(.defaultEnv, .emptyStdin).exitCode.rawValue == 0 }) ?? false)
+    }
+}
+
 /// Shows a workspace on the display it belongs to without moving focus, for the panel's "look, don't go".
 /// Calls the same `setVisibleWorkspace` that `summon-workspace` uses for the other display; focus, and so the
 /// on-focus-changed and on-focused-monitor-changed callbacks, are untouched. Run it inside `workspaceMenuSession`
@@ -492,7 +527,6 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
     }
     for window in workspace.floatingWindows {
         guard let frame = frames[window.windowId.rawId], !window.isHiddenInCorner else { continue }
-        window.clearCornerRestore()
         window.setAxFrame(Point(x: frame.minX, y: frame.minY), CGSize(width: frame.width, height: frame.height))
         window.lastFloatingSize = frame.size
         floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
@@ -500,6 +534,12 @@ public func workspaceMenuSetFrames(_ frames: [UInt64: CGRect], workspace name: S
     }
     return moved
 }
+
+/// Whether windows are on their way to a place the engine asked for.
+@MainActor public var workspaceMenuIsMovingWindows: Bool { SwitchDriver.shared.isMoving }
+
+/// Returns when they have come to rest. What an app made of its size is known then.
+@MainActor public func workspaceMenuWindowsAtRest() async { await SwitchDriver.shared.atRest() }
 
 /// Sets the root tiling layout, for example "v_accordion". Returns false for unknown names.
 @MainActor @discardableResult
@@ -587,7 +627,9 @@ public enum WorkspaceMenuFocusedWindowState: Sendable {
     }
     let app = window.app.name
     let bundleId = window.app.rawAppBundleId
-    let title = try? await window.getTitle(.cancellable)
+    // The panel wants to know this each time it opens, also when it opens to say that the permission is missing
+    var title: String?
+    if WindowPermission.shared.mayRefresh() { title = try? await window.getTitle(.cancellable) }
     return (state, app, bundleId, title)
 }
 
@@ -605,7 +647,7 @@ enum FloatingFullscreenOutcome: Equatable {
 }
 
 /// Apps with character-cell or aspect-ratio size increments can sit slightly smaller than target.
-private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
+func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
     abs(rect.topLeftX - expected.minX) <= 24
         && abs(rect.topLeftY - expected.minY) <= 24
         && abs(rect.width - expected.width) <= 48
@@ -631,7 +673,9 @@ private func approximatelyMatches(_ rect: Rect, _ expected: CGRect) -> Bool {
     let currentlyMaximized: Bool = if hasRestoreFrame {
         // If the user manually dragged or resized the window away, treat it as no longer maximized so
         // pressing fullscreen maximizes from its new spot rather than jumping back to a stale frame.
+        // A window that takes no such size is as large as it gets.
         currentRect.map { approximatelyMatches($0, targetFrame) } ?? true
+            || SwitchDriver.shared.askedWhereItRests(window).map { approximatelyMatches(Rect($0), targetFrame) } ?? false
     } else {
         // A window already filling the workspace (e.g. Maximize all, 1-window Columns, or top-edge snap)
         // is already maximized, so toggling fullscreen should un-maximize cleanly instead of looping no-op.
@@ -812,80 +856,4 @@ public struct WorkspaceMenuMaximizedWindow: Sendable, Equatable {
     window.lastFloatingSize = finalSize
     floatingFullscreenRestoreFrames.removeValue(forKey: window.windowId)
     return true
-}
-
-/// True 2D spatial focus across visible floating windows in a workspace (works cleanly in Grid,
-/// Main-and-stack, Rows, Columns, and Manual workspaces where 1D root projection fails for up/down).
-@MainActor func workspaceMenuSpatialFocusFloating(
-    workspace: Workspace,
-    focused: Window?,
-    direction: CardinalDirection,
-    wrapAroundWorkspace: Bool,
-) async -> Window? {
-    var items: [(window: Window, rect: Rect)] = []
-    for window in workspace.floatingWindows {
-        guard window.lifeStatus.isInhabited, !((window as? MacWindow)?.isHiddenInCorner ?? false) else { continue }
-        guard let rect = try? await window.getAxRect(.nonCancellable) else { continue }
-        items.append((window, rect))
-    }
-    guard !items.isEmpty else { return nil }
-    guard let focused, let current = items.first(where: { $0.window == focused }) else {
-        return items.first?.window
-    }
-
-    let origin = current.rect.center
-    var overlapping: [(window: Window, score: CGFloat)] = []
-    var anyInDirection: [(window: Window, score: CGFloat)] = []
-
-    for item in items where item.window != focused {
-        let center = item.rect.center
-        let primary: CGFloat
-        let cross: CGFloat
-        let perpOverlap: Bool
-        switch direction {
-            case .left:
-                primary = origin.x - center.x
-                cross = abs(center.y - origin.y)
-                perpOverlap = min(current.rect.maxY, item.rect.maxY) > max(current.rect.minY, item.rect.minY)
-            case .right:
-                primary = center.x - origin.x
-                cross = abs(center.y - origin.y)
-                perpOverlap = min(current.rect.maxY, item.rect.maxY) > max(current.rect.minY, item.rect.minY)
-            case .up:
-                primary = origin.y - center.y
-                cross = abs(center.x - origin.x)
-                perpOverlap = min(current.rect.maxX, item.rect.maxX) > max(current.rect.minX, item.rect.minX)
-            case .down:
-                primary = center.y - origin.y
-                cross = abs(center.x - origin.x)
-                perpOverlap = min(current.rect.maxX, item.rect.maxX) > max(current.rect.minX, item.rect.minX)
-        }
-        guard primary > 1 else { continue }
-        let score = primary + 2.5 * cross
-        anyInDirection.append((item.window, score))
-        if perpOverlap { overlapping.append((item.window, score)) }
-    }
-
-    if let best = (overlapping.isEmpty ? anyInDirection : overlapping).min(by: { $0.score < $1.score }) {
-        return best.window
-    }
-
-    // Co-located / stacked windows (e.g. Maximize all): cycle deterministically instead of deadlocking focus.
-    let colocated = items
-        .filter { hypot($0.rect.center.x - origin.x, $0.rect.center.y - origin.y) <= 8 }
-        .sorted { $0.window.windowId.rawId < $1.window.windowId.rawId }
-    if colocated.count > 1, let idx = colocated.firstIndex(where: { $0.window == focused }) {
-        let step = (direction == .right || direction == .down) ? 1 : -1
-        let nextIdx = (idx + step + colocated.count) % colocated.count
-        return colocated[nextIdx].window
-    }
-
-    guard wrapAroundWorkspace, items.count > 1 else { return nil }
-    let others = items.filter { $0.window != focused }
-    switch direction {
-        case .left: return others.max(by: { $0.rect.center.x < $1.rect.center.x })?.window
-        case .right: return others.min(by: { $0.rect.center.x < $1.rect.center.x })?.window
-        case .up: return others.max(by: { $0.rect.center.y < $1.rect.center.y })?.window
-        case .down: return others.min(by: { $0.rect.center.y < $1.rect.center.y })?.window
-    }
 }

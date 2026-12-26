@@ -29,7 +29,7 @@ struct FrozenContainer: Sendable {
                     illegalChildParentRelation(child: $0, parent: container)
             }
         }
-        childIndicesInMruOrder = container._mruChildren.compactMap { container.children.firstIndex(of: $0) }
+        childIndicesInMruOrder = container.childrenByUse.compactMap { container.children.firstIndex(of: $0) }
         layout = container.layout
         orientation = container.orientation
         weight = getWeightOrNil(container) ?? 1

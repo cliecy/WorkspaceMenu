@@ -83,14 +83,17 @@ struct WorkspacePreference: Codable, Equatable, Sendable {
     /// Unified window mode: true when an Even split follows the display (`LayoutFamily.evenSplit`). `layout` then
     /// holds Columns or Rows, which versions without this key read instead.
     var followsDisplay: Bool? = nil
+    /// Unified window mode: true when the workspace scrolls. `layout` and `freeTiling` then hold what it had before,
+    /// which versions without this key read instead.
+    var scrolling: Bool? = nil
 
     var isEmpty: Bool {
         mode == nil && layout == nil && tiling == nil && autoSnap == nil && layoutStacked == nil
-            && keepLayout == nil && freeTiling == nil && ratios == nil && followsDisplay == nil
+            && keepLayout == nil && freeTiling == nil && ratios == nil && followsDisplay == nil && scrolling == nil
     }
 
     enum CodingKeys: String, CodingKey {
-        case mode, layout, tiling, autoSnap, layoutStacked, keepLayout, freeTiling, ratios, followsDisplay
+        case mode, layout, tiling, autoSnap, layoutStacked, keepLayout, freeTiling, ratios, followsDisplay, scrolling
     }
 }
 
@@ -118,6 +121,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     /// (`newWorkspaceChoice` reads both).
     var newWorkspaceLayout: String? = nil
     var newWorkspaceFollowsDisplay: Bool? = nil
+    var newWorkspaceScrolls: Bool? = nil
     /// Unified window mode: what "Restore previous" puts back, taken by the first of consecutive "all" actions.
     var restorePoint: RestorePoint? = nil
 
@@ -128,12 +132,14 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
     static let unifiedVersion = 3
     /// The `layout` value a unified mode workspace uses for a free tiling tree. Never stored in `layout`.
     static let freeLayout = "free"
+    /// The same for a scrolling workspace.
+    static let scrollingLayout = "scrolling"
     /// The factory default layout before `LayoutSpec.followScreen`
     static let legacyFactoryLayout = "columns"
 
     private enum CodingKeys: String, CodingKey {
         case defaultMode, defaultLayout, workspaces, dragSnap, autoSnap, version, defaultKeepLayout, defaultFreeTiling
-        case newWorkspaceKeepLayout, newWorkspaceLayout, newWorkspaceFollowsDisplay, restorePoint
+        case newWorkspaceKeepLayout, newWorkspaceLayout, newWorkspaceFollowsDisplay, newWorkspaceScrolls, restorePoint
     }
 
     func encode(to encoder: Encoder) throws {
@@ -148,6 +154,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         try values.encodeIfPresent(newWorkspaceKeepLayout, forKey: .newWorkspaceKeepLayout)
         try values.encodeIfPresent(newWorkspaceLayout, forKey: .newWorkspaceLayout)
         try values.encodeIfPresent(newWorkspaceFollowsDisplay, forKey: .newWorkspaceFollowsDisplay)
+        try values.encodeIfPresent(newWorkspaceScrolls, forKey: .newWorkspaceScrolls)
         try values.encodeIfPresent(restorePoint, forKey: .restorePoint)
         let unified = defaultKeepLayout != nil || newWorkspaceKeepLayout != nil
         try values.encode(unified ? Self.unifiedVersion : Self.version, forKey: .version)
@@ -175,6 +182,7 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
         newWorkspaceKeepLayout = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceKeepLayout)
         newWorkspaceLayout = try? values.decodeIfPresent(String.self, forKey: .newWorkspaceLayout)
         newWorkspaceFollowsDisplay = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceFollowsDisplay)
+        newWorkspaceScrolls = try? values.decodeIfPresent(Bool.self, forKey: .newWorkspaceScrolls)
         restorePoint = try? values.decodeIfPresent(RestorePoint.self, forKey: .restorePoint)
         let stored = (try? values.decodeIfPresent([String: LenientPreference].self, forKey: .workspaces)) ?? [:]
         workspaces = stored.compactMapValues { $0.value.isEmpty ? nil : $0.value }
@@ -196,7 +204,8 @@ struct WindowModeSettings: Codable, Equatable, Sendable {
                 ratios: (try? values.decodeIfPresent([Double].self, forKey: .ratios))?.flatMap { ratios in
                     ratios.allSatisfy { $0.isFinite && $0 > 0 } && !ratios.isEmpty ? ratios : nil
                 },
-                followsDisplay: try? values.decodeIfPresent(Bool.self, forKey: .followsDisplay))
+                followsDisplay: try? values.decodeIfPresent(Bool.self, forKey: .followsDisplay),
+                scrolling: try? values.decodeIfPresent(Bool.self, forKey: .scrolling))
         }
     }
 
@@ -339,7 +348,9 @@ struct LayoutSpec: Codable, Equatable, Sendable {
     static let reserved: Set<String> = Set(
         builtIn.map(\.id) + tiling + ["next", "prev", "previous", "undo", "apply",
                                       "move-left", "move-right", "move-up", "move-down", followScreen, "flip",
-                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit])
+                                      "promote", WindowModeSettings.freeLayout, LayoutFamily.evenSplit,
+                                      WindowModeSettings.scrollingLayout]
+            + StripAction.allCases.map(\.rawValue))
 
     /// Root container layouts that automatic tiling cycles through.
     static let tiling = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"]
@@ -647,6 +658,32 @@ enum LayoutMath {
 
 // MARK: - Actions
 
+/// `arrange <word>` in a scrolling workspace. The raw values are the words.
+enum StripAction: String, CaseIterable, Sendable {
+    case nextWidth = "width-next"
+    case centerColumn = "center-column"
+    case firstColumn = "first-column"
+    case lastColumn = "last-column"
+
+    var title: String {
+        switch self {
+        case .nextWidth: return tr("Next column width", "下一种列宽")
+        case .centerColumn: return tr("Center the column", "让这一列居中")
+        case .firstColumn: return tr("Go to the first column", "到第一列")
+        case .lastColumn: return tr("Go to the last column", "到最后一列")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .nextWidth: return "arrow.left.and.right"
+        case .centerColumn: return "arrow.right.and.line.vertical.and.arrow.left"
+        case .firstColumn: return "arrow.left.to.line"
+        case .lastColumn: return "arrow.right.to.line"
+        }
+    }
+}
+
 enum ModeAction: Equatable, Sendable {
     case toggleAutomaticOnDemand, cycleMode, setMode(WindowMode)
     case nextLayout, previousLayout, toggleFloating, undoLayout
@@ -656,6 +693,8 @@ enum ModeAction: Equatable, Sendable {
     case keepLayout(Bool?)
     /// Unified window mode: the focused window takes the main slot of a kept layout.
     case promote
+    /// Scrolling workspaces: the focused column's width, the view, or the first and last column.
+    case strip(StripAction)
     /// Unified window mode: Keep layout on or off in every workspace; nil turns it off everywhere when any workspace
     /// keeps its layout, and on everywhere otherwise.
     case allKeepLayout(Bool?)
@@ -673,8 +712,13 @@ enum ModeAction: Equatable, Sendable {
     static let bindable: [ModeAction] = [
         .toggleAutomaticOnDemand, .cycleMode, .setMode(.automatic), .setMode(.onDemand), .setMode(.native),
         .nextLayout, .previousLayout, .flipOrientation, .toggleFloating, .undoLayout, .applyLayout(nil),
+        .promote, .strip(.nextWidth), .strip(.centerColumn), .strip(.firstColumn), .strip(.lastColumn),
         .allKeepLayout(nil), .allKeepLayout(true), .allKeepLayout(false), .restorePrevious,
     ]
+
+    /// Under which a button or a gesture stores a layout to use, apart from the keys above.
+    static func layoutKey(_ id: String) -> String { "layout.\(id)" }
+    static func layout(_ key: String) -> String? { key.hasPrefix("layout.") && key.count > 7 ? String(key.dropFirst(7)) : nil }
 
     var key: String {
         switch self {
@@ -690,6 +734,7 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "flip"
         case .keepLayout(let on): return on.map { $0 ? "keep-layout-on" : "keep-layout-off" } ?? "keep-layout"
         case .promote: return "promote"
+        case .strip(let action): return action.rawValue
         // "all.cycle" is also what an unreleased build stored for ⌃⌥⇧M, so that shortcut keeps working.
         case .allKeepLayout(let on): return on.map { $0 ? "all.keep-layout-on" : "all.keep-layout-off" } ?? "all.cycle"
         case .allLayout(let id, let stacked): return "all.layout.\(id)" + (stacked.map { $0 ? ".stacked" : ".side" } ?? "")
@@ -741,6 +786,7 @@ enum ModeAction: Equatable, Sendable {
         case .keepLayout(false): return tr("Stop keeping the layout", "不再保持布局")
         case .keepLayout(nil): return tr("Keep layout on or off", "开关保持布局")
         case .promote: return tr("Make the focused window main", "把当前窗口设为主窗口")
+        case .strip(let action): return action.title
         // The panel's names after "All workspaces:", so one action has one name everywhere.
         case .allKeepLayout(true): return tr("All workspaces: Keep layout in all", "所有工作区：都保持布局")
         case .allKeepLayout(false): return tr("All workspaces: Keep none", "所有工作区：都不保持")
@@ -768,6 +814,7 @@ enum ModeAction: Equatable, Sendable {
         case .flipOrientation: return "arrow.left.arrow.right"
         case .keepLayout: return "lock"
         case .promote: return "arrow.up.left"
+        case .strip(let action): return action.symbol
         case .allKeepLayout(let on): return on == false ? "lock.open" : "lock"
         case .allLayout: return "rectangle.3.group"
         case .restorePrevious: return "arrow.uturn.backward"
@@ -799,6 +846,7 @@ enum ModeAction: Equatable, Sendable {
         case ("arrange", "move-up"): return .moveSlot(.up)
         case ("arrange", "move-down"): return .moveSlot(.down)
         case ("arrange", "flip"): return .flipOrientation
+        case ("arrange", let word) where StripAction(rawValue: word) != nil: return StripAction(rawValue: word).map(ModeAction.strip)
         case ("arrange", let id) where !id.isEmpty && !id.hasPrefix("-"): return .applyLayout(id)
         default: return nil
         }
@@ -887,21 +935,80 @@ protocol WindowEngine: AnyObject {
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout])
     /// Unified window mode: the focused window takes the main slot. False when it can't.
     func promoteFocusedWindow() -> Bool
+    /// Whether the workspace keeps its windows in columns on a strip.
+    func scrolls(_ workspace: String) -> Bool
+    /// Runs one on the focused column of a scrolling workspace. False when it has no windows.
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool
     /// Floating windows a person floated in workspaces that keep their layout (not rules, dialogs or modes).
     func handFloatedWindows() -> Set<UInt64>
+    /// The windows of scrolling workspaces that wait out of view, by workspace name.
+    func windowsAside() -> [String: WindowsAside]
     /// The maximized window that covers other tiled windows, by workspace name.
     func maximizedWindows() async -> [String: MaximizedWindow]
     /// What `list-workspaces` or `list-windows` prints, without running a layout pass as the command line does.
     func list(_ arguments: [String]) async -> Data?
+    /// Whether the configuration in use has these keys, and doing exactly what they do.
+    func hasBinding(_ chord: ConfigChord) -> Bool
+    func runBinding(_ chord: ConfigChord)
+    /// Does what a key with this command would do.
+    func runCommand(_ command: String)
+    /// Does what `aerospace <arguments>` does for another workspace, in the app and in its place among the other orders. `then` hears
+    /// false if there was no switch.
+    func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void)
+    /// A button is about to press keys, which the engine doesn't hear in time from macOS.
+    func pressesKeys(isCommand: Bool)
+    /// Takes Escape for the active key mode again, because a held button had it for a while.
+    func renewEscape()
+    /// Moves the scrolling row under the pointer with the fingers.
+    /// `time`: when the fingers were there, in seconds since the Mac started.
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer
+    /// Whether a gesture moves the row. Without one there is no need for pictures of it.
+    func setRowGesture(_ isOn: Bool)
+    /// They have come down there and may be about to move the row.
+    func fingersDown(at pointer: CGPoint)
+    /// Why a swipe over a row came to nothing, for the switch log of test builds.
+    func noteSwipe(_ text: String)
+    /// Returns when the windows are where `setFrames` sent them, or where they insist on staying.
+    func atRest() async
+    /// Some are still on their way.
+    var isMovingWindows: Bool { get }
     /// The host applied an app rule that floats this open window: it floats by rule from now on.
     func noteRuleFloated(_ id: UInt64)
+    /// Whether macOS lets the engine move windows now. No session runs while it doesn't. Asking then also makes the
+    /// engine look again.
+    func canMoveWindows() -> Bool
+    /// The same, but it takes an app's word for it instead of macOS's.
+    func confirmAccess() async -> Bool
+    /// The apps whose windows macOS keeps from the engine, by name.
+    func refusedApps() -> [String]
 }
 
 extension WindowEngine {
     func handFloatedWindows() -> Set<UInt64> { [] }
+    func windowsAside() -> [String: WindowsAside] { [:] }
     func noteRuleFloated(_ id: UInt64) {}
+    func atRest() async {}
+    func hasBinding(_ chord: ConfigChord) -> Bool { false }
+    func runBinding(_ chord: ConfigChord) {}
+    func runCommand(_ command: String) {}
+    func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { then(false) }
+    func pressesKeys(isCommand: Bool) {}
+    func renewEscape() {}
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer { .noRow }
+    func fingersDown(at pointer: CGPoint) {}
+    func setRowGesture(_ isOn: Bool) {}
+    func noteSwipe(_ text: String) {}
+    var isMovingWindows: Bool { false }
     func maximizedWindows() async -> [String: MaximizedWindow] { [:] }
     func list(_ arguments: [String]) async -> Data? { nil }
+    func canMoveWindows() -> Bool { true }
+    func confirmAccess() async -> Bool { canMoveWindows() }
+    func refusedApps() -> [String] { [] }
+
+    /// Why a session didn't run.
+    var notRunning: String {
+        canMoveWindows() ? tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。") : L.accessSentence(.current)
+    }
 }
 
 // MARK: - Controller
@@ -953,7 +1060,7 @@ final class WindowModeController {
     var workspaceNames: () -> [String] = { [] }
     private var undo: [String: [UndoEntry]] = [:]
     /// Counts every undo step ever recorded, so a caller can tell whether an action added one.
-    private var undoSteps = 0
+    private(set) var undoSteps = 0
     static let undoDepth = 20
 
     init(defaults: UserDefaults = .standard, layoutsFile: URL? = nil) {
@@ -1073,8 +1180,7 @@ final class WindowModeController {
             return (moved > 0, label)
         }
         guard let result else {
-            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
-                           symbol: "pause.circle")
+            return Outcome(ok: false, message: engine.notRunning, symbol: "pause.circle")
         }
         return Outcome(ok: result.ok, message: result.ok ? tr("Snapped · \(label)", "已吸附 · \(label)") : label,
                        symbol: "rectangle.3.group", recordedUndo: undoSteps != steps)
@@ -1414,8 +1520,7 @@ final class WindowModeController {
             return (outcome.ok, outcome.message)
         }
         guard let result else {
-            return Outcome(ok: false, message: tr("Tiling is paused or still starting.", "平铺已暂停或仍在启动。"),
-                           symbol: "pause.circle")
+            return Outcome(ok: false, message: engine.notRunning, symbol: "pause.circle")
         }
         return Outcome(ok: result.ok, message: result.message, symbol: symbol, toggled: toggled,
                        recordedUndo: undoSteps != steps)
@@ -1435,6 +1540,22 @@ final class WindowModeController {
     /// menu, configuration bindings and the CLI run one at a time, so fast repeats never read the same
     /// state across an await and never interleave undo steps.
     func execute(_ action: ModeAction, workspace: String) async -> Outcome {
+        await exclusively { await self.perform(action, workspace: workspace) }
+    }
+
+    /// The `move` command that may go over the edge, for a window that isn't tiled: the same move between slots as `arrange
+    /// move-<direction>`. False when there is no slot further that way, and then the engine takes the window to the next display. That
+    /// is no problem to report, so only a move is announced.
+    func moveBetweenSlots(_ direction: String, workspace: String) async -> Bool {
+        guard let direction = SnapMath.Direction(rawValue: direction) else { return false }
+        return await exclusively {
+            guard case .moved(let outcome) = await self.moveSlot(direction, workspace: workspace) else { return false }
+            self.announce(outcome)
+            return true
+        }
+    }
+
+    private func exclusively<Result>(_ body: @MainActor () async -> Result) async -> Result {
         if busy {
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -1442,7 +1563,7 @@ final class WindowModeController {
         defer {
             if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() } // Hand over, still busy
         }
-        return await perform(action, workspace: workspace)
+        return await body()
     }
 
     private var busy = false
@@ -1453,7 +1574,7 @@ final class WindowModeController {
         // Unified window mode: a workspace that doesn't keep its layout is arranged once, like Arrange by layout.
         let mode = effectiveMode(for: workspace)
         switch action {
-        case .keepLayout, .promote, .allKeepLayout, .allLayout, .restorePrevious:
+        case .keepLayout, .promote, .strip, .allKeepLayout, .allLayout, .restorePrevious:
             // Only with the unified window mode, which handled them above.
             return Outcome(ok: false, message: tr("Not available", "不可用"), symbol: "lock")
         case .setMode(let target):
@@ -1645,53 +1766,80 @@ final class WindowModeController {
             push(.frames(before, layout: previous, stacked: previousStacked, follows: previousFollows), workspace)
         }
         engine?.setFrames(frames, workspace: workspace)
-        // Reads queue behind the frame changes on each app's accessibility thread, so this sees the result.
-        let result = await engine?.workspace(workspace).map { Dictionary(uniqueKeysWithValues: $0.windows.map { ($0.id, $0.frame) }) }
-        arranged[workspace] = Arrangement(key: key, targets: frames, result: result ?? frames)
+        arranged[workspace] = Arrangement(key: key, targets: frames, result: frames)
+        // What the apps made of it is known only when the windows are at rest
+        Task { [weak self] in
+            await self?.engine?.atRest()
+            guard let self, let now = await self.engine?.workspace(workspace), let last = self.arranged[workspace], last.key == key else { return }
+            let result = Dictionary(uniqueKeysWithValues: now.windows.map { ($0.id, $0.frame) })
+            if Set(result.keys) == key.windows { self.arranged[workspace]?.result = result }
+        }
         return Outcome(ok: true, message: spec.title, symbol: spec.symbol)
     }
 
+    private enum SlotMove {
+        case moved(Outcome)
+        /// At the edge, or there are no slots to move between
+        case stayed(Outcome)
+    }
+
     private func moveFocusedSlot(_ direction: SnapMath.Direction, workspace: String) async -> Outcome {
+        switch await moveSlot(direction, workspace: workspace) {
+        case .moved(let outcome), .stayed(let outcome): return outcome
+        }
+    }
+
+    /// A slot that a window didn't take, because its app has a smallest size for example, and where it lies instead. Such a window
+    /// never looks as if it were in the slot, so the same key would send it there again and again.
+    private var untaken: (window: UInt64, slot: CGRect, frame: CGRect)?
+
+    private func moveSlot(_ direction: SnapMath.Direction, workspace: String) async -> SlotMove {
         let mode = effectiveMode(for: workspace)
         guard mode == .onDemand else {
-            return mode == .native
+            return .stayed(mode == .native
                 ? nativeHasNoLayouts()
                 : Outcome(ok: false, message: unifiedActive
                           ? tr("With Keep layout on, move windows with the move keys.", "保持布局开着时，用移动键移动窗口。")
                           : tr("Auto-tile already moves windows directly.", "自动平铺下已可直接移动窗口。"),
-                          symbol: WindowMode.automatic.symbol)
+                          symbol: WindowMode.automatic.symbol))
         }
-        guard let state = await readWorkspace(workspace) else { return missing(workspace) }
+        guard let state = await readWorkspace(workspace) else { return .stayed(missing(workspace)) }
         guard !state.windows.isEmpty else {
-            return Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group")
+            return .stayed(Outcome(ok: false, message: tr("No windows to arrange", "没有可排列的窗口"), symbol: "rectangle.3.group"))
         }
+        // Already at the edge in this direction: succeed quietly without polluting Undo or spamming toasts.
+        let atEdge = SlotMove.stayed(Outcome(ok: true, message: "", symbol: ModeAction.moveSlot(direction).symbol))
         let spec = preferredLayout(workspace, bounds: state.bounds)
-        guard let result = SnapMath.moveSlot(
+        guard let focused = state.windows.first(where: \.focused), let result = SnapMath.moveSlot(
             direction: direction,
             windows: state.windows,
             bounds: state.bounds,
             spec: spec,
             gapX: state.gapX,
             gapY: state.gapY
-        ) else {
-            // Already at the edge in this direction: succeed quietly without polluting Undo or spamming toasts.
-            return Outcome(ok: true, message: "", symbol: ModeAction.moveSlot(direction).symbol)
-        }
+        ), let slot = result.frames[focused.id] else { return atEdge }
+        if let untaken, untaken.window == focused.id, SnapMath.approximatelySame(untaken.slot, slot),
+           SnapMath.approximatelySame(untaken.frame, focused.frame) { return atEdge }
         var before: [UInt64: CGRect] = [:]
         for window in state.windows where result.frames[window.id] != nil {
             before[window.id] = window.frame
         }
         let moved = engine?.setFrames(result.frames, workspace: workspace) ?? 0
-        if moved > 0 {
-            push(.frames(before, layout: settings.workspaces[workspace]?.layout,
-                         stacked: settings.workspaces[workspace]?.layoutStacked,
-                         follows: settings.workspaces[workspace]?.followsDisplay), workspace)
-            arranged.removeValue(forKey: workspace)
+        guard moved > 0 else { return .stayed(Outcome(ok: false, message: "", symbol: ModeAction.moveSlot(direction).symbol)) }
+        push(.frames(before, layout: settings.workspaces[workspace]?.layout,
+                     stacked: settings.workspaces[workspace]?.layoutStacked,
+                     follows: settings.workspaces[workspace]?.followsDisplay), workspace)
+        arranged.removeValue(forKey: workspace)
+        // What the app made of it is known only when the window is at rest
+        Task { [weak self] in
+            await self?.engine?.atRest()
+            guard let now = await self?.engine?.workspace(workspace)?.windows.first(where: { $0.id == focused.id }) else { return }
+            self?.untaken = SnapMath.approximatelySame(now.frame, slot) ? nil : (focused.id, slot, now.frame)
         }
         let message = result.swapped
             ? tr("Swapped · \(result.label)", "已交换 · \(result.label)")
             : tr("Moved · \(result.label)", "已移至 · \(result.label)")
-        return Outcome(ok: moved > 0, message: moved > 0 ? message : "", symbol: ModeAction.moveSlot(direction).symbol)
+        return .moved(Outcome(ok: true, message: message, symbol: ModeAction.moveSlot(direction).symbol))
     }
 
     private struct ArrangementKey: Equatable {

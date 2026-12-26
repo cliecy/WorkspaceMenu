@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-harness="$root/tools/render-panel/main.swift"
+harness=("$root/tools/render-panel/main.swift" "$root/tests/TestDefaults.swift")
 modules="$root/build/modules"
 mkdir -p "$modules"
 # Belt and braces: even if some code path looked for the CLI, it would find none.
@@ -39,14 +39,16 @@ export AEROSPACE_CLI=/nonexistent/aerospace
 
 # compile <source tree> <binary>
 compile() {
-    local tree=$1 binary=$2 shape
-    shape="$tree/Vendor/AeroSpace/Sources/Common/workspaceMenu/LayoutShape.swift"
-    [ -f "$shape" ] || shape=""
-    # Older checkouts can't mark a maximized window; there the scenario shows the panel without the line.
-    local hint=""
-    [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hint="-DMAXIMIZED_HINT"
-    (cd "$tree" && xcrun swiftc -D TESTING ${hint:+"$hint"} -suppress-warnings -module-cache-path "$modules" \
-        $(find WorkspaceMenu -name '*.swift') ${shape:+"$shape"} "$harness" -o "$binary")
+    local tree=$1 binary=$2
+    # Older checkouts can't mark a maximized window, or count windows out of view; there the scenario shows the panel
+    # without the line.
+    local hints=()
+    [ ! -f "$tree/WorkspaceMenu/MaximizedHint.swift" ] || hints+=("-DMAXIMIZED_HINT")
+    ! grep -qs "struct WindowsAside" "$tree"/WorkspaceMenu/*.swift || hints+=("-DWINDOWS_ASIDE")
+    ! grep -qs "var dropChip" "$tree"/WorkspaceMenu/UI/*.swift || hints+=("-DDROP_CHIP")
+    # Common/workspaceMenu is shared with the engine and has no engine dependencies. Older checkouts have less of it, or none.
+    (cd "$tree" && xcrun swiftc -D TESTING ${hints[@]+"${hints[@]}"} -suppress-warnings -module-cache-path "$modules" \
+        $(find WorkspaceMenu Vendor/AeroSpace/Sources/Common/workspaceMenu -name '*.swift' 2>/dev/null) "${harness[@]}" -o "$binary")
 }
 
 worktrees=()

@@ -75,7 +75,7 @@ struct MaximizedWindowTest {
         try await run("fullscreen")
         _ = other.focusWindow()
         #expect(await workspaceMenuMaximizedWindows().isEmpty)
-        try await workspace.layoutWorkspace()
+        try await layOut(workspace)
         assertEquals(window.isFullscreen, false)
         assertEquals(changes.list.count, 1)
     }
