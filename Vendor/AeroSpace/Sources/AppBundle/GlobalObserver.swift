@@ -116,7 +116,7 @@ enum GlobalObserver {
                     leftButtonWentDown(on: window)
                 }
                 if !TrayMenuModel.shared.isEnabled { return }
-                FocusOwner.shared.clicked(window, isMenu: window == nil && UInt32(exactly: number).map(SwitchDriver.shared.isMenu) == true)
+                FocusOwner.shared.clicked(window, isMenu: window == nil && UInt32(exactly: number).map(SwitchDriver.shared.isMenu) == true, number: UInt32(exactly: number))
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in

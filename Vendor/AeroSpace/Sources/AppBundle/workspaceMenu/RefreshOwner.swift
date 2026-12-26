@@ -153,7 +153,7 @@ final class RefreshOwner {
         isOurs = Self.realIsOurs
         requests = RefreshRequests()
         doubts = WindowDoubts()
-        (closings, goneSince) = ([:], [:])
+        (closings, goneSince, cameUpOn) = ([:], [:], [:])
         unanswered = []
         before = [:]
     }
@@ -290,6 +290,8 @@ final class RefreshOwner {
             if window.nodeWorkspace != nil { unsettled.inDoubt.insert(window.app.pid) }
         }
         let known = Window.all.map(\.windowId).toSet()
+        if isStartup { try await collect(answers.map { ($0.key, $0.value) }, without: known, from: source) }
+        defer { collected = nil }
         for (pid, answer) in answers {
             guard case .has(let has, _, _) = answer.windows else { continue }
             for (id, status) in has.sorted(by: { $0.key.rawId < $1.key.rawId }) where !known.contains(id) {
@@ -304,6 +306,21 @@ final class RefreshOwner {
         unanswered = unanswered.subtracting(work.answers.keys).union(unsettled.unread)
         return unsettled
     }
+
+    /// What the apps say at startup about each of their windows. Nil: nothing.
+    private var collected: [OpaqueWindowId: AxUiElementWindowType?]?
+
+    /// At startup there are windows of all apps to read, and each can take a dozen questions. All apps are asked at once, or a few slow ones
+    /// would hold up everything for many seconds. The windows get their places afterwards, in the order in which they always do.
+    private func collect(_ answers: [(pid: pid_t, answer: RefreshRequests.Answer)], without known: Set<OpaqueWindowId>, from source: RefreshSource) async throws {
+        (collected, isCollecting) = ([:], true)
+        defer { isCollecting = false }
+        _ = try await answers.mapConcurrentlyOnMain(.cancellable) { pid, answer in
+            guard case .has(let has, _, _) = answer.windows else { return }
+            for id in has.keys.sorted(by: { $0.rawId < $1.rawId }) where !known.contains(id) { _ = try await source.register(id, pid) }
+        }
+    }
+    private var isCollecting = false
 
     /// The `close` command must never reach a window that the user doesn't mean. Pressed again before the last window has gone, it would
     /// close the one beside it, and right after another tab has come to the front the one behind that. It closes nothing then.
@@ -428,18 +445,53 @@ final class RefreshOwner {
     /// If a popup is a window to lay out, it gets its place on the workspace in front. Nothing waits between the last look at
     /// it and that, so it never comes to a workspace that the user has left.
     func settle(_ window: Window) async throws {
-        guard isReady(window), case .succ(let type)? = try await window.getWindowType(.cancellable) else { return }
+        guard isReady(window), let type = try await type(of: window) else { return }
+        if isCollecting { return }
         // It may have closed while its app took its time, or somebody else was faster
         guard window.parent is MacosPopupWindowsContainer, window.lifeStatus != .dead, isReady(window) else { return }
+        let cameUp = cameUpOn.removeValue(forKey: window.number).map(workspace)
         if type == .popup { return window.isNewSince = nil }
         let display = isStartup ? SwitchDriver.shared.frame(of: window)?.center.monitorApproximation ?? mainMonitorInfo : nil
-        window.relayoutWindow(as: type, on: display?.visibleWorkspace ?? globalFocus.workspace)
+        window.relayoutWindow(as: type, on: display?.visibleWorkspace ?? cameUp ?? globalFocus.workspace)
         let isNew = window.isNewSince != nil
         // Its rules can wait, and take it elsewhere. Until then nobody else follows it here (`FocusOwner.reported`)
         defer { window.isNewSince = nil }
         if isNew, try await restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) { return }
         await runOnWindowDetected(ifConventional: window)
     }
+
+    private func type(of window: Window) async throws -> AxUiElementWindowType? {
+        if !isCollecting, let known = collected?[window.windowId] { return known }
+        var type: AxUiElementWindowType?
+        if case .succ(let answer)? = try await window.getWindowType(.cancellable) { type = answer }
+        if isCollecting { collected?[window.windowId] = .some(type) }
+        return type
+    }
+
+    /// Windows that were on the screen when the user went on, before the engine knew what they are, with the workspace they came up on. They
+    /// belong there: a dialog of a slow app must not follow the user.
+    private var cameUpOn: [UInt32: (name: String, display: CGPoint)] = [:]
+
+    /// One without windows is gone once the user has left it. It comes to life again on the display where it was.
+    private func workspace(_ place: (name: String, display: CGPoint)) -> Workspace {
+        if let there = Workspace.existing(place.name) { return there }
+        let workspace = Workspace.get(byName: place.name)
+        if let display = globalSortedMonitorInfos.first(where: { $0.rect.cgRect.origin == place.display }) { _ = display.bindWorkspace(workspace) }
+        return workspace
+    }
+
+    /// The user goes to another workspace.
+    func leaves(_ workspace: Workspace) {
+        guard source != nil, !isStartup else { return }
+        let known = Set((Window.all + popups).filter { $0.isNewSince == nil }.map(\.number))
+        let unknown = Set(SwitchDriver.shared.windowsOnScreen()).subtracting(known)
+        cameUpOn = cameUpOn.filter { unknown.contains($0.key) }
+        let place = (workspace.name, workspace.workspaceMonitorInfo.rect.cgRect.origin)
+        for id in unknown where cameUpOn[id] == nil { cameUpOn[id] = place }
+    }
+
+    /// The user has clicked it since, so it goes where they are.
+    func isUsed(_ number: UInt32) { cameUpOn[number] = nil }
 
     /// What its app calls it counts now. While a window opens or closes that can be anything, so it has to be on screen. A new
     /// one that doesn't show up for a while counts all the same: it is minimized or on another Space, for example. Until then, whoever finds

@@ -444,7 +444,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         pressedDesktop = false
         SwitchDriver.shared.pressed()
         leftButtonWentDown(on: window.flatMap { self.window($0) })
-        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu) }
+        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.flatMap { self.window($0) }, isMenu: isMenu, number: window) }
     }
 
     func wallpaperDown() {

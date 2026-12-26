@@ -72,6 +72,7 @@ struct FrozenFocus: AeroAny, Equatable, Sendable {
     // Normalize mruWindow when focus away from a workspace
     if oldFocus.workspace != newFocus.workspace {
         oldFocus.windowOrNil?.markAsMostRecentChild()
+        RefreshOwner.shared.leaves(oldFocus.workspace) // WorkspaceMenu
     }
 
     _focus = newFocus.frozen

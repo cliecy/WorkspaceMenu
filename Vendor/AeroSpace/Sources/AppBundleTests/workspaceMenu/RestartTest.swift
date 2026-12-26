@@ -221,7 +221,7 @@ struct RestartTest {
             try await bench.reboot(keep(layout))
             var order = Self.desk.values.flatMap { $0 }.sorted()
             for index in order.indices { order.swapAt(index, random.number(index ... order.count - 1)) }
-            for label in order { bench.open(label, app: label); try await bench.settle() }
+            for label in order { bench.open(label, app: label); try await bench.onePass(); try await bench.settle() }
             #expect(Picture(bench).places == before.places, "\(order)")
             let after = try await visit(bench)
             for (label, frame) in frames {
@@ -1169,6 +1169,116 @@ struct RestartTest {
         try await bench.start(finding: ["f", "c", "a", "e", "d", "b"], from: old, settings)
         #expect(Picture(bench).places == before.places && bench["d"].isFloating)
         for name in ["3", "2", "1"] { try await bench.show(name) }
+        #expect(Picture(bench).frames == before.frames)
+        try await bench.finish()
+    }
+
+    /// The app of the window in front always opens on another workspace, but the user has put this window here. While the engine finds it, its
+    /// rule takes it there and brings that workspace into view. It wasn't the user, so each display shows again what it showed.
+    @Test(arguments: [true, false], ["2", "3", "6"]) func aRuleForTheAppInFront(crash: Bool, target: String) async throws {
+        for (label, name) in [("a", "1"), ("d", "4")] { // On the first display and on the second
+            let bench = try await PassBench(.sideBySide)
+            let settings: @MainActor () -> Void = {
+                config.workspaceToMonitorForceAssignment = ["1": [.main], "3": [.main], "2": [.secondary], "4": [.secondary]]
+                config.onWindowDetected = [WindowDetectedCallback(matcher: .legacy(LegacyWindowDetectedCallbackMatcher(appId: "bench.\(label)")),
+                                                                   rawRun: parseCommand("move-node-to-workspace \(target)").cmdOrDie)]
+            }
+            for (label, name) in [("a", "1"), ("b", "1"), ("c", "3"), ("d", "4"), ("e", "4"), ("f", "2")] { bench.window(label, on: name) }
+            for name in ["1", "2", "3", "4"] { try await bench.show(name) }
+            settings()
+            try await bench.show("1")
+            try await bench.show(name)
+            bench.click(bench[label])
+            try await bench.settle()
+            let before = Picture(bench)
+            #expect(before.shown == ["1", "4"] && before.workspace == name)
+            try await bench.restart(crash: crash, settings)
+            #expect(Picture(bench).places == before.places)
+            #expect(Picture(bench).shown == before.shown && globalFocus.windowOrNil == bench[label])
+            try await bench.finish()
+        }
+    }
+
+    /// A rule takes a window to the workspace where it is anyway. It still goes back to its own column. Seed 110118.
+    @Test(arguments: ["a", "b", "c"], [true, false]) func aRuleForItsOwnWorkspace(app: String, isRow: Bool) async throws {
+        for reboots in [false, true] {
+            try await aRuleForItsOwnWorkspace(app, isRow, reboots)
+        }
+    }
+
+    private func aRuleForItsOwnWorkspace(_ app: String, _ isRow: Bool, _ reboots: Bool) async throws {
+        let bench = try await PassBench()
+        let keeps = keep(isRow ? .scrolling : .shaped(.columns))
+        let settings: @MainActor () -> Void = {
+            keeps()
+            config.onWindowDetected = [WindowDetectedCallback(matcher: .legacy(LegacyWindowDetectedCallbackMatcher(appId: "bench.\(app)")),
+                                                              rawRun: parseCommand("move-node-to-workspace 1").cmdOrDie)]
+        }
+        keeps()
+        for (label, name) in [("a", "1"), ("b", "1"), ("c", "1"), ("d", "3")] { bench.window(label, on: name) }
+        try await bench.show("1")
+        let inView = Picture(bench)
+        try await bench.show("3")
+        let before = Picture(bench)
+        if reboots {
+            try await bench.reboot(settings)
+            for label in ["d", "c", "a", "b"] { bench.open(label, app: label); try await bench.onePass(); try await bench.settle() }
+        } else {
+            try await bench.restart(settings)
+        }
+        #expect(Picture(bench).places == before.places)
+        try await bench.show("1")
+        #expect(Workspace.get(byName: "1").rootTilingContainer.allLeafWindowsRecursive.map(\.windowId) == ["a", "b", "c"].map { bench[$0].windowId }, "\(reboots)")
+        #expect(reboots || Picture(bench, hidden: false).frames == inView.frames.filter { inView.places[$0.key] == "1" && $0.value.minY > 0 })
+        try await bench.finish()
+    }
+
+    /// Six apps that need 0.1 s for each answer, after a crash. They are asked at the same time, so that nobody waits for the sum.
+    @Test func slowAppsAfterACrash() async throws {
+        let bench = try await PassBench()
+        for (label, name) in [("a", "1"), ("b", "1"), ("c", "2"), ("d", "3"), ("e", "3"), ("f", "4")] { bench.window(label, on: name) }
+        for name in ["4", "3", "2", "1"] { try await bench.show(name) }
+        let before = Picture(bench)
+        for app in bench.apps { app.answers = .after(100) }
+        let start = bench.clock.now
+        try await bench.restart(crash: true)
+        #expect(Picture(bench).places == before.places)
+        let end = bench.log.all("ended").first { $0.mark.who == "start" && $0.at >= start }?.at
+        // Its windows, its frame and its kind, and who has the keyboard before and after that
+        #expect(end.map { $0 - start <= 900 } == true, "\(end.map { $0 - start } ?? -1) ms")
+        try await bench.finish()
+    }
+
+    /// The file of 2.1.3 names no workspace in view and no order. Where the windows are says both, until 2.1.3 quits and puts those in view
+    /// in the middle of their display.
+    @Test(arguments: [true, false]) func theWorkspaceInViewAfterAnUpdateFrom2(quit: Bool) async throws {
+        let bench = try await PassBench(.sideBySide)
+        let settings = keep(.shaped(.grid(stacked: nil)))
+        settings()
+        config.workspaceToMonitorForceAssignment = ["1": [.main], "3": [.main], "2": [.secondary], "4": [.secondary]]
+        for (label, name) in [("a", "3"), ("b", "3"), ("c", "3"), ("d", "3"), ("e", "1"), ("f", "2"), ("g", "4"), ("h", "4")] { bench.window(label, on: name) }
+        for name in ["1", "2", "4", "3"] { try await bench.show(name) }
+        let before = Picture(bench)
+        #expect(before.shown == ["3", "4"] && before.workspace == "3")
+        let windows = bench.save().windows.map { window in
+            let isHidden = bench.windows.first { $0.windowId.rawId == window.id }!.isInCorner, frame = window.frame!
+            let place = isHidden ? #""frame":[[\#(frame.minX),\#(frame.minY)],[\#(frame.width),\#(frame.height)]],"# : ""
+            return #"{"bundleId":"\#(window.bundleId!)",\#(place)"id":\#(window.id),"pid":\#(window.pid),"workspace":"\#(window.workspace)"}"#
+        }
+        let old = SavedArrangement.decode(Data(#"{"boot":5,"saved":700000000,"version":1,"windows":[\#(windows.joined(separator: ","))]}"#.utf8))!
+        if quit {
+            bench.quit()
+            for (index, window) in bench.windows.enumerated() where !window.isInCorner {
+                let area = window.frame.cgRect.midX < 1920 ? bench.displays[0].visibleRect.cgRect : bench.displays[1].visibleRect.cgRect
+                let size = CGSize(width: 900 - 60 * CGFloat(index % 3), height: 700 - 40 * CGFloat(index % 2))
+                let place = WindowPlaces.centered(size, in: area)
+                window.isPut(at: Rect(topLeftX: place.minX, topLeftY: place.minY, width: place.width, height: place.height))
+            }
+        }
+        try await bench.start(finding: ["g", "e", "d", "f", "b", "h", "a", "c"], from: old, settings)
+        #expect(Picture(bench).places == before.places)
+        #expect(Picture(bench).shown == before.shown && globalFocus.workspace.name == "3")
+        for name in ["1", "2", "4", "3"] { try await bench.show(name) }
         #expect(Picture(bench).frames == before.frames)
         try await bench.finish()
     }
