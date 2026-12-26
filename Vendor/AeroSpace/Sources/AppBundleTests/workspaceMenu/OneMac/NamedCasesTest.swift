@@ -835,6 +835,16 @@ import Testing
         }
     }
 
+    /// The same with a tile, to the other display and onto the tile beside it (seed 110712). Each step of the hand asks the app and ends the step
+    /// before it. With an app that needs a while for its answers nobody has looked yet where the hand is when it lets go, and the window goes back.
+    @Test(arguments: [1, 8, 15, 40, 90], [true, false]) func p13ATileStaysWhereItIsLetGo(_ cost: Int, _ isFar: Bool) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 3)], displays: two)) { run in
+            run.does("wait 1500; drag -1 \(isFar ? 1500 : 800) 0; wait 2500")
+            #expect(run.home(of: 1) == (isFar ? "3" : "1"))
+            if !isFar { #expect(run.window(1).shown.minX > run.window(2).shown.minX) }
+        }
+    }
+
     // MARK: Focus that follows the pointer
 
     private func following(_ apps: [FakeApp.Traits], _ windows: [MacWorld.Window], displays: [FakeMac.Display] = [.wide]) -> MacWorld {
@@ -2867,6 +2877,17 @@ import Testing
         on(world) { run in
             run.does("wait 1500; native; wait 1500; \(start); wait 2000; \(back); wait 3000; workspace 2; wait 1500; workspace 1; wait 1500; leave; wait 2000")
             for (window, home) in [1: "1", 2: "1", 3: "1", 4: "2"] as [UInt32: String] { #expect(run.home(of: window) == home, "window \(window)") }
+        }
+    }
+
+    /// A new tab, and at once the window goes to the Dock. The tab isn't known yet by then. No tile stays empty, and the keys go to a window here.
+    /// Seed 110630.
+    @Test(arguments: [40, 100, 200, 400], [1, 15, 40]) func j60ANewTabGoesToTheDockAtOnce(_ pause: Int, _ cost: Int) {
+        for others in [true, false] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 1)] + (others ? [w(1, 1)] : []) + [w(2, 2)])) { run in
+                run.does("click -1; wait 1500; changeTab front; wait \(pause); minimise front; wait 3500")
+                run.expect(1, others ? 2 : nil)
+            }
         }
     }
 
