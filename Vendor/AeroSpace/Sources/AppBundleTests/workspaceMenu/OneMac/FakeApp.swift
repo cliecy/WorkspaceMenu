@@ -884,6 +884,7 @@ extension FakeMac {
     func changeTab(_ old: FakeWindow, isNew: Bool) -> FakeWindow {
         let known = isNew ? nil : tabAfter(old), new = known ?? makeWindow(old.app, old.shown)
         (new.place, new.group, old.place) = (.desktop, old.group, .behindTab)
+        if new.level != old.level { new.level = old.level }
         shows(new, insteadOf: old)
         if known == nil { old.app.says(kAXWindowCreatedNotification, about: new) }
         return new

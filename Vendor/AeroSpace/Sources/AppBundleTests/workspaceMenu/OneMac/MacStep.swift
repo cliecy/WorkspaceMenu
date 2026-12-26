@@ -263,6 +263,8 @@ struct MacWorld {
         var frame: CGRect?
         /// They were all open before the engine started, and it only ever saw the one in front.
         var tabs = 1
+        /// See `FakeWindow.level`.
+        var level = 0
     }
 
     var seed: UInt64 = 1
@@ -337,6 +339,7 @@ final class MacRun {
             let area = world.displays[world.place(of: window.workspace)].area
             let frame = window.frame ?? CGRect(x: area.minX + 40 * CGFloat(index + 1), y: area.minY + 30 * CGFloat(index + 1), width: 640, height: 480)
             var tab = mac.makeWindow(mac.apps[window.app], frame)
+            tab.level = window.level
             for _ in 1 ..< window.tabs { tab = mac.changeTab(tab, isNew: true) }
             engine.takes(tab, on: "\(window.workspace)", isFree: window.isFree)
         }
@@ -597,8 +600,8 @@ final class MacRun {
             case .key(let raw):
                 if let time = mac.habits.holdsCommandForShortcuts { mac.pressCommand(holdingFor: time) } else { mac.pressKey() }
                 mac.pressedShortcut()
-                judge.presses(raw)
-                mac.main.post("key") { [engine] in engine.pressed(raw) }
+                let press = judge.presses(raw)
+                mac.main.post("key") { [engine] in engine.pressed(raw, press: press) }
             case .point(let number):
                 if mac.displays.isEmpty { break }
                 rests()
@@ -668,8 +671,8 @@ final class MacRun {
             case .mouse(let raw):
                 // For macOS it is no shortcut of ours, but something that the person has done
                 mac.touches()
-                judge.presses(raw)
-                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true) }
+                let press = judge.presses(raw)
+                mac.main.post("mouse") { [engine] in engine.pressed(raw, byMouse: true, press: press) }
             case .wait(let time):
                 // In parts, so that the judge sees every rest
                 for _ in 0 ..< time / 100 { mac.pass(100.ms); judge.looksAround() }
