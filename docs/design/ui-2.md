@@ -1,5 +1,5 @@
 WORKSPACEMENU UI 2.0: FINAL SPEC (revision 3)
-Status (2.1.3): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
+Status (3.0.0): sections 0-6 describe the shipped UI and are kept up to date with each change. Sections 7-11 (app model, services, MenuAction map, feature map, file plan) are the original 2.0 build plan and are kept as a historical record; some names there (Density, NumberClick, setDensity, setWidth) no longer exist. Where this file and the "Menu bar budget" in AGENTS.md disagree, AGENTS.md wins.
 Platform: macOS 14+, AppKit + SwiftUI, Swift 5 language mode.
 Every user-facing string goes through tr(en, zh), and the EN and 中文 strings must mean the same thing.
 Rev 3 supersedes rev 2. Rev-2 fixes are marked [R2]. The three rev-3 fixes are marked [R3]: explicit overrides, window-kind rules, and fallback-safe pinning.
@@ -152,7 +152,10 @@ Status sentences (L.status):
   - companion: "AeroSpace is paused. Windows stay where they are." / "AeroSpace 已暂停，窗口保持原位。"
 - Connecting: "Connecting…" / "正在连接…"
 - Problems:
-  - accessibility: "WorkspaceMenu needs Accessibility permission to move windows." / "WorkspaceMenu 需要辅助功能权限才能移动窗口。"
+  - accessibility, by its reason (`AccessProblem`):
+    - notAllowed: "WorkspaceMenu needs Accessibility permission to move windows." / "WorkspaceMenu 需要辅助功能权限才能移动窗口。"
+    - chosenApps (macOS 27.3): "Only the apps you chose are allowed. Tiling needs all of them." / "只允许了你选取的 App。平铺需要控制所有 App。"
+    - replaced, the app's files were replaced while it runs: "WorkspaceMenu was updated while it was running. Restart it to go on tiling." / "WorkspaceMenu 在运行时被更新了。重新启动后，平铺会继续。"
   - aeroSpaceNotRunning: "AeroSpace isn't running." / "AeroSpace 未运行。"
   - aeroSpaceNotInstalled: "AeroSpace isn't installed." / "未安装 AeroSpace。"
   - cliMissing: "The aerospace command-line tool wasn't found. Install AeroSpace or set AEROSPACE_CLI to its full path." / "找不到 aerospace 命令行工具。请安装 AeroSpace，或将 AEROSPACE_CLI 设为其完整路径。"
@@ -299,7 +302,7 @@ No other hues, gradients or per-display tints. App icons are the only full-colou
 2.7 Hud
 - Same API: show(_:symbol:failed:).
 - .hudWindow material, radius 10, 15 pt symbol, 13 pt medium text. Failed messages use the DS warn tint.
-- Shows for 1.6 s, then fades over 0.2 s.
+- Shows for 1.6 s, then fades over 0.2 s. A text that needs more than one line at 640 pt wraps and shows for 6 s.
 - Placed under the pointer at 12% of the screen height.
 - Never shows Undo and never captures ⌘Z.
 
@@ -369,7 +372,7 @@ Window:
 Sections, top to bottom:
 
 A. PROBLEM ROW (`PanelProblem.of(model)`, only when something needs the user; one DSBanner)
-- Engine or permission (PanelBody ≠ normal): the sentence and the one action that helps (Open Accessibility Settings, Try again now with the retry caption, Open AeroSpace, Get AeroSpace), plus Details where useful. The tiles are hidden.
+- Engine or permission (PanelBody ≠ normal): the sentence and the one action that helps (Open Accessibility Settings, or Restart WorkspaceMenu when its files were replaced; Try again now with the retry caption, Open AeroSpace, Get AeroSpace), plus Details where useful. The tiles are hidden.
 - Paused: L.status(.paused) with L.resume.
 - Otherwise the first model.attention check other than engine and accessibility, with its fix and Details, then "N more in Health" / "状态检查中还有 N 项".
 
@@ -735,6 +738,10 @@ Each row has a StatusDot, a title, a detail, at most one fix, and a Details disc
 1. Accessibility permission / 辅助功能权限
    - ok: "Allowed" / "已允许"
    - error: "Not allowed. WorkspaceMenu can't move windows." / "未允许，WorkspaceMenu 无法移动窗口。" → Open Accessibility Settings
+   - error, for one of the other reasons: its sentence (§1) → the same, or "Restart WorkspaceMenu" / "重新启动 WorkspaceMenu" when the files were replaced
+   - After ten seconds without the permission: " If System Settings shows that it is allowed, restart WorkspaceMenu." / "如果系统设置里显示已经允许，请重新启动 WorkspaceMenu。", with a second button for that. macOS can go on saying no after it was allowed.
+   - The name is the pane's in System Settings (`Permission.Pane`): it changed in macOS 27.0 and again in 27.3.
+   - Apps that can't be moved / 无法移动的 App, a row of its own while macOS keeps apps from the engine. info: "macOS keeps the windows of <apps> from WorkspaceMenu." / "macOS 不让 WorkspaceMenu 控制 <App> 的窗口。" warn, when the app's files were replaced while it runs: the reason → "Restart WorkspaceMenu" / "重新启动 WorkspaceMenu"
 2. Tiling engine / 平铺引擎
    - ok: "Running" / "运行中"
    - idle: "Paused" / "已暂停" → resume
@@ -805,6 +812,8 @@ Debug / 调试: "Write a status file for debugging" / "写入调试状态文件"
   - Strip: the warning mark.
   - Panel and Window: the empty state, plus setup step 1.
   - The 2 s poll reconnects and posts "Permission granted. Workspace switching is ready."
+  - Lost while tiling runs: the same states at once. If it is still missing 2 s later, or as soon as a shortcut does nothing because of it: "macOS no longer lets WorkspaceMenu move windows. Allow it again before you quit: the windows of other workspaces wait at the edge of the screen." / "macOS 不再允许 WorkspaceMenu 移动窗口。请先重新授权再退出：其他工作区的窗口还停在屏幕边缘。" The other reasons have their own text. The first shortcut after that message says why it does nothing; later ones say nothing, as the menu bar shows it.
+  - After ten seconds the Panel's caption, the Window's empty state, the guide and Health offer a restart.
 - Companion online:
   - No tag in the strip. Panel D shows "needs built-in tiling · Switch…".
   - The Window behaviour and Layouts pages and the mode/layout shortcut groups show a banner with their controls disabled.

@@ -1,14 +1,25 @@
 import AppKit
 
 /// A brief, click-through heads-up for shortcut actions and for feedback while no WorkspaceMenu surface is
-/// open (spec §2.7). It sits under the pointer, 12% up from the bottom of that screen, shows for 1.6 s and
-/// fades over 0.2 s. It never shows Undo and never captures ⌘Z.
+/// open (spec §2.7). It sits under the pointer, 12% up from the bottom of that screen, shows for 1.6 s, or for 6 s if it
+/// needs more than one line, and fades over 0.2 s. It never shows Undo and never captures ⌘Z.
 @MainActor
 final class Hud {
     static let shared = Hud()
     nonisolated static let visible: TimeInterval = 1.6
     static let fade: TimeInterval = 0.2
     nonisolated static let maxWidth: CGFloat = 640
+
+    /// The room a text needs that doesn't fit on one line between the margins, beside the icon. Nil if it does.
+    nonisolated static func wrapped(_ message: String) -> CGSize? {
+        let text = NSAttributedString(string: message, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+        let room = maxWidth - 2 * DS.Space.xl - 20 - DS.Space.m
+        if ceil(text.size().width) + 4 <= room { return nil }
+        let box = text.boundingRect(with: CGSize(width: room - 4, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin)
+        return CGSize(width: ceil(box.width) + 4, height: ceil(box.height))
+    }
+
+    nonisolated static func duration(_ message: String) -> TimeInterval { wrapped(message) == nil ? visible : 6 }
 
     private var panel: NSPanel?
     private var image: NSImageView?
@@ -22,7 +33,7 @@ final class Hud {
     private var generation = 0
 
     func show(_ message: String, symbol: String, failed: Bool = false, icon: NSImage? = nil,
-              key: FeedbackCenter.KeyAction? = nil, duration: TimeInterval = Hud.visible) {
+              key: FeedbackCenter.KeyAction? = nil, duration: TimeInterval? = nil) {
         guard !message.isEmpty, let (panel, size) = fill(message, symbol: symbol, failed: failed, icon: icon, key: key) else { return }
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
@@ -53,7 +64,7 @@ final class Hud {
             }
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (duration ?? (key == nil ? Self.duration(message) : Self.visible)), execute: work)
     }
 
     /// The panel with this message in it, and the size it needs, without showing it.
@@ -69,13 +80,18 @@ final class Hud {
             image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             image.contentTintColor = failed ? DS.NS.warn : .labelColor
         }
+        let wrapped = key == nil ? Self.wrapped(message) : nil
+        label.maximumNumberOfLines = wrapped == nil ? 1 : 0
+        label.lineBreakMode = wrapped == nil ? .byTruncatingTail : .byWordWrapping
+        label.preferredMaxLayoutWidth = wrapped?.width ?? 0
         label.stringValue = message
         keyCap.stringValue = " \(key?.key ?? "") "
         keyLabel.stringValue = key?.label ?? ""
         keyCap.isHidden = key == nil
         keyLabel.isHidden = key == nil
         stack.layoutSubtreeIfNeeded()
-        return (panel, NSSize(width: min(Self.maxWidth, max(180, stack.fittingSize.width + 2 * DS.Space.xl)), height: 44))
+        return (panel, NSSize(width: min(Self.maxWidth, max(180, stack.fittingSize.width + 2 * DS.Space.xl)),
+                              height: wrapped.map { $0.height + 2 * DS.Space.l } ?? 44))
     }
 
     /// A panel above other windows that never takes focus or clicks.

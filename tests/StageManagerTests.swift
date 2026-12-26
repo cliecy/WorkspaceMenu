@@ -17,7 +17,7 @@ private func checkStage(_ ok: Bool, _ msg: String, line: UInt = #line) {
 
 @MainActor
 private func freshGuard(_ stage: FakeStage) -> (StageManagerGuard, UserDefaults) {
-    let name = "StageManagerTests.\(UUID().uuidString)"
+    let name = testSuite("StageManagerTests")
     let defaults = UserDefaults(suiteName: name)!
     defaults.removePersistentDomain(forName: name)
     return (StageManagerGuard(defaults: defaults, system: stage), defaults)

@@ -3,14 +3,14 @@
 <p align="center">
   <a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/try-zh.png" height="60" alt="打开官网，直接上手玩"></a>
   &nbsp;
-  <a href="https://github.com/cliecy/WorkspaceMenu/releases/latest"><img src="docs/images/get-zh.png" height="60" alt="下载 Mac 版"></a>
+  <a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v3"><img src="docs/images/get-zh.png" height="60" alt="下载 Mac 版"></a>
 </p>
 
-<p align="center">免费开源。支持 macOS 14 及以上，Apple 芯片和 Intel 都能用。<a href="README.md">English</a></p>
+<p align="center">免费开源。需要 macOS 15.4 及以上和 Apple 芯片。系统更旧或是 Intel Mac，请用<a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v2">版本 2</a>，它是支持这些 Mac 的最后一个版本。<a href="README.md">English</a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/look-zh.png" width="100%" alt="抬眼一看，全都在。菜单栏画着每个工作区和里面的 App。"></a></p>
 
-<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/shapes-zh.gif" width="100%" alt="选个形状，它就不散。窗口开开关关，五种布局随时重新拼好。"></a></p>
+<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/shapes-zh.gif" width="100%" alt="选个形状，它就不散。窗口开开关关，六种布局随时重新拼好。"></a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/zh/"><img src="docs/images/unplug-zh.gif" width="100%" alt="线一拔，接着干活。拔掉显示器，工作区搬到笔记本上，插回去又回家。"></a></p>
 
@@ -22,7 +22,7 @@
 brew install --cask cliecy/tap/workspacemenu
 ```
 
-也可以[下载 ZIP](https://github.com/cliecy/WorkspaceMenu/releases/latest)。App 没有经过 Apple 公证，macOS 会拦住第一次启动，[这样放行](docs/install.zh-CN.md#首次打开)。
+也可以[下载 ZIP](https://github.com/cliecy/WorkspaceMenu/releases?q=v3)。App 没有经过 Apple 公证，macOS 会拦住第一次启动，[这样放行](docs/install.zh-CN.md#首次打开)。
 
 [新手引导](docs/getting-started.zh-CN.md) · [使用手册](docs/manual.zh-CN.md) · [布局](docs/window-modes.md#简体中文) · [安装与卸载](docs/install.zh-CN.md) · [更新内容](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
 

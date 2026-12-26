@@ -1,6 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// Whatever waits for keys, a mouse button or a gesture in Settings. One at a time: another one that starts ends it, or the next key
+/// would go to the wrong one and the shortcuts would stay off.
+enum Recorders {
+    fileprivate static let name = Notification.Name("WorkspaceMenu.recorderBegan")
+    static func began(_ id: String) { NotificationCenter.default.post(name: name, object: id) }
+}
+
+extension View {
+    /// Runs when a recorder other than `id` starts.
+    func onOtherRecorder(_ id: String, _ end: @escaping () -> Void) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: Recorders.name)) { if $0.object as? String != id { end() } }
+    }
+}
+
 /// Records a global shortcut (§4.13). Click Record, then press keys: Esc cancels, Delete clears, and the
 /// combination needs ⌘, ⌥ or ⌃ (or is an F-key). Conflicts show inline, and taking a combination from another
 /// action asks first. Starts by itself when "Set shortcut…" opened the page for this key.
@@ -17,9 +31,6 @@ struct KeyRecorder: View {
         self.model = model
         self.key = key
     }
-
-    /// Posted when a recorder starts, so only one records at a time.
-    private static let began = Notification.Name("WorkspaceMenu.keyRecorderBegan")
 
     var body: some View {
         let hotkeys = model.hotkeys
@@ -87,9 +98,7 @@ struct KeyRecorder: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             if recording { finish() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Self.began)) { note in
-            if recording, note.object as? String != key { finish() }
-        }
+        .onOtherRecorder(key) { if recording { finish() } }
     }
 
     static var usedByConfig: String { tr("Used by your config file", "已被配置文件占用") }
@@ -123,7 +132,7 @@ struct KeyRecorder: View {
     }
 
     private func start() {
-        NotificationCenter.default.post(name: Self.began, object: key)
+        Recorders.began(key)
         message = nil
         pendingMove = nil
         recording = true
@@ -147,7 +156,7 @@ struct KeyRecorder: View {
             return
         }
         let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: flags)
-        guard shortcut.isAcceptable else { return } // Keep recording; the hint says what is needed.
+        guard shortcut.isAcceptable, !KeyCapture.isGlobe(event.keyCode, event.modifierFlags) else { return } // Keep recording; the hint says what is needed.
         finish()
         switch Self.decide(shortcut, for: key, current: model.hotkeys.shortcuts, reserved: model.hotkeys.reserved()) {
         case .unchanged:
@@ -186,6 +195,11 @@ struct KeyRecorder: View {
 
 /// The names of the actions shortcuts can run, as the Shortcuts page and its questions show them.
 enum ShortcutTitles {
+    /// The workspace of an action such as "workspace.go.3".
+    static func workspace(_ key: String, _ prefix: String) -> String? {
+        key.hasPrefix(prefix) && key.count > prefix.count ? String(key.dropFirst(prefix.count)) : nil
+    }
+
     static func title(for key: String, unified: Bool = false) -> String {
         if key == "panel" { return tr("Open the panel", "打开面板") }
         if key.hasPrefix("workspace.go.") { return L.goToWorkspace(String(key.dropFirst("workspace.go.".count))) }

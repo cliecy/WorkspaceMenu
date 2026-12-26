@@ -51,11 +51,17 @@ final class FeedbackCenter: ObservableObject {
     var hudEnabled: () -> Bool = { UserDefaults.standard.object(forKey: FeedbackCenter.hudKey) as? Bool ?? true }
     /// Shows a heads-up. Injectable for tests.
     var hud: (_ text: String, _ symbol: String, _ failed: Bool) -> Void = { text, symbol, failed in
+        #if !TESTING // Tests draw nothing on the screen
         Hud.shared.show(text, symbol: symbol, failed: failed)
+        #endif
     }
     /// A heads-up with the app's icon or a key cap. Injectable for tests.
     var hudWithKey: (_ text: String, _ symbol: String, _ icon: NSImage?, _ key: KeyAction?, _ duration: TimeInterval?) -> Void = {
-        Hud.shared.show($0, symbol: $1, icon: $2, key: $3, duration: $4 ?? Hud.visible)
+        #if TESTING
+        _ = ($0, $1, $2, $3, $4)
+        #else
+        Hud.shared.show($0, symbol: $1, icon: $2, key: $3, duration: $4)
+        #endif
     }
 
     private var timer: DispatchWorkItem?

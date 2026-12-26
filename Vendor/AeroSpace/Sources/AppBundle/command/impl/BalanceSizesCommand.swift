@@ -4,13 +4,17 @@ import Foundation
 
 struct BalanceSizesCommand: Command {
     let args: BalanceSizesCmdArgs
-    /*conforms*/ let shouldResetClosedWindowsCache = false
+    /*conforms*/ let shouldResetClosedWindowsCache = true // WorkspaceMenu: the old sizes don't come back
 
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
         if target.workspace.windowMode == .onDemand, let handler = workspaceMenuActionHandler {
             let result = await handler("arrange", "apply", target.workspace.name)
             return result.ok ? .succ : .fail(io.err(result.message))
+        }
+        if target.workspace.scrolls { // WorkspaceMenu
+            balanceStrip(target.workspace)
+            return .succ
         }
         // WorkspaceMenu: a workspace that keeps a layout gets the layout's own proportions back at the next pass.
         if target.workspace.keptRecipe != nil {

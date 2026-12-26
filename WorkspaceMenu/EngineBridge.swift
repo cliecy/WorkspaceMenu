@@ -22,6 +22,7 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 
@@ -29,10 +30,24 @@ final class EmbeddedWindowEngine: WindowEngine {
         switch layout {
         case .free: return .free
         case .shaped(let recipe): return .shaped(recipe)
+        case .scrolling: return .scrolling
         }
     }
 
+    static func setSwitchStyle(_ style: SwitchStyle?) {
+        workspaceMenuSetSwitchStyle(style.flatMap { WorkspaceMenuSwitchStyle(rawValue: $0.rawValue) })
+    }
+
+    static func setPointerStaysOnSwitch(_ stays: Bool) { workspaceMenuPointerStaysOnSwitch = stays }
+    static var pointerFollowsFocus: Bool { workspaceMenuPointerFollowsFocus() }
+
     func promoteFocusedWindow() -> Bool { workspaceMenuPromoteFocusedWindow() }
+
+    func scrolls(_ workspace: String) -> Bool { workspaceMenuScrolls(workspace) }
+
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool {
+        WorkspaceMenuStripAction(rawValue: action.rawValue).map { workspaceMenuRunStripAction($0, workspace: workspace) } ?? false
+    }
 
     func focusedWorkspace() -> String { workspaceMenuFocusedWorkspace() }
 
@@ -56,6 +71,12 @@ final class EmbeddedWindowEngine: WindowEngine {
         workspaceMenuSetRootLayout(layout, workspace: workspace)
     }
 
+    func atRest() async { await workspaceMenuWindowsAtRest() }
+
+    var isMovingWindows: Bool { workspaceMenuIsMovingWindows }
+
+    func windowsAside() -> [String: WindowsAside] { workspaceMenuWindowsAside().mapValues { WindowsAside(left: $0.left, right: $0.right) } }
+
     func handFloatedWindows() -> Set<UInt64> { workspaceMenuHandFloatedWindows() }
 
     func maximizedWindows() async -> [String: MaximizedWindow] {
@@ -67,7 +88,38 @@ final class EmbeddedWindowEngine: WindowEngine {
 
     func list(_ arguments: [String]) async -> Data? { await workspaceMenuList(arguments) }
 
+    func hasBinding(_ chord: ConfigChord) -> Bool { workspaceMenuHasBinding(chord.keys, mode: chord.mode) }
+    func runBinding(_ chord: ConfigChord) { workspaceMenuRunBinding(chord.keys, mode: chord.mode) }
+    func runCommand(_ command: String) { workspaceMenuRunCommand(command) }
+    func switchWorkspace(_ arguments: [String], then: @escaping @MainActor (Bool) -> Void) { workspaceMenuSwitch(arguments, then: then) }
+    func pressesKeys(isCommand: Bool) { workspaceMenuPressesKeys(isCommand: isCommand) }
+    func renewEscape() { workspaceMenuRenewEscape() }
+    func setRowGesture(_ isOn: Bool) { workspaceMenuSetRowGesture(isOn) }
+    func fingersDown(at pointer: CGPoint) { workspaceMenuFingersDown(at: pointer) }
+
+    func panRow(_ phase: RowPan, translation: CGFloat, velocity: CGFloat, at pointer: CGPoint, time: TimeInterval) -> RowPanAnswer {
+        let phase: StripPanPhase = switch phase {
+        case .began: .began
+        case .changed: .changed
+        case .ended: .ended
+        case .cancelled: .cancelled
+        }
+        return switch workspaceMenuStripPan(phase, translation: translation, velocity: velocity, at: pointer, time: time) {
+        case .taken: .taken
+        case .busy: .busy
+        case .noRow: .noRow
+        }
+    }
+    func noteSwipe(_ text: String) { workspaceMenuNoteSwipe(text) }
+    static func pointerMoved(_ handler: @escaping @MainActor (CGPoint) -> Void) { workspaceMenuPointerMoved = handler }
+
     func noteRuleFloated(_ id: UInt64) { workspaceMenuNoteRuleFloated(id) }
+
+    func canMoveWindows() -> Bool { workspaceMenuCanMoveWindows() }
+
+    func confirmAccess() async -> Bool { await workspaceMenuConfirmAccess() }
+
+    func refusedApps() -> [String] { workspaceMenuRefusedApps() }
 
     func toggleFloating() async -> FloatingToggle {
         switch await workspaceMenuToggleFocusedFloating() {
@@ -101,31 +153,28 @@ final class EmbeddedWindowEngine: WindowEngine {
 }
 
 extension EmbeddedWindowEngine: WindowPlacesEngine {
-    func placements() -> [WindowPlacement] {
-        workspaceMenuWindowPlacements().map { item in
-            let state: WindowPlacement.State
-            switch item.state {
-            case .normal: state = .normal
-            case .minimized: state = .minimized
-            case .hiddenApp: state = .hiddenApp
-            case .fullscreen: state = .fullscreen
-            case .popup: state = .popup
-            }
-            return WindowPlacement(
-                id: item.id, pid: item.pid, bundleId: item.bundleId, workspace: item.workspace,
-                workspaceVisible: item.workspaceVisible, state: state, floating: item.floating,
-                keepsGeometry: item.keepsGeometry, hiddenInCorner: item.hiddenInCorner,
-                hiddenPosition: item.hiddenPosition, floatingSize: item.floatingSize, tileFrame: item.tileFrame,
-                monitorFrame: item.monitorFrame, monitorVisibleFrame: item.monitorVisibleFrame)
-        }
-    }
-
-    func floatingWindows(_ name: String) async -> [LayoutWindow] {
-        await workspaceMenuFloatingWindowFrames(name).map { LayoutWindow(id: $0.id, frame: $0.frame, focused: $0.isFocused) }
-    }
+    func placements() -> [WindowPlacement] { workspaceMenuWindowPlacements() }
+    func arrangement() -> SavedArrangement { workspaceMenuArrangement() }
+    func restore(_ saved: SavedArrangement?, sameSession: Bool) { workspaceMenuRestore(saved, sameSession: sameSession) }
+    var isWaiting: Bool { workspaceMenuIsWaiting() }
+    func stopWaiting() { workspaceMenuStopWaiting() }
 
     func restoreForQuit(_ frames: [UInt64: CGRect], timeout: TimeInterval) -> Int {
         workspaceMenuRestoreFramesForQuit(frames, timeout: timeout)
+    }
+}
+
+extension StuckWindows {
+    /// What to say, and the exit code.
+    @MainActor static func bringBack() -> (message: String, code: Int32) {
+        // Whoever is running parks windows in corners on purpose, and quitting it brings them back
+        guard !EngineSession.externalRunning else { return ("AeroSpace is running. Quit it first.", 1) }
+        guard EngineSession.takeLock() >= 0 else { return ("WorkspaceMenu is running. Quit it first: that brings the windows back too.", 1) }
+        guard Permission.trusted else { return ("WorkspaceMenu may not move windows. Allow it in System Settings > Privacy & Security.", 1) }
+        let recorder = WindowRecorder()
+        let known = recorder.file.read().map { recorder.known(in: $0, ScreenLock.windowOwners()) } ?? []
+        let recorded = Dictionary(known.compactMap { window in window.frame.map { (window.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return ("Windows brought back: \(workspaceMenuBringWindowsBack(recorded: recorded, screens: ScreenGeometry.areas()))", 0)
     }
 }
 #endif

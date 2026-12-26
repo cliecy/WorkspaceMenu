@@ -54,6 +54,11 @@ func setUpWorkspacesForTests() {
     config.defaultRootContainerOrientation = .horizontal // Make default layout predictable
 
     // Don't create any bindings and workspaces for tests
+    resetHotKeys()
+    TestKey.all = [:]
+    TestKey.elsewhere = []
+    makeBindingKey = { TestKey($0, $1) }
+    activeMode = mainModeId
     config.modes = [mainModeId: Mode(bindings: [:])]
     config.persistentWorkspaces = []
 
@@ -62,6 +67,18 @@ func setUpWorkspacesForTests() {
             child.unbindFromParent()
         }
     }
+    // Windows that an earlier test left there have the same numbers as those of this one
+    for child in macosMinimizedWindowsContainer.children + macosPopupWindowsContainer.children { child.unbindFromParent() }
+    FocusOwner.shared.reset()
+    FocusOwner.shared.insist = { _ in } // Tests bring nothing to the front
+    FocusOwner.shared.appInFront = { nil }
+    FocusOwner.shared.windows = { $0(nil) }
+    FocusOwner.shared.app = { _ in TestApp.shared }
+    FocusOwner.shared.isNoApp = { _ in false }
+    DisplayPath.shared.reset()
+    FloatingMoves.shared.reset()
+    workspaceMenuMoveSlotHandler = nil
+    resetHoverForTests()
     check(Workspace.get(byName: "setUpWorkspacesForTests").focusWorkspace())
     Workspace.garbageCollectUnusedWorkspaces()
     check(globalFocus.workspace.isEffectivelyEmpty)
@@ -79,13 +96,57 @@ func setUpWorkspacesForTests() {
     workspaceMenuOnDemandWindowAdded = nil
     resetWorkspaceMonitorShapesForTests()
     resetTilingLayoutsForTests()
+    smallestSizes = [:]
+    narrowWidths = [:]
+    displaysClipWindows = { true }
+    unsafe mouseForTests = mouseAtRest
+    picturesPerSecond = { _ in 60 }
+    makeRowDisplayLink = { _, _ in nil }
+    swipesPictures = false
+    rowGestureIsOn = true
+    resetPanForTests()
+    RowGlides.shared.end()
+    SwitchMotion.reducesMotion = { false }
     resetWorkspaceWindowSetsForTests()
     resetFloatingOriginsForTests()
-    CornerArrivals.shared.forgetAll()
-    CornerArrivals.shared.limit = CornerArrivals.defaultLimit
-    CornerArrivals.shared.focusLimit = CornerArrivals.defaultFocusLimit
+    RefusedApps.shared.reset()
+    WindowPermission.shared = WindowPermission(refused: .shared)
+    workspaceMenuShortcutRefused = nil
+    RefreshOwner.shared.reset()
+    RowFill.shared.end()
+    RowFill.shared = RowFill(FakeRowPictures(isAllowed: false))
+    SwitchDriver.shared = SwitchDriver(.none)
     nativeTabsServerForTests = nil
     NativeTabs.shared.reset()
+    SavedPlaces.resetForTests()
+    LeftPlaces.resetForTests()
+    workspaceMenuArrangementNoted = nil
+}
+
+/// A key that the engine has taken from all apps. It doesn't reach the Mac that runs the tests.
+@MainActor
+final class TestKey: BindingKey {
+    static var all: [String: TestKey] = [:]
+    static var taken: Set<String> { Set(all.values.filter(\.isRegistered).map(\.name)) }
+    /// Keys that another shortcut has. macOS gives each of them only once, and tells nobody when it is free again.
+    static var elsewhere: Set<String> = []
+
+    let name: String
+    var isEnabled = true { didSet { isRegistered = isEnabled && !Self.elsewhere.contains(name) } }
+    private var isRegistered = true
+    private let pressed: () -> Void
+
+    init(_ binding: HotkeyBinding, _ pressed: @escaping () -> Void) {
+        name = binding.descriptionWithKeyNotation
+        self.pressed = pressed
+        isRegistered = !Self.elsewhere.contains(name)
+        Self.all[name] = self
+    }
+
+    /// The app in front gets it if the engine hasn't taken it.
+    static func press(_ name: String) {
+        if let key = all[name], key.isRegistered { key.pressed() }
+    }
 }
 
 extension ParsedCmd {
@@ -147,3 +208,18 @@ extension FocusCommand {
 }
 
 func parseCommand(_ raw: String) -> ParsedCmd<Shell<any Command>> { parseCommand(raw, allowExecAndForget: true, allowEval: true) }
+
+/// Plans the visible workspaces and gives the windows of this one their frames. The apps do as they are told.
+@MainActor
+func layOut(_ workspace: Workspace) async throws {
+    var known: FramePlan.Knowledge = [:]
+    for window in Workspace.all.flatMap(\.allLeafWindowsRecursive) {
+        known[window.windowId] = FramePlan.Known(seen: try await window.getAxRect(.nonCancellable))
+    }
+    let plan = FramePlan.make(known, held: nil, paused: false)
+    check(plan.store())
+    for shown in plan.displays.flatMap(\.windows) where shown.workspace === workspace { shown.window.setAxFrame(shown.topLeft, shown.size) }
+}
+
+/// Nobody touches it. Otherwise a test would see the button that whoever sits at this Mac is pressing.
+let mouseAtRest = (isLeftButtonDown: false, location: Point(x: 0, y: 0))

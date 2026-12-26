@@ -1,0 +1,396 @@
+Remove the tests of parts we did not take (UPSTREAM.md lists them) and the imports of those modules.
+Two tests build the same border style directly, because Defi's border settings stayed behind.
+Every other test that stays is unchanged.
+
+diff --git a/Tests/DefiMacOSTests/OverviewPreviewTests.swift b/Tests/DefiMacOSTests/OverviewPreviewTests.swift
+index 7cf5548..2d4316b 100644
+--- a/Tests/DefiMacOSTests/OverviewPreviewTests.swift
++++ b/Tests/DefiMacOSTests/OverviewPreviewTests.swift
+@@ -6,66 +6,11 @@ import DefiModel
+ import Testing
+ import ScreenCaptureKit
+ @testable import DefiMacOS
+-@testable import DefiUI
+ 
+ private let windowPixelsBitmapInfo = CGBitmapInfo(rawValue:
+   CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+ 
+ struct OverviewPreviewTests {
+-  @MainActor @Test func emptyWorkspaceClosingZoomsWallpaperToFullScreen() throws {
+-    let screen = try #require(NSScreen.main)
+-    let workspaceID = WorkspaceID(rawValue: "empty")
+-    let projection = OverviewProjection(monitorID: MonitorID(rawValue: 1), workspaces: [
+-      OverviewWorkspaceProjection(workspaceID: workspaceID,
+-        frame: Rect(x: 100, y: 80, width: 320, height: 200), windows: []),
+-    ])
+-    let wallpaper = NSImage(size: NSSize(width: 16, height: 10), flipped: false) { rect in
+-      NSColor.systemBlue.setFill(); rect.fill(); return true
+-    }
+-    #expect(OverviewPreviewClosingScene(projection: projection, workspaceID: workspaceID,
+-      screen: screen, previews: [:], targets: [], windows: [:]) == nil)
+-    let scene = try #require(OverviewPreviewClosingScene(projection: projection,
+-      workspaceID: workspaceID, screen: screen, previews: [:], wallpaper: wallpaper,
+-      targets: [], windows: [:]))
+-    let item = try #require(scene.layer.sublayers?.first)
+-    #expect(item.frame == CGRect(x: 100, y: 80, width: 320, height: 200))
+-    scene.animate(duration: 0.22)
+-    #expect(abs(item.frame.width - scene.layer.bounds.width) < 0.5)
+-    #expect(abs(item.frame.height - scene.layer.bounds.height) < 0.5)
+-    #expect(item.frame.origin == .zero)
+-    #expect(item.cornerRadius == 0)
+-    // A scale would stretch the cropped wallpaper: the card grows its bounds instead.
+-    #expect(CATransform3DIsIdentity(item.transform))
+-  }
+-
+-  @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
+-    let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+-    let visible = (native: CGRect(x: 4, y: 34, width: 2552, height: 1356),
+-      target: CGRect(x: 500, y: 300, width: 1276, height: 678))
+-    // Parked at the left edge, its column is right of the visible one.
+-    let parked = CGRect(x: -1269, y: 34, width: 1270, height: 1356)
+-    let parkedTarget = CGRect(x: 1784, y: 300, width: 635, height: 678)
+-    #expect(overviewWindowIsParked(parked, in: screen))
+-    #expect(!overviewWindowIsParked(CGRect(x: 1800, y: 34, width: 1270, height: 1356), in: screen))
+-    #expect(overviewZoomSource(native: visible.native, target: visible.target, screen: screen,
+-      anchor: visible) == visible.native)
+-    #expect(overviewZoomSource(native: parked, target: parkedTarget, screen: screen, anchor: visible)
+-      == CGRect(x: 2572, y: 34, width: 1270, height: 1356))
+-    #expect(overviewZoomSource(native: parked, target: parkedTarget, screen: screen, anchor: nil) == nil)
+-  }
+-
+-  @MainActor
+-  private func makeController(
+-    idlePreparationRequested: (@MainActor () -> Void)? = nil,
+-    notificationCenter: NotificationCenter = .default
+-  ) -> OverviewController {
+-    OverviewController(
+-      focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
+-      drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in },
+-      idlePreparationRequested: idlePreparationRequested ?? {},
+-      notificationCenter: notificationCenter, commitScrollOffsets: { _ in })
+-  }
+-
+   private func waitForQueued(_ limiter: OverviewCaptureLimiter) async {
+     for _ in 0..<1_000 {
+       if await limiter.waitingCount == 1 { break }
+@@ -86,20 +31,6 @@ struct OverviewPreviewTests {
+       frame: Rect(x: 0, y: 0, width: width, height: height), distance: 0)
+   }
+ 
+-  @MainActor @Test func pressureRecoveryRequestsPreloadingWithoutAnotherOpening() {
+-    var preparations = 0
+-    let controller = makeController(idlePreparationRequested: { preparations += 1 },
+-      notificationCenter: NotificationCenter())
+-    controller.handleMemoryPressure(.normal)
+-    #expect(preparations == 0)
+-    controller.handleMemoryPressure(.warning)
+-    controller.handleMemoryPressure(.critical)
+-    controller.handleMemoryPressure(.normal)
+-    #expect(preparations == 1)
+-    controller.handleMemoryPressure(.normal)
+-    #expect(preparations == 1)
+-  }
+-
+   @Test func deniedCaptureStopsAllQueuedAndFutureAttempts() async {
+     let limiter = OverviewCaptureLimiter(limit: 1)
+     #expect(await limiter.acquire())
+@@ -151,78 +82,6 @@ struct OverviewPreviewTests {
+     await limiter.release()
+   }
+ 
+-  @MainActor @Test func titleRasterCacheReusesLabelsAndBoundsMemory() throws {
+-    let cache = OverviewTitleCache(maximumBytes: 12_000)
+-    let id = WindowID(rawValue: 1)
+-    let label = try #require(cache.label(for: id, text: "Finder", fontSize: 13,
+-      maximumWidth: 200, scale: 2))
+-    for _ in 0..<120 {
+-      let repeated = try #require(cache.label(for: id, text: "Finder", fontSize: 13,
+-        maximumWidth: 200, scale: 2))
+-      #expect(repeated.image === label.image)
+-    }
+-    let smaller = try #require(cache.label(for: id, text: "Finder", fontSize: 10,
+-      maximumWidth: 200, scale: 2))
+-    #expect(smaller.image === label.image)
+-    #expect(abs(smaller.intrinsicSize.width - label.intrinsicSize.width * 10 / 13) < 0.001)
+-    #expect(cache.rasterizationCount == 1)
+-    let changed = try #require(cache.label(for: id, text: "Downloads", fontSize: 13,
+-      maximumWidth: 200, scale: 2))
+-    #expect(changed.image !== label.image)
+-    #expect(cache.rasterizationCount == 2)
+-    for value in 2..<50 {
+-      _ = cache.label(for: WindowID(rawValue: UInt64(value)), text: "Downloads",
+-        fontSize: 13, maximumWidth: 200, scale: 2)
+-      #expect(cache.byteCount <= 12_000)
+-    }
+-    cache.prune(windowIDs: [])
+-    #expect(cache.byteCount == 0)
+-  }
+-
+-  @Test @MainActor
+-  func unchangedOverviewPresentationDoesNotRequestAnotherDraw() {
+-    let monitorID = MonitorID(rawValue: 1)
+-    let view = OverviewView(monitorID: monitorID, delegate: makeController())
+-    let snapshot = OverviewSnapshot(monitors: [], monitorFrames: [:], windows: [:])
+-    let projection = OverviewProjection(monitorID: monitorID, workspaces: [])
+-    func update(radius: Double) -> Bool {
+-      view.update(snapshot: snapshot, projection: projection, selection: nil, drag: nil,
+-        borderStyle: WindowBorderStyle(config: BordersConfig()),
+-        windowCornerRadius: radius, previews: [:], previewOpacities: [:])
+-    }
+-    #expect(update(radius: 12))
+-    #expect(update(radius: 12) == false)
+-    #expect(update(radius: 14))
+-  }
+-
+-  @Test @MainActor
+-  func searchBarReservesABandOnlyWhenEnabled() {
+-    let view = OverviewView(monitorID: MonitorID(rawValue: 1), delegate: makeController())
+-    view.frame = NSRect(x: 0, y: 0, width: 1_200, height: 800)
+-    #expect(view.projectionBounds.minY > 0)
+-    #expect(!view.filterField.isHidden, "The bar invites typing before the first key")
+-    view.showsSearchBar = false
+-    #expect(view.projectionBounds == view.bounds && view.filterField.isHidden)
+-    view.filter = OverviewFilterPresentation(query: "mail", matchCount: 1)
+-    #expect(!view.filterField.isHidden, "Without the bar, the field still shows the query")
+-    let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: true)
+-    window.contentView = view
+-    window.makeFirstResponder(view.filterField)
+-    view.filter = OverviewFilterPresentation(query: "", matchCount: 0)
+-    #expect(view.filterField.isHidden)
+-    #expect(window.firstResponder === view.filterField, "Clearing the query keeps keyboard input")
+-  }
+-
+-  @Test("Without previews or Screen Recording the Overview parks windows; permission is requested once")
+-  func overviewDegradesWithoutCapturePermission() {
+-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: false, screenCaptureAccessGranted: true))
+-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: false))
+-    #expect(!overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: true))
+-    #expect(overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: false))
+-    #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: true))
+-    #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: true, hasRequestedPermission: false))
+-  }
+-
+   @Test
+   func `Capture budget keeps recent windows sharp, reduces older ones, then drops`() {
+     func entry(_ id: UInt64, bytes: Int, reducible: Bool, shown: TimeInterval) -> WindowCaptureBudgetEntry {
+@@ -388,24 +247,4 @@ struct OverviewPreviewTests {
+     #expect(ribbonProxyPictureMatches(captured: reduced.size, native: Rect(x: 0, y: 0, width: 1_024, height: 512)))
+   }
+ 
+-  @Test
+-  func `Blurred title band copy is small and keeps the picture aspect`() throws {
+-    let image = try makeRGBImage(width: 1_600, height: 1_000) { context in
+-      context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+-      context.fill(CGRect(x: 0, y: 0, width: 800, height: 1_000))
+-    }
+-    let blurred = try #require(overviewBlurredPreview(image))
+-    #expect(blurred.width == 256 && blurred.height == 160)
+-  }
+-
+-  @Test
+-  func `Preview reveal fades in and respects reduced motion`() {
+-    #expect(overviewPreviewOpacity(startedAt: 10, now: 10, reduceMotion: false) == 0)
+-    #expect(overviewPreviewOpacity(startedAt: 10, now: 10.1, reduceMotion: false) < 0.25)
+-    let midpoint = overviewPreviewOpacity(startedAt: 10, now: 10.225, reduceMotion: false)
+-    #expect(midpoint > 0.45 && midpoint < 0.55)
+-    #expect(overviewPreviewOpacity(startedAt: 10, now: 10.45, reduceMotion: false) == 1)
+-    #expect(overviewPreviewOpacity(startedAt: 10, now: 10, reduceMotion: true) == 1)
+-  }
+-
+ }
+diff --git a/Tests/DefiMacOSTests/RibbonProxyRecordingTests.swift b/Tests/DefiMacOSTests/RibbonProxyRecordingTests.swift
+index 43ad324..29ff35f 100644
+--- a/Tests/DefiMacOSTests/RibbonProxyRecordingTests.swift
++++ b/Tests/DefiMacOSTests/RibbonProxyRecordingTests.swift
+@@ -3,7 +3,6 @@ import DefiModel
+ import Testing
+ 
+ @testable import DefiMacOS
+-@testable import DefiUI
+ 
+ struct RibbonProxyRecordingTests {
+   @Test @MainActor
+diff --git a/Tests/DefiMacOSTests/RibbonProxyTests.swift b/Tests/DefiMacOSTests/RibbonProxyTests.swift
+index 9dd28f7..da75eaa 100644
+--- a/Tests/DefiMacOSTests/RibbonProxyTests.swift
++++ b/Tests/DefiMacOSTests/RibbonProxyTests.swift
+@@ -7,7 +7,6 @@ import DefiModel
+ import Metal
+ import Testing
+ @testable import DefiMacOS
+-@testable import DefiUI
+ 
+ struct RibbonProxyTests {
+   @Test
+@@ -151,113 +150,6 @@ struct RibbonProxyTests {
+     #expect(ribbonProxyDistance(Rect(x: 1000, y: 0, width: 400, height: 800), viewport) == 1)
+   }
+ 
+-  @Test func onlyTheDisplayALayoutMovesPresentsWithSeveralDisplays() {
+-    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), c = WindowID(rawValue: 3)
+-    let left = WindowProxyMonitor(viewport: Rect(x: 0, y: 0, width: 1000, height: 800), windowIDs: [a, b])
+-    let frame = Rect(x: 0, y: 0, width: 500, height: 800)
+-    let moved = Rect(x: -400, y: 0, width: 500, height: 800)
+-    func moves(_ monitor: WindowProxyMonitor, displays: Int = 2, targets: [WindowID: Rect],
+-      previous: [WindowID: Rect], opened: Set<WindowID> = [], dropped: WindowID? = nil) -> Bool {
+-      windowProxyDisplayMoves(monitor, displayCount: displays, ribbonTargets: targets,
+-        previousRibbonFrames: previous, opened: opened, dropped: dropped)
+-    }
+-    #expect(!moves(left, targets: [a: frame], previous: [a: frame, c: frame]))
+-    #expect(moves(left, displays: 1, targets: [a: frame], previous: [a: frame]))
+-    // A floating window opening over a still ribbon needs no overlay, on any display count.
+-    #expect(!moves(left, displays: 1, targets: [a: frame], previous: [a: frame], opened: [b]))
+-    #expect(moves(left, displays: 1, targets: [a: moved], previous: [a: frame], opened: [b]))
+-    // Tiled: it enters the ribbon, so the layout does move.
+-    #expect(moves(left, displays: 1, targets: [a: frame, b: frame], previous: [a: frame], opened: [b]))
+-    #expect(moves(left, targets: [a: moved], previous: [a: frame]))
+-    #expect(moves(left, targets: [a: frame, b: frame], previous: [a: frame]))
+-    // A window leaving the ribbon (closed, sent away) reflows the display.
+-    #expect(moves(left, targets: [a: frame], previous: [a: frame, b: frame]))
+-    #expect(!moves(left, targets: [a: frame], previous: [a: frame], opened: [b]))
+-    #expect(!moves(left, targets: [a: frame], previous: [a: frame], opened: [c], dropped: c))
+-    #expect(moves(left, targets: [a: frame], previous: [a: frame], dropped: a))
+-    // A window this layout skips (a focus change pending elsewhere) stays where it is.
+-    #expect(!windowProxyDisplayMoves(left, displayCount: 2, ribbonTargets: [:],
+-      previousRibbonFrames: [a: frame], opened: [], dropped: nil, skipped: [a]))
+-    var switched = left
+-    switched.workspaceShift = -800
+-    #expect(moves(switched, targets: [:], previous: [:]))
+-  }
+-
+-  @Test func aSkippedRibbonMoveIsDeferredToTheLayoutThatWritesIt() {
+-    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), c = WindowID(rawValue: 3)
+-    let slot = Rect(x: 0, y: 40, width: 500, height: 800)
+-    let next = Rect(x: 400, y: 40, width: 500, height: 800)
+-    let frames = [a: next, b: next, c: slot].map { FrameAssignment(windowID: $0.key, frame: $0.value) }
+-    // Only a skipped window whose place changed waits: written or unmoved ones do not.
+-    #expect(windowProxyDeferredMoves(frames, previous: [a: slot, b: slot, c: slot], skipped: [a, c]) == [a])
+-    #expect(windowProxyDeferredMoves(frames, previous: [:], skipped: [a]).isEmpty)
+-  }
+-
+-  @Test func `A tab sent behind the shown one stays under it, and a parked tab stays parked`() {
+-    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), c = WindowID(rawValue: 3)
+-    let shown = Rect(x: 16, y: 40, width: 484, height: 800)
+-    let indicators = tabIndicators([
+-      Column(windows: [a, b, c], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+-    ])
+-    // a was on screen before this layout, c already parked.
+-    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [b: shown],
+-      previousRibbonFrames: [a: Rect(x: 0, y: 40, width: 500, height: 400)]) == [a: shown])
+-    // The shown tab out of this layout: nothing to stay under.
+-    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [:], previousRibbonFrames: [a: shown]).isEmpty)
+-  }
+-
+-  @Test func aLayoutLimitedToOneDisplayLeavesTheOtherStillOnTheNextFullLayout() {
+-    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
+-    let slot = Rect(x: 0, y: 40, width: 500, height: 800)
+-    let next = Rect(x: -400, y: 40, width: 500, height: 800)
+-    let side = Rect(x: 2564, y: -932, width: 488, height: 915)
+-    let external = WindowProxyMonitor(viewport: Rect(x: 0, y: 0, width: 2560, height: 1440), windowIDs: [a])
+-    let builtIn = WindowProxyMonitor(viewport: Rect(x: 2560, y: -949, width: 1512, height: 949),
+-      windowIDs: [b], laidOut: false)
+-    let history = windowProxyRibbonHistory([FrameAssignment(windowID: a, frame: next)],
+-      previous: [a: slot, b: side], monitors: [external, builtIn])
+-    #expect(history == [a: next, b: side])
+-    let laidOut = WindowProxyMonitor(viewport: builtIn.viewport, windowIDs: [b])
+-    #expect(!windowProxyDisplayMoves(laidOut, displayCount: 2, ribbonTargets: [a: next, b: side],
+-      previousRibbonFrames: history, opened: [], dropped: nil))
+-    // Laid out without ribbon frames (an emptied workspace), its windows have left.
+-    #expect(windowProxyRibbonHistory([FrameAssignment(windowID: a, frame: next)],
+-      previous: [a: slot, b: side], monitors: [external, laidOut]) == [a: next])
+-  }
+-
+-  @Test func `A floating window a command resizes travels from where it is`() {
+-    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), parked = WindowID(rawValue: 3)
+-    let viewport = Rect(x: 0, y: 25, width: 1_440, height: 875)
+-    let from = Rect(x: 440, y: 42, width: 560, height: 700), to = Rect(x: 360, y: 42, width: 720, height: 700)
+-    let column = Rect(x: 0, y: 40, width: 700, height: 800), sliver = Rect(x: 1_439, y: 42, width: 560, height: 700)
+-    let observed = [a: from, b: column, parked: sliver]
+-    let targets = [a: to, b: column, parked: to]
+-    let moved = windowProxyMovedFloats(targets, floating: [a, parked], observed: observed,
+-      previousRibbon: [b: column], viewport: viewport)
+-    // One coming back from parking is no resize.
+-    #expect(moved == [a])
+-    let plan = windowProxyMotion(ribbonTargets: [b: column], otherTargets: [a: to], previousLogical: [b: column],
+-      observed: observed, movedFloats: moved, viewport: viewport).first { $0.id == a }
+-    #expect(plan?.from == from && plan?.to == to)
+-    // Its display moves even when its strip holds still or is empty.
+-    let monitor = WindowProxyMonitor(viewport: viewport, windowIDs: [a, b])
+-    #expect(windowProxyDisplayMoves(monitor, displayCount: 2, ribbonTargets: [:], previousRibbonFrames: [:],
+-      opened: [], dropped: nil, movedFloats: moved))
+-  }
+-
+-  @Test func `Pinning a column already at its edge still shows, leaning towards the edge`() {
+-    let a = WindowID(rawValue: 1)
+-    let viewport = Rect(x: 0, y: 25, width: 1_440, height: 875)
+-    let left = Rect(x: 0, y: 40, width: 400, height: 800), right = Rect(x: 1_040, y: 40, width: 400, height: 800)
+-    let monitor = WindowProxyMonitor(viewport: viewport, windowIDs: [a])
+-    #expect(windowProxyDisplayMoves(monitor, displayCount: 2, ribbonTargets: [a: left], previousRibbonFrames: [a: left],
+-      opened: [], dropped: nil, docked: [a]))
+-    #expect(windowProxyDockingLean(pinned: true, from: left, to: left, viewport: viewport) == -10)
+-    #expect(windowProxyDockingLean(pinned: true, from: right, to: right, viewport: viewport) == 10)
+-    #expect(windowProxyDockingLean(pinned: false, from: left, to: left, viewport: viewport) == 10)
+-    #expect(windowProxyDockingLean(pinned: true, from: right, to: left, viewport: viewport) == 0)
+-  }
+-
+   @Test func `The strip stays out of the gaps around a still pinned column`() {
+     let area = Rect(x: 100, y: 25, width: 1_440, height: 875)
+     func window(_ id: UInt64, x: Double, from: Double? = nil, pinned: Bool = true) -> RibbonProxyWindow {
+@@ -645,22 +537,6 @@ struct RibbonProxyTests {
+     #expect(ribbonColumnSwap(selected: top, windows: windows, area: area)?.direction == 1)
+   }
+ 
+-  @Test func onlyAWindowLargerThanALinkBubbleHoldsTheScreen() {
+-    func holds(_ sizes: [CGSize?]) -> Bool {
+-      var time = 0.0, reads = sizes[...]
+-      return outgrowsBubble(until: 3, bounds: {
+-        let size = reads.count > 1 ? reads.removeFirst() : reads.first!
+-        return size.map { CGRect(origin: .zero, size: $0) }
+-      }, now: { time }, pause: { time += 1 })
+-    }
+-    let bubble = CGSize(width: 1142, height: 43), window = CGSize(width: 800, height: 600)
+-    #expect(!holds([bubble]))
+-    #expect(holds([window]))
+-    #expect(holds([CGSize(width: 1, height: 1), window]))
+-    #expect(holds([.zero]))
+-    #expect(holds([nil]))
+-  }
+-
+   @Test func landingFadeDurationReflectsResizedAndVeiledWindows() {
+     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: false) == 0.06)
+     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: true) == 0.11)
+@@ -723,7 +599,8 @@ struct RibbonProxyTests {
+     layer.addSublayer(ring)
+     layer.setValue(16.0, forKey: "defiWindowRadius")
+     let frames = ribbonProxySublayerFrames(layer, size: CGSize(width: 800, height: 600),
+-      borderStyle: WindowBorderStyle(config: BordersConfig(placement: "outside")))
++      borderStyle: WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff7f_c8ff,
++      inactiveEnabled: false, inactiveColor: 0x667f_c8ff, captureEnabled: false, placement: .outside))
+     #expect(frames.first?.1 == CGRect(x: -4, y: -4, width: 808, height: 608))
+     #expect(ring.cornerRadius == 20)
+   }
+@@ -774,8 +651,8 @@ struct RibbonProxyTests {
+       return try #require(context.makeImage())
+     }
+     let presenter = RibbonProxyPresenter(display: 0)
+-    let borderStyle = WindowBorderStyle(config: BordersConfig(
+-      enabled: true, inactiveEnabled: true, inactiveDim: 0.25))
++    let borderStyle = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff7f_c8ff,
++      inactiveEnabled: true, inactiveColor: 0x667f_c8ff, inactiveDim: 0.25, captureEnabled: false, placement: .outside)
+     let frame = Rect(x: 0, y: 0, width: 120, height: 120)
+     // Captured 1 pt smaller than native frame (still accepted by ribbonProxyPictureMatches).
+     let transparent = WindowPicture(contents: try makeImage(alpha: 0, centerDot: true),
+diff --git a/Tests/DefiMacOSTests/WindowCaptureStallTests.swift b/Tests/DefiMacOSTests/WindowCaptureStallTests.swift
+index 9b6fb80..0eae870 100644
+--- a/Tests/DefiMacOSTests/WindowCaptureStallTests.swift
++++ b/Tests/DefiMacOSTests/WindowCaptureStallTests.swift
+@@ -4,9 +4,7 @@ import Foundation
+ import Synchronization
+ import Testing
+ @testable import DefiMacOS
+-import DefiRuntime
+ import DefiModel
+-@testable import DefiUI
+ 
+ struct WindowCaptureStallTests {
+   /// macOS can hold the WindowServer capture for minutes. Blocked on worker threads, such

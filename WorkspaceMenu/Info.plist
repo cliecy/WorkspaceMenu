@@ -17,11 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.1.3</string>
+	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>29</string>
+	<string>30</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>15.4</string>
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>LSUIElement</key>
@@ -31,6 +31,6 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 cliecy and WorkspaceMenu contributors. MIT License.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>WorkspaceMenu shows pictures of your windows in its panel while the panel is open. They stay in memory. 面板打开时显示窗口画面，画面只留在内存里。</string>
+	<string>WorkspaceMenu shows pictures of your windows in its panel if you turn that on, while workspaces slide if you choose that, and in a scrolling row. They stay in memory. 在面板里（由你打开）、滑动切换工作区时（由你选择）和卷轴布局的一排窗口里显示窗口画面。画面只留在内存里。</string>
 </dict>
 </plist>

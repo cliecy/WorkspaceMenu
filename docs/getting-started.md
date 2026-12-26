@@ -4,7 +4,7 @@
 
 This guide walks you from first launch to a comfortable daily setup — whether you are trying macOS window tiling for the first time, switching between multiple monitors, or bringing over an existing AeroSpace configuration.
 
-[Install WorkspaceMenu](install.md) on macOS 14 or later. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+[Install WorkspaceMenu](install.md) on macOS 15.4 or later with Apple silicon. On an older macOS or an Intel Mac, use [version 2](https://github.com/cliecy/WorkspaceMenu/releases?q=v2), the last one for these Macs. Use `brew install --cask cliecy/tap/workspacemenu` for automatic checksum verification. For manual downloads verify the ZIP against its SHA-256 file before extracting it. For an unverified developer warning on a trusted download, follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
 
 ---
 
@@ -29,7 +29,7 @@ On your first launch, WorkspaceMenu opens its main window with the **Set up Work
 New to WorkspaceMenu? With no existing `aerospace.toml`, a fresh install keeps layouts by default: once you grant access, the windows of the current desktop tile into **Follow screen** (*Main and stack* on landscape displays, *Main on top* on portrait ones). With an existing config it keeps layouts with **Free tiling**, so your config's tree settings apply. Upgrades convert the former window behaviours (see [Upgrading](window-modes.md#upgrading-from-the-three-window-behaviours)).
 
 1. **Choose how windows start.** **Keep layout in all workspaces** is on, and the card says windows tile as soon as access is granted. Turn it off to leave windows where they are; you can turn it on for single workspaces later.
-2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3 and later the permission is **System & App Protection Override** and the button is **Open Privacy Settings**: click **+** below the list, drag the WorkspaceMenu icon from the small window that appears into the app picker and click **Add**, then choose **Override System Protections** and confirm each item. Tiling needs every app's windows, so **Choose Apps** is not enough. With Keep layout off, granting access leaves existing windows in place.
+2. **Allow Accessibility.** Click **Open Accessibility Settings** to request access and enable WorkspaceMenu in **System Settings → Privacy & Security → Accessibility**. From macOS 27 the button is **Open Privacy Settings**, and macOS 27.0 to 27.2 calls the list **Device Control and Data Access**. On macOS 27.3 and later the permission is **System & App Protection Override**: click **+** below the list and pick WorkspaceMenu. If it isn't offered, choose **Choose App…**, drag the WorkspaceMenu icon from the small window that appears into the app picker and click **Add**. Then choose **Override System Protections** and confirm each item. Tiling needs every app's windows, so **Choose Apps** is not enough. macOS 27.3 also shows an indicator in the menu bar while apps use this permission. A window manager uses it nearly all the time, so it is normal to see WorkspaceMenu there. With Keep layout off, granting access leaves existing windows in place.
 3. **Switch and come back.** Use the keys shown in setup or the trial buttons. With the starter configuration, press `⌥2` (Option + 2) from workspace 1, then `⌥1` to return. Choose **Done** when ready, or **Set up later** to resume from **Quick guide → Open setup guide**.
 
 The separate AeroSpace app handles its own permissions. WorkspaceMenu still needs Accessibility for mouse buttons.
@@ -117,7 +117,7 @@ Turn Keep layout on or off from the panel, the Inspector or `⌃⌥M`. Change ev
 
 ### The layout list
 
-- **Layouts:** **Free tiling** (stock AeroSpace: the tree splits wherever windows open; only with Keep layout on), **Main window**, **Even split**, **Grid** and **Centered main**, plus **More** with *Maximize all*, *Cascade* and your custom layouts. Each runs side by side on landscape displays and stacked on portrait ones, and turns when a workspace moves to a display of the other shape. **Change to stacked** (or side by side) fixes the other direction; **Follow the screen again** goes back. New installs start with Main window.
+- **Layouts:** **Free tiling** (stock AeroSpace: the tree splits wherever windows open; only with Keep layout on), **Main window**, **Even split**, **Grid**, **Centered main** and **Scrolling** (windows line up in one long row and scroll sideways; only with Keep layout on), plus **More** with *Maximize all*, *Cascade* and your custom layouts. Except for Free tiling and Scrolling, each runs side by side on landscape displays and stacked on portrait ones, and turns when a workspace moves to a display of the other shape. **Change to stacked** (or side by side) fixes the other direction; **Follow the screen again** goes back. New installs start with Main window.
 - *Cascade* and custom layouts that can't be cut into tiles can only be arranged once, so they are dimmed while Keep layout is on.
 - `arrange promote` makes the focused window the main one (no default shortcut). `join-with` and `split` in a shaped layout switch the workspace to Free tiling, with Undo.
 - **The direction button / `⌥\` flips the direction** with Keep layout on or off: *Columns* ⇄ *Rows*, *Main and stack* ⇄ *Main on top*; *Grid* turns between more columns and more rows and *Centered main* moves its other windows from left and right to above and below. The choice is saved for that workspace. Until you pick one, *Grid* and *Centered main* follow the screen (side by side on landscape, stacked on portrait). *Maximize all*, *Cascade*, custom layouts and Free tiling have no direction.
@@ -205,6 +205,7 @@ With built-in tiling and no user config, the [starter template](../WorkspaceMenu
 | `⌥⇧1`–`⌥⇧9` | Move the focused window and follow it |
 | `⌥H` / `⌥J` / `⌥K` / `⌥L` | Focus window left / down / up / right |
 | `⌥⇧H` / `⌥⇧J` / `⌥⇧K` / `⌥⇧L` | Move left / down / up / right (swap slots in a kept layout) |
+| `⌃⌥H` / `⌃⌥J` / `⌃⌥K` / `⌃⌥L` | Join with the window on the left / below / above / on the right; in the Scrolling layout, left and right stack it onto that column |
 | `⌥Tab` | Last used workspace |
 | `⌥F` / `⌥T` | Maximize or restore / toggle floating or inclusion in layouts |
 | `⌥/` / `⌥\` | Next layout / flip the direction (side by side ⇄ stacked), with Keep layout on or off |
@@ -229,7 +230,7 @@ Open **Settings → Shortcuts**:
 
 ### Built-in mouse buttons (no Karabiner needed)
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace by number on the pointer's display, go back to the last used workspace (on any display, like `⌥Tab`), open the panel, show your shortcuts while held, run Keep layout or any layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To set a button yourself, click what it does now: a list with a search opens, with every key of your `aerospace.toml`, every action of WorkspaceMenu, **Last used workspace** and any other keys, such as `⌘C`. **Add a button…** takes any other button of your mouse, also with `⌃`, `⌥` or `⇧` held, and **Hold and move** gives a button four more actions. Under **Trackpad**, below it, swipes and taps with three or four fingers can do the same things. The [manual](manual.md#built-in-mouse-buttons-zero-external-tools) has the details. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required.
 
 Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display, including after upgrading. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too. The middle button keeps its normal click unless you give it an action.
 
@@ -241,7 +242,7 @@ Side buttons cycle only occupied numbered desktop workspaces on the pointer’s 
 
 Open **Settings → General → About → Check for updates** or choose **Check for updates…** in the main window's status bar **⋯** menu. When an update is out, the panel shows it in its top row. **Check for updates automatically** is on by default. It quietly checks [GitHub Releases](https://github.com/cliecy/WorkspaceMenu/releases) at most once every 24 hours, starting about 15 seconds after launch. Disable it in About to check only on demand. Requests include the app version and send no telemetry.
 
-When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** opens the universal archive or the release page if the archive is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
+When a stable update is available, look for the version beside **General** in the sidebar, in the status bar **⋯** menu or in the panel's top row. **Release notes** opens GitHub. **Download ZIP** downloads the ZIP for your Mac or opens the release page if the ZIP is missing. WorkspaceMenu checks that links point to this project’s GitHub releases. You download, verify the SHA-256 checksum and install the update yourself.
 
 ### Diagnostics
 
@@ -251,12 +252,12 @@ Whenever something feels off, open **Settings → Health** (or click the problem
 
 | Symptom | Where to check | Fix |
 | --- | --- | --- |
-| Windows don't tile or move | **Health → Accessibility permission** | Click **Open Accessibility Settings** and enable **WorkspaceMenu**. On macOS 27.3 and later, click **Open Privacy Settings** and follow the small window to add WorkspaceMenu under **System & App Protection Override** with **Override System Protections**; **Choose Apps** is not enough. If you rebuild from source often, run `./scripts/local-signing.sh` once. |
+| Windows don't tile or move | **Health → Accessibility permission** | Click **Open Accessibility Settings** (**Open Privacy Settings** from macOS 27) and enable **WorkspaceMenu**. On macOS 27.3 and later, follow the small window to add WorkspaceMenu under **System & App Protection Override** with **Override System Protections**. If it is there with **Choose Apps**, remove it with **−** first and add it again. If it is allowed and windows still don't move, restart WorkspaceMenu. If you rebuild from source often, run `./scripts/local-signing.sh` once. |
 | Windows from hidden workspaces peek out at a monitor's bottom edge | **Health → Display arrangement** | AeroSpace hides ordinary windows from inactive desktop workspaces just outside a bottom corner of each monitor. Click **Open Displays Settings** and apply the smallest move Health suggests so every display has at least one free bottom corner. |
 | Stage Manager stayed on even though tiling is running | **Settings → General → Stage Manager compatibility** or **Health → Stage Manager** | Stage Manager turns off only while *at least one visible desktop workspace* keeps its layout. If no visible desktop workspace does, WorkspaceMenu intentionally keeps your macOS Stage Manager setting. |
 | Two config files conflict, or a syntax error blocks saving | **Health → Config file** or **Settings → Advanced** | Keep only one of `~/.aerospace.toml` or `~/.config/aerospace/aerospace.toml` (**Show in Finder**), fix syntax errors (**Open in editor**), or click **Restore** on any automatic backup under **Settings → Advanced**. |
 | Config was edited in a text editor and hasn't applied | **Health → Config file** or the status bar **⋯** | Click **Load changes** or press **`⌘R`** (**Reload config**). Restart WorkspaceMenu to re-run `after-startup-command`. |
-| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Switch workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
+| Mouse side buttons don't switch workspaces | **Health → Mouse side buttons** / **Settings → Shortcuts** | Check that the pointer’s display has at least two eligible targets, **Mouse buttons** is set to **Workspaces**, **Forward only** or a **Custom** choice with Previous or Next workspace, Accessibility permission is granted, and tiling is not paused. Hold `⌘` only when you want normal browser Back/Forward. |
 
 ---
 
@@ -298,7 +299,7 @@ Prefer to keep running standalone AeroSpace? WorkspaceMenu works alongside it au
 | `⌘F` | Search workspaces, apps, and settings |
 | `⌘0` | Go to **All displays** |
 | `⌘,` | Go to **Settings → General** |
-| `⌘/` | Open **Quick guide & live shortcut cheatsheet** |
+| `⌘/` | Open **Quick guide & shortcuts** |
 | `⌥⌘I` | Show or hide the **Inspector** |
 | `⌘R` | Reload config |
 | `⌘Z` | Undo last action |

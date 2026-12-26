@@ -17,7 +17,7 @@ func waitForAccessibilityPermission_nonCancellable() async {
     }
 }
 
-private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
     var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
     if #available(macOS 27.3, *) {
         // #macos27 Resolve the 27.3 constants at runtime for builds made with older SDKs
@@ -281,13 +281,24 @@ enum Ax {
     )
     /// Returns windows visible on all monitors
     /// If some windows are located on not active macOS Spaces then they won't be returned
+    /// WorkspaceMenu: kCGNullWindowID if the app didn't say in time which window it is
     static let windowsAttr = ReadableAttrImpl<[WindowIdAndAxUiElement]>(
         key: kAXWindowsAttribute,
-        getter: { ($0 as? NSArray)?.compactMap(windowOrNil).map { ($0.windowId, $0.ax.cast) } ?? [] },
+        getter: { ($0 as? NSArray)?.compactMap { windowOrNil($0, orElse: kCGNullWindowID) }.map { ($0.windowId, $0.ax.cast) } ?? [] },
+    )
+    // WorkspaceMenu
+    static let childrenAttr = ReadableAttrImpl<[AXUIElement]>(
+        key: kAXChildrenAttribute,
+        getter: { ($0 as? NSArray)?.compactMap { CFGetTypeID($0 as CFTypeRef) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil } ?? [] },
+    )
+    /// How many tabs a tab bar has. Anything else has no such attribute.
+    static let tabsAttr = ReadableAttrImpl<Int>(
+        key: kAXTabsAttribute,
+        getter: { ($0 as? NSArray)?.count },
     )
     static let focusedWindowAttr = ReadableAttrImpl<WindowIdAndAxUiElementMock>(
         key: kAXFocusedWindowAttribute,
-        getter: windowOrNil,
+        getter: { windowOrNil($0) },
     )
     //static let mainWindowAttr = ReadableAttrImpl<AXUIElement>(
     //    key: kAXMainWindowAttribute,
@@ -320,7 +331,7 @@ enum Ax {
 let kAXAeroSynthetic = "Aero.synthetic"
 
 private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
-    if isUnitTest {
+    if isUnitTest, CFGetTypeID(a) != AXUIElementGetTypeID() { // WorkspaceMenu: a real one is never a mock
         if let str = a as? String, let commaIndex = str.firstIndex(of: ",") {
             let windowId = UInt32.init(String(str.prefix(upTo: commaIndex)).removePrefix("AXUIElement(windowId_native="))
             if let windowId {
@@ -341,13 +352,14 @@ private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
 typealias WindowIdAndAxUiElement = (windowId: UInt32, ax: AXUIElement)
 typealias WindowIdAndAxUiElementMock = (windowId: UInt32, ax: AxUiElementMock)
 
-private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
+private func windowOrNil(_ any: Any?, orElse unknown: UInt32? = nil) -> WindowIdAndAxUiElementMock? {
     guard let any else { return nil }
     let potentialWindow = castToAxUiElementMock(any as AnyObject)
     // Filter out non-window objects (e.g. Finder's desktop)
     return switch potentialWindow.containingNativeWindowId() {
         case .succ(let windowId): (windowId, potentialWindow)
-        case .fail, .timeout: nil
+        case .fail: nil
+        case .timeout: unknown.map { ($0, potentialWindow) }
     }
 }
 
@@ -412,14 +424,24 @@ extension AXUIElement: AxUiElementMock {
     }
 }
 
+extension AXError {
+    /// AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
+    /// WorkspaceMenu: without the permission, no app was asked at all. That says nothing about its windows either.
+    var isNoAnswer: Bool { self == .cannotComplete || self == .apiDisabled }
+}
+
 enum AxResult<T> {
     case succ(T)
     case fail
     case timeout
 
-    fileprivate init(_ error: AXError) {
-        // AXUIElementSetMessagingTimeout docs: "If the timeout is exceeded, kAXErrorCannotComplete is returned"
-        self = error == .cannotComplete ? .timeout : .fail
+    init(_ error: AXError) {
+        switch error { // WorkspaceMenu
+            case .apiDisabled: RefusedApps.shared.refused()
+            case .cannotComplete: RefusedApps.shared.silent()
+            default: break
+        }
+        self = error.isNoAnswer ? .timeout : .fail
     }
 
     var valueOrNil: T? {

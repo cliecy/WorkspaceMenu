@@ -44,7 +44,7 @@ func testLanguage() {
     checkLanguage(AppLanguage.system.title == "跟随系统", "Follow system in Chinese")
 
     // Storage: its own key, missing or unknown means Follow system, Follow system removes the key.
-    let suite = "LanguageTests.\(UUID().uuidString)"
+    let suite = testSuite("LanguageTests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     checkLanguage(AppLanguage.load(defaults) == .system, "Default is Follow system")

@@ -20,7 +20,7 @@ func formerBehaviourWord(in text: String) -> String? {
 
 @MainActor
 func testKeepLayoutWords() async {
-    let suite = "KeepLayoutWords-\(UUID())"
+    let suite = testSuite("KeepLayoutWords")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     // A 1.3.8 store: Manual, Arrange by layout with Rows, Auto-tile as the default.

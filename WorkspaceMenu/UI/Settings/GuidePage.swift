@@ -59,6 +59,16 @@ struct GuidePage: View, SettingsPageInfo {
 
     // MARK: 1. Interactive checklist
 
+    static func snapStatus(drag: Bool, auto: Bool, unified: Bool) -> (isOn: Bool, title: String, detail: String) {
+        // With Keep layout, new windows take their place or stay where their app puts them. There is no switch for it.
+        if unified {
+            return (drag, tr("Drag-to-snap", "拖动吸附"), tr("Snap windows while dragging: \(L.onOff(drag))", "拖动窗口时自动吸附：\(L.onOff(drag))"))
+        }
+        return (drag || auto, tr("Drag-to-snap & Auto-snap", "拖动吸附与新窗口自动吸附"),
+         tr("Drag snap: \(L.onOff(drag)) · Auto-snap new windows: \(L.onOff(auto))",
+            "拖动吸附：\(L.onOff(drag)) · 新窗口自动吸附：\(L.onOff(auto))"))
+    }
+
     private var checklistCard: some View {
         let hasConflicts = !model.hotkeys.conflicts.isEmpty || !model.hotkeys.failed.isEmpty
         let dragSnapOn = model.modes?.settings.dragSnap ?? true
@@ -95,18 +105,19 @@ struct GuidePage: View, SettingsPageInfo {
                         ? tr("Handled by the separate AeroSpace app.", "由独立 AeroSpace 应用处理。")
                         : model.axTrusted
                             ? tr("Granted. You can switch workspaces.", "已授权，可以切换工作区。")
-                            : tr("Required to switch workspaces.", "切换工作区需要授权。"),
+                            : model.accessProblem == .notAllowed ? tr("Required to switch workspaces.", "切换工作区需要授权。")
+                                : L.accessSentence(model.accessProblem),
                     button: model.integrated && !model.axTrusted
-                        ? (L.openAccessibilitySettings, { model.perform(.openAccessibilitySettings) })
+                        ? (model.accessFix.title, { model.perform(model.accessFix.action) })
                         : nil
                 )
                 if model.integrated {
                     DSDivider()
+                    let snap = Self.snapStatus(drag: dragSnapOn, auto: autoSnapOn, unified: model.unified)
                     checklistRow(
-                        status: dragSnapOn || autoSnapOn ? .ok : .idle,
-                        title: tr("Drag-to-snap & Auto-snap", "拖动吸附与新窗口自动吸附"),
-                        detail: tr("Drag snap: \(L.onOff(dragSnapOn)) · Auto-snap new windows: \(L.onOff(autoSnapOn))",
-                                   "拖动吸附：\(L.onOff(dragSnapOn)) · 新窗口自动吸附：\(L.onOff(autoSnapOn))"),
+                        status: snap.isOn ? .ok : .idle,
+                        title: snap.title,
+                        detail: snap.detail,
                         button: (L.settings, { model.perform(.showWindow(.behaviour)) })
                     )
                 }
@@ -116,11 +127,19 @@ struct GuidePage: View, SettingsPageInfo {
                     title: tr("Built-in mouse buttons", "内置鼠标按键"),
                     detail: model.mouseSideButtons == .off
                         ? tr("Off — side buttons stay normal Back / Forward.", "已关闭 — 鼠标侧键保持默认前进/后退。")
-                        : tr("\(model.activeMouseBindings.summary(unified: model.unified)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
-                             "\(model.activeMouseBindings.summary(unified: model.unified)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
+                        : tr("\(model.activeMouseBindings.summary(model.catalogue)) — works with any 5-button mouse, zero third-party tools needed (hold ⌘ to pass through).",
+                             "\(model.activeMouseBindings.summary(model.catalogue)) — 任意带侧键鼠标开箱即用，无需第三方工具（按住 ⌘ 透传给应用）。"),
                     button: model.mouseSideButtons == .off
                         ? (tr("Enable switching", "开启切换"), { model.setMouseSideButtons(.workspaces) })
                         : (Page.shortcuts.title, { model.perform(.showWindow(.shortcuts)) })
+                )
+                DSDivider()
+                let trackpad = HealthModel.trackpadCheck(model.healthContext())
+                checklistRow(
+                    status: trackpad.status, title: trackpad.title, detail: trackpad.detail,
+                    button: trackpad.fix.flatMap(model.action).map { action in
+                        (trackpad.fix == .openShortcuts ? Page.shortcuts.title : trackpad.fixTitle ?? "", { model.perform(action) })
+                    }
                 )
                 DSDivider()
                 checklistRow(
@@ -497,8 +516,10 @@ struct GuidePage: View, SettingsPageInfo {
             configBindings: model.config.config.bindings,
             mouseSideButtons: model.mouseSideButtons,
             mouseBindings: model.activeMouseBindings,
+            trackpad: model.activeTrackpad,
             unified: model.unified,
-            notes: model.config.config.notes["main"] ?? [:]
+            notes: model.config.config.notes["main"] ?? [:],
+            catalogue: model.catalogue
         )
         return DSCard(header: tr("Your live shortcut cheatsheet", "你的快捷键速查表")) {
             DSButton(tr("View all shortcuts", "查看全部快捷键"), kind: .plain) { model.perform(.showWindow(.shortcuts)) }
@@ -550,8 +571,10 @@ struct GuidePage: View, SettingsPageInfo {
         configBindings: [String: [String]],
         mouseSideButtons: MouseSideButtonsMode = .workspaces,
         mouseBindings: MouseButtonBindings = .workspaces,
+        trackpad: TrackpadBindings = .off,
         unified: Bool = false,
-        notes: [String: String] = [:]
+        notes: [String: String] = [:],
+        catalogue: ShortcutCatalogue? = nil
     ) -> [CheatsheetSection] {
         func resolved(_ action: ModeAction) -> [String] {
             ConfigActionMap.effectiveKeys(for: action, appShortcuts: appShortcuts, configBindings: configBindings)
@@ -590,15 +613,17 @@ struct GuidePage: View, SettingsPageInfo {
             .filter { windowRowIds.contains($0.id) }
         let windowSection = CheatsheetSection(
             id: "window",
-            title: tr("Window control (adapts to every mode)", "窗口控制（自动适配三种模式）"),
+            title: unified ? tr("Window control", "窗口控制") : tr("Window control (adapts to every mode)", "窗口控制（自动适配三种模式）"),
             items: adapted.map { CheatsheetItem(id: $0.id, label: $0.action, keys: $0.keys) }
         )
 
+        let catalogue = catalogue ?? ShortcutCatalogue(bindings: configBindings, unified: unified)
+        let gestures = trackpad.rows(catalogue).map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
         let mouseLabel: [String] = switch mouseSideButtons {
         case .workspaces: [tr("Back / Forward (hold ⌘ to pass through)", "后退 / 前进（按住 ⌘ 透传）")]
         case .forwardOnly: [tr("Forward button (hold ⌘ to pass through)", "前进键（按住 ⌘ 透传）")]
-        case .custom: MouseButton.allCases.filter { mouseBindings[$0] != .passThrough }
-            .map { tr("\($0.title): \(mouseBindings[$0].title(unified: unified))", "\($0.title)：\(mouseBindings[$0].title(unified: unified))") }
+        case .custom: mouseBindings.rows(catalogue)
+            .map { tr("\($0.keys): \($0.title)", "\($0.keys)：\($0.title)") }
         case .off: [tr("Off", "已关闭")]
         }
 
@@ -619,7 +644,7 @@ struct GuidePage: View, SettingsPageInfo {
                         : tr("Mouse side buttons (pointer's display)", "鼠标侧键（切换指针所在屏幕工作区）"),
                     keys: mouseLabel
                 ),
-            ]
+            ] + (gestures.isEmpty ? [] : [CheatsheetItem(id: "ws-trackpad", label: ShortcutSheet.Kind.trackpad.title, keys: gestures)])
         )
 
         let appSection = CheatsheetSection(

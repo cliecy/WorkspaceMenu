@@ -5,6 +5,12 @@ import Darwin
 
 // MARK: - AeroSpace data
 
+/// The windows of a scrolling workspace that wait left and right of what it shows.
+struct WindowsAside: Equatable, Sendable {
+    var left: Int
+    var right: Int
+}
+
 struct Workspace: Equatable, Sendable {
     let screen: Int
     let name: String
@@ -17,6 +23,8 @@ struct Workspace: Equatable, Sendable {
     var windows: [WindowEntry] = []
     /// A maximized window that covers other tiled windows here. Only the built-in engine knows.
     var maximized: MaximizedWindow?
+    /// How many windows wait out of view in a scrolling workspace. Nil when all are in view.
+    var aside: WindowsAside?
     var target: SwitchTarget { .workspace(name) }
 
     struct WindowEntry: Equatable, Sendable, Identifiable {
@@ -258,12 +266,13 @@ enum AeroSpace {
 final class MenuController: NSObject, NSApplicationDelegate {
     // The first and only item keeps AppKit's default Item-0 identity across launches.
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let commands = DispatchQueue(label: "WorkspaceMenu.commands", qos: .userInitiated)
+    private let commands = CommandQueue()
     private var ready = false
     private var spaces: [Workspace] = []
     private var history = WorkspaceHistory()
     private let engine = EngineSession()
     private let nativeSpaces = NativeSpaces()
+    private var stageManagerTask: Task<Void, Never>?
     private var collectionTask: Task<Void, Never>?
     private var settled: DispatchWorkItem?
     private var screenReturn: DispatchWorkItem?
@@ -274,6 +283,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private let quitSignals = QuitSignals()
     private lazy var dragSnap = DragSnapController(modes: modes)
     private let mouseButtons = MouseButtonsController()
+    private let trackpad = TrackpadGesturesController()
     private lazy var holdShortcuts = HoldShortcutsController(model: model)
     private let stageManager = StageManagerGuard()
     private let feedback = FeedbackCenter()
@@ -333,11 +343,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        engine.accessChanged = { [weak self] in self?.accessChanged() }
+        engine.shortcutRefused = { [weak self] in self?.shortcutRefused() }
         // `fullscreen` sends no engine event either, so look again for the panel's line.
         engine.maximizedChanged = { [weak self] id, app, maximized, focused in
             self?.model.windowMaximizedChanged(id, app: app, maximized: maximized, focused: focused)
             self?.refresh()
         }
+        engine.windowsChanged = { [weak self] in self?.refresh() }
         stripHost.handle = { [weak self] click in self?.handle(click) }
         stripHost.debugExtra = { [weak self] in
             guard let self else { return "" }
@@ -386,13 +399,48 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         mouseButtons.onGoBack = { [weak self] in self?.goBack() }
         mouseButtons.onShortcut = { [weak self] key in self?.hotkey(key) }
+        mouseButtons.canRun = { [weak self] chord in
+            guard let self else { return false }
+            if self.model.integrated { return self.modes.engine?.hasBinding(chord) == true }
+            return self.model.catalogue.entry(.config(chord)) != nil
+        }
+        mouseButtons.onConfig = { [weak self] chord in self?.run(chord) }
+        mouseButtons.onCommand = { [weak self] in self?.run($0) }
+        mouseButtons.onPress = { [weak self] shortcut in
+            self?.modes.engine?.pressesKeys(isCommand: shortcut.flags.contains(.command))
+            KeySender.post(shortcut)
+        }
+        mouseButtons.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        mouseButtons.onEscapeFree = { [weak self] in self?.modes.engine?.renewEscape() }
         mouseButtons.onHold = { [weak self] button in self?.holdShortcuts.mouse(button) }
+        mouseButtons.confirmAccess = { [weak self] in await self?.confirmAccess() ?? false }
+        mouseButtons.onAccessLost = { [weak self] in self?.accessChanged() }
         mouseButtons.onStateChange = { [weak self] in
             guard let self else { return }
             if self.model.mouseButtonsActive != self.mouseButtons.isRunning {
                 self.model.mouseButtonsActive = self.mouseButtons.isRunning
             }
         }
+        trackpad.run = { [weak self] action, point in self?.mouseButtons.run(action, at: point) }
+        trackpad.repeats = { [weak self] action in self?.model.catalogue.repeats(action) == true }
+        trackpad.onFingers = { [weak self] in self?.holdShortcuts.input() }
+        trackpad.onStateChange = { [weak self] in
+            guard let self else { return }
+            if model.trackpadActive != trackpad.isRunning { model.trackpadActive = trackpad.isRunning }
+            if model.trackpadRefused != trackpad.isRefused { model.trackpadRefused = trackpad.isRefused }
+            modes.engine?.setRowGesture(trackpad.movesRow)
+        }
+        trackpad.pan = { [weak self] phase, translation, velocity, point in
+            guard let self, self.model.integrated, let engine = self.modes.engine else { return .noRow }
+            return engine.panRow(phase, translation: translation, velocity: velocity, at: point, time: self.trackpad.eventTime)
+        }
+        trackpad.onRowNear = { [weak self] point in
+            if let self, self.model.integrated { self.modes.engine?.fingersDown(at: point) }
+        }
+        trackpad.note = { [weak self] in self?.modes.engine?.noteSwipe($0) }
+        trackpad.onRecord = { [weak self] gesture in self?.model.gestureMade(gesture) }
+        trackpad.isBlocked = { [weak self] in self?.panel.isVisible != false || ScreenLock.isLocked }
+        trackpad.isShowingShortcuts = { [weak self] in self?.holdShortcuts.isShowing == true }
         syncMouseButtons()
 
         let center = NSWorkspace.shared.notificationCenter
@@ -407,6 +455,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(reportAvailability), name: .init("local.cliecy.WorkspaceMenu.query"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        // Not documented, so only a hint: macOS sends it when the permission of any app changes. Without it the engine
+        // finds out with the next thing it does.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(permissionsChanged), name: .init("com.apple.accessibility.api"),
+            object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(
             self, selector: #selector(rediagnose), name: NSWorkspace.didWakeNotification, object: nil)
         if engine.mode == .integrated { observeScreenAbsence() }
@@ -414,7 +467,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged), name: AppModel.languageChanged, object: model)
         NotificationCenter.default.addObserver(
-            self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+            self, selector: #selector(accessChanged), name: NSApplication.didBecomeActiveNotification, object: nil)
         model.health.start()
         model.config.load()
         render()
@@ -450,6 +503,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.config.running = { [weak self] in self?.spaces.map(\.name) ?? [] }
         model.config.reloaded = { [weak self] in self?.refresh() }
         #if INTEGRATED
+        model.switchStyleChanged = EmbeddedWindowEngine.setSwitchStyle
+        EmbeddedWindowEngine.setSwitchStyle(model.switchStyle)
+        model.pointerStaysChanged = EmbeddedWindowEngine.setPointerStaysOnSwitch
+        EmbeddedWindowEngine.setPointerStaysOnSwitch(model.pointerStaysOnSwitch)
+        model.pointerFollowsFocus = { EmbeddedWindowEngine.pointerFollowsFocus }
+        EmbeddedWindowEngine.pointerMoved { [weak self] in self?.mouseButtons.pointerMoved(to: $0) }
         EngineMessages.report = { [weak self] in
             self?.model.config.load()
             self?.feedback.post(L.configReloadFailed, kind: .error, details: .showWindow(.health, select: "config"))
@@ -474,6 +533,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
         model.$customMouseButtons.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
+        model.$trackpadMode.map { _ in }.merge(with: model.$customTrackpad.map { _ in }, model.$recordingGesture.map { _ in }).dropFirst(3)
+            .sink { [weak self] in DispatchQueue.main.async { self?.syncMouseButtons() } }.store(in: &observers)
+        model.$recordingMouse.removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.syncMouseButtons() }
+        }.store(in: &observers)
+        // Escape can be the key that leaves a key mode. Then the engine has it, and it stops a held button all the same.
+        model.$keyMode.removeDuplicates().dropFirst().filter { $0 == "main" }.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.mouseButtons.interrupt() }
+        }.store(in: &observers)
         model.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.syncMouseButtons() }
         }.store(in: &observers)
@@ -483,7 +551,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                 self?.syncMouseButtons()
             }
         }.store(in: &observers)
-        model.config.$config.map(\.bindings).removeDuplicates().dropFirst().sink { [weak self] _ in
+        model.config.$config.map(\.boundKeys).removeDuplicates().dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.engine.mode == .integrated else { return }
                 if HotkeyCenter.shared.deduplicateDefaultsAgainstConfig() > 0 {
@@ -494,9 +562,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func syncMouseButtons() {
-        mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online,
-                          axTrusted: Permission.trusted)
-        holdShortcuts.sync(canRun: ready && model.connection == .online && Permission.trusted)
+        let trusted = Permission.trusted && model.problem != .accessibility
+        mouseButtons.sync(bindings: model.activeMouseBindings, canIntercept: ready && model.connection == .online && !model.recordingMouse,
+                          axTrusted: trusted)
+        trackpad.sync(bindings: model.activeTrackpad, canRun: ready && model.connection == .online, axTrusted: trusted,
+                      isRecording: model.recordingGesture)
+        modes.engine?.setRowGesture(trackpad.movesRow)
+        holdShortcuts.sync(canRun: ready && model.connection == .online && trusted)
         if model.mouseButtonsActive != mouseButtons.isRunning {
             model.mouseButtonsActive = mouseButtons.isRunning
         }
@@ -506,6 +578,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         panel.stopObservingMenuClicks()
         model.updates.cancel()
         mouseButtons.stop()
+        trackpad.stop()
         holdShortcuts.stop()
         dragSnap.stop()
         HotkeyCenter.shared.stop()
@@ -575,10 +648,53 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
-    @objc private func appDidBecomeActive() {
-        let trusted = Permission.trusted
-        if model.axTrusted != trusted { model.axTrusted = trusted }
-        syncMouseButtons()
+    // MARK: - Permission
+
+    /// Asks the engine each time, which notices this way that the permission went or came back.
+    private var canMoveWindows: Bool { modes.engine?.canMoveWindows() ?? Permission.trusted }
+
+    /// The same, but an app has to say so.
+    private func confirmAccess() async -> Bool {
+        if let engine = modes.engine { return await engine.confirmAccess() }
+        return await Permission.isConfirmed()
+    }
+
+    /// macOS may have taken or given the permission, or an app may refuse the engine or let it in again.
+    @objc private func accessChanged() {
+        let refused = modes.engine?.refusedApps() ?? []
+        if model.refusedApps != refused { model.refusedApps = refused }
+        guard model.integrated, canMoveWindows == (model.problem == .accessibility) else {
+            // It was only gone for a moment
+            if model.problem != .accessibility { permissionWait = PermissionWait() }
+            model.noteAccess()
+            return syncMouseButtons()
+        }
+        reconnect()
+    }
+
+    /// The notification can come a moment before the answer changes. For longer than that, macOS may still say yes to an app
+    /// that has lost the permission, so an app is asked as well.
+    @objc private func permissionsChanged() {
+        accessChanged()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            _ = await self?.confirmAccess()
+            self?.accessChanged()
+        }
+    }
+
+    /// A shortcut did nothing because macOS doesn't let WorkspaceMenu move windows.
+    private func shortcutRefused() {
+        model.noteAccess()
+        report(permissionWait.shortcutRefused())
+    }
+
+    private func report(_ message: PermissionWait.Message?) {
+        switch message {
+        case .lost: feedback.post(L.permissionLost(model.accessProblem), kind: .error)
+        case .reason: feedback.post(L.accessSentence(model.accessProblem), kind: .warning)
+        case nil: break
+        }
     }
 
     @objc private func appChanged(_ notification: Notification) {
@@ -662,14 +778,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if !model.spaces.isEmpty { model.spaces = [] }
         model.icons = [:]
         cycle = WorkspaceCycle()
+        // Without the permission the engine leaves every binding mode
+        if model.keyMode != "main" { model.keyMode = "main" }
         reportAvailability()
     }
 
     private func set(_ connection: AppModel.Connection, problem: Problem) {
         if model.connection != connection { model.connection = connection }
         if model.problem != problem { model.problem = problem }
-        let trusted = Permission.trusted
-        if model.axTrusted != trusted { model.axTrusted = trusted }
+        model.noteAccess()
     }
 
     /// Why the separate AeroSpace app can't be reached.
@@ -683,13 +800,18 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func connect() {
         guard subscription == nil else { return }
-        if engine.mode == .integrated && !Permission.trusted {
+        if engine.mode == .integrated && !canMoveWindows {
             // Poll the permission every 2 s, so granting it starts tiling without a relaunch.
+            let wasManaging = model.connection == .online || model.connection == .paused
+            let message = permissionWait.missing(wasManaging: wasManaging, now: Date())
             announceConnection = true
-            didWaitForPermission = true
             disconnect()
-            clearWorkspaces()
+            // The reason first: with it the mouse tap ends too, even while macOS itself still says yes.
             set(.offline, problem: .accessibility)
+            report(message)
+            let offersRestart = permissionWait.offersRestart(now: Date())
+            if model.accessOffersRestart != offersRestart { model.accessOffersRestart = offersRestart }
+            clearWorkspaces()
             let check = DispatchWorkItem { [weak self] in self?.connect() }
             retry = check
             model.retryAt = Date().addingTimeInterval(2)
@@ -795,22 +917,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func readSnapshot(_ process: Process, native: [FullscreenSpace], maximized: [String: MaximizedWindow],
                               read: @escaping @Sendable () -> [Workspace]?) {
-        commands.async { [weak self] in
-            let result = read()
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                self.refreshing = false
-                guard self.stream.enabled else { return }
-                guard let result, !result.isEmpty else {
-                    self.unavailable(.unreadable)
-                    return
-                }
-                let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
-                self.loaded(Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized), native: native)
-                if self.pending {
-                    self.pending = false
-                    self.refresh()
-                }
+        commands.outside(onlyReads: true, read) { [weak self] result in
+            guard let self, self.subscription === process else { return }
+            self.refreshing = false
+            guard self.stream.enabled else { return }
+            guard let result, !result.isEmpty else {
+                self.unavailable(.unreadable)
+                return
+            }
+            let hand = self.model.integrated ? self.modes.engine?.handFloatedWindows() ?? [] : []
+            let aside = self.model.integrated ? self.modes.engine?.windowsAside() ?? [:] : [:]
+            var spaces = Workspace.markingMaximized(Workspace.markingHandFloated(result, hand), maximized)
+            for index in spaces.indices { spaces[index].aside = aside[spaces[index].name] }
+            self.loaded(spaces, native: native)
+            if self.pending {
+                self.pending = false
+                self.refresh()
             }
         }
     }
@@ -833,7 +955,6 @@ final class MenuController: NSObject, NSApplicationDelegate {
             if model.keyMode != keyMode { model.keyMode = keyMode }
             updateFocusMode()
             updateStageManager()
-            places.note()
         }
         // Focus moving between apps on one workspace changes no snapshot, so this runs on every one.
         model.noteFrontmost(NSWorkspace.shared.frontmostApplication?.processIdentifier)
@@ -850,16 +971,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
             self.resuming = nil
             feedback.post(L.tilingResumed + L.stageManagerSuffix(before: resuming.stageManager, after: stageManager.overriding),
                           symbol: "play.circle", kind: .success)
-        } else if announceConnection {
-            feedback.post(didWaitForPermission ? L.permissionGranted : L.connected, symbol: "checkmark.circle",
-                          kind: .success)
+        } else if announceConnection, permissionWait.isKnown || permissionWait.since == nil {
+            feedback.post(permissionWait.isKnown ? L.permissionGranted : L.connected, symbol: "checkmark.circle", kind: .success)
         }
         announceConnection = false
-        didWaitForPermission = false
+        permissionWait = PermissionWait()
+        if model.accessOffersRestart { model.accessOffersRestart = false }
     }
 
-    /// Set while the app waited for Accessibility permission, so the next connection says it was granted.
-    private var didWaitForPermission = false
+    private var permissionWait = PermissionWait()
 
     // MARK: - Rendering
 
@@ -881,9 +1001,20 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     /// Stage Manager is one switch for all displays, so any visible tiling workspace needs it off.
-    /// Runs synchronously, so an edit can compare `overriding` before and after (§6).
+    /// Runs synchronously while no window moves, so an edit can compare `overriding` before and after (§6).
     private func updateStageManager() {
         guard engine.mode == .integrated, ready || !spaces.isEmpty, model.connection != .paused else { return }
+        // It moves windows itself, so it waits for a switch to end
+        guard modes.engine?.isMovingWindows != true else {
+            if stageManagerTask == nil {
+                stageManagerTask = Task { [weak self] in
+                    await self?.modes.engine?.atRest()
+                    self?.stageManagerTask = nil
+                    self?.updateStageManager()
+                }
+            }
+            return
+        }
         stageManager.update(tiling: spaces.contains { $0.visible && modes.turnsStageManagerOff($0.name) })
     }
 
@@ -896,27 +1027,10 @@ final class MenuController: NSObject, NSApplicationDelegate {
     // MARK: - Window behaviour
 
     private func startWindowModes() {
-        // Puts a window from the last run's record back on its workspace.
-        places.move = { [weak self] id, workspace in
-            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                guard let self else { return done.resume(returning: false) }
-                self.command(["move-node-to-workspace", "--window-id", String(id), workspace]) { data in
-                    done.resume(returning: data != nil)
-                }
-            }
+        places.titles = { [weak self] in
+            Dictionary((self?.spaces ?? []).flatMap(\.windows).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         }
-        places.float = { [weak self] id in
-            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                guard let self else { return done.resume(returning: false) }
-                // It floated before the start, so this is no news to the user.
-                self.model.quietFloating.insert(id)
-                self.command(["layout", "floating", "--window-id", String(id)]) { [weak self] in
-                    self?.model.quietFloating.remove(id)
-                    done.resume(returning: $0 != nil)
-                }
-            }
-        }
-        places.keepsLayout = { [weak self] in self?.modes.settings.mode(for: $0) == .automatic }
+        places.paused = { [weak self] in self.map { $0.model.connection == .paused || $0.model.problem == .accessibility } ?? false }
         modes.changed = { [weak self] in self?.modesChanged() }
         modes.workspaceNames = { [weak self] in self?.model.spaces.map(\.name) ?? [] }
         // Results of CLI bindings and other actions WorkspaceMenu did not start itself.
@@ -1039,7 +1153,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
                     self.silently(.toggleFloating, workspace: nil)
                 }
             }
-        case .undoLayout, .promote:
+        case .undoLayout, .promote, .strip:
             return nil
         }
     }
@@ -1100,10 +1214,14 @@ final class MenuController: NSObject, NSApplicationDelegate {
         if key == "panel" {
             // The panel shortcut and a mouse button set to open the panel: on the display under the pointer.
             panel.toggle(relativeTo: item.button, pointer: NSEvent.mouseLocation)
+        } else if model.integrated, !canMoveWindows {
+            shortcutRefused() // Every other one needs a window
         } else if key.hasPrefix("workspace.go.") {
             go(String(key.dropFirst("workspace.go.".count)))
         } else if key.hasPrefix("workspace.move.") {
             moveWindow(to: String(key.dropFirst("workspace.move.".count)))
+        } else if let id = ModeAction.layout(key) {
+            runModeAction(.applyLayout(id), workspace: nil, hotkey: true)
         } else if let action = ModeAction.bindable.first(where: { $0.key == key }) {
             runModeAction(action, workspace: nil, hotkey: true)
         }
@@ -1131,20 +1249,42 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func go(_ name: String) {
         nativeSpaces.cancel()
         guard ready, let process = subscription, let cli = process.executableURL else {
-            feedback.post(L.switchFailed(name), kind: .warning)
+            feedback.post(model.problem == .accessibility ? L.accessSentence(model.accessProblem) : L.switchFailed(name), kind: .warning)
             return
         }
         changes += 1
-        commands.async { [weak self] in
-            let switched = AeroSpace.run(cli, ["workspace", "--", name]) != nil
-            DispatchQueue.main.async {
-                guard let self, self.subscription === process else { return }
-                if !switched {
-                    self.cycle = WorkspaceCycle()
-                    self.feedback.post(L.switchFailed(name), kind: .error)
-                }
-                self.refresh()
+        let then: @MainActor @Sendable (Bool) -> Void = { [weak self] switched in
+            guard let self, self.subscription === process else { return }
+            if !switched {
+                self.cycle = WorkspaceCycle()
+                self.feedback.post(L.switchFailed(name), kind: .error)
             }
+            self.refresh()
+        }
+        if model.integrated, let engine = modes.engine {
+            // Without a program that has to start first: a swipe or a shortcut shows its workspace that much sooner
+            commands.inside { engine.switchWorkspace(["workspace", "--", name], then: then) }
+        } else {
+            commands.outside({ AeroSpace.run(cli, ["workspace", "--", name]) != nil }, then: then)
+        }
+    }
+
+    /// A mouse button that stands for keys of the config does what they do: in the engine, or with a separate AeroSpace by
+    /// asking it for exactly that.
+    private func run(_ chord: ConfigChord) {
+        if model.integrated {
+            modes.engine?.runBinding(chord)
+        } else if let notation = model.catalogue.entry(.config(chord))?.notation {
+            command(["trigger-binding", "--mode", chord.mode, "--", notation]) { [weak self] _ in self?.refresh() }
+        }
+    }
+
+    /// The same for a command without a key.
+    private func run(_ command: DirectCommand) {
+        if let engine = modes.engine {
+            engine.runCommand(command.command)
+        } else {
+            self.command(ConfigActionMap.tokens(command.command)) { [weak self] _ in self?.refresh() }
         }
     }
 
@@ -1152,14 +1292,19 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private func goBack() {
         nativeSpaces.cancel()
         changes += 1
-        command(["workspace-back-and-forth"]) { [weak self] result in
+        let then: @MainActor @Sendable (Bool) -> Void = { [weak self] switched in
             guard let self else { return }
             // Next and Previous start from the workspace this lands on, not from one they asked for before.
             self.cycle = WorkspaceCycle()
-            if result == nil {
+            if !switched {
                 self.feedback.post(tr("No workspace to go back to", "没有可以回去的工作区"), kind: .warning)
             }
             self.refresh()
+        }
+        if model.integrated, let engine = modes.engine {
+            commands.inside { engine.switchWorkspace(["workspace-back-and-forth"], then: then) }
+        } else {
+            command(["workspace-back-and-forth"]) { then($0 != nil) }
         }
     }
 
@@ -1216,7 +1361,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         command(["move-node-to-workspace", "--", name]) { [weak self] result in
             guard let self else { return }
             if result == nil {
-                self.feedback.post(tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
+                self.feedback.post(self.model.problem == .accessibility ? L.accessSentence(self.model.accessProblem)
+                                       : tr("Couldn't move the window to workspace \(name)", "无法把窗口移到工作区 \(name)"),
                                    kind: .error)
             } else {
                 self.feedback.post(L.movedWindow(name), symbol: "macwindow", kind: .success)
@@ -1240,10 +1386,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             completion(nil)
             return
         }
-        commands.async {
-            let result = AeroSpace.run(cli, arguments)
-            DispatchQueue.main.async { completion(result) }
-        }
+        commands.outside({ AeroSpace.run(cli, arguments) }, then: completion)
     }
 
     // MARK: - Clicks
@@ -1347,18 +1490,28 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .createConfigFile:
             createConfigFile()
         case .openAccessibilitySettings:
-            let trusted = Permission.trusted
+            let allowed = canMoveWindows
             // Register the app in the privacy pane only after the user asks.
-            if model.integrated && !trusted { Permission.request() }
+            if model.integrated && !allowed { Permission.request() }
             // From macOS 27.3 this opens System & App Protection Override.
             openURL(GuidedPermission.accessibility.pane)
-            if !trusted { PermissionGuide.shared.show(.accessibility) }
+            if !allowed {
+                PermissionGuide.shared.show(.accessibility, allowed: { [weak self] in self?.canMoveWindows ?? true },
+                                            offersRestart: { [weak self] in self?.model.accessOffersRestart ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
+            }
         case .allowWindowPictures:
             // The same guide as for Accessibility. It closes when pictures are allowed or turned off again, and
             // offers a restart through the normal quit, so windows go back to their workspaces.
             model.pictures.allow {
                 openURL(GuidedPermission.screenRecording.pane)
                 PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.pictures.enabled ?? false },
+                                            restart: { [weak self] in self?.model.perform(.relaunch) })
+            }
+        case .allowSliding:
+            model.pictures.askAccess {
+                openURL(GuidedPermission.screenRecording.pane)
+                PermissionGuide.shared.show(.screenRecording, wanted: { [weak self] in self?.model.switchStyle == .slide },
                                             restart: { [weak self] in self?.model.perform(.relaunch) })
             }
         case .openDisplaysSettings:
@@ -1378,7 +1531,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         case .setDefaultMode(let mode):
             model.setDefaultMode(mode)
         case .openURL(let url):
-            NSWorkspace.shared.open(url)
+            RealMac.open(url)
         case .showWindow:
             mainWindow.show(action)
         case .editRule(let draft):
@@ -1451,7 +1604,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 
     private func openURL(_ string: String) {
-        if let url = URL(string: string) { NSWorkspace.shared.open(url) }
+        if let url = URL(string: string) { RealMac.open(url) }
     }
 
     private var missingConfigFollowUp: [(String, () -> Void)] {
@@ -1507,7 +1660,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func launchAeroSpace() {
         if engine.mode == .integrated {
-            if !Permission.trusted {
+            if !canMoveWindows {
                 perform(.openAccessibilitySettings)
             } else {
                 announceConnection = true
@@ -1517,10 +1670,11 @@ final class MenuController: NSObject, NSApplicationDelegate {
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "bobko.aerospace") else {
             feedback.post(L.problemSentence(.aeroSpaceNotInstalled), kind: .warning,
-                          followUps: [(L.getAeroSpace, { NSWorkspace.shared.open(PanelView.aeroSpaceURL) })])
+                          followUps: [(L.getAeroSpace, { RealMac.open(PanelView.aeroSpaceURL) })])
             return
         }
         announceConnection = true
+        if RealMac.isLeftAlone { return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
             Task { @MainActor in self?.reconnect() }
         }

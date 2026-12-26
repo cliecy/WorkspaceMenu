@@ -34,12 +34,13 @@ struct FullscreenCommand: Command {
                     }
             }
         }
+        let isFullscreen = isFullscreenInStrip(window) ?? window.isFullscreen // WorkspaceMenu
         let newState: Bool = switch args.toggle {
             case .on: true
             case .off: false
-            case .toggle: !window.isFullscreen
+            case .toggle: !isFullscreen
         }
-        if newState == window.isFullscreen {
+        if newState == isFullscreen {
             switch args.failIfNoop {
                 case true: return .fail
                 case false:
@@ -49,6 +50,8 @@ struct FullscreenCommand: Command {
                     return .succ(io.err(msg))
             }
         }
+        // WorkspaceMenu: in a scrolling workspace the column gets the full width.
+        if let workspace = window.scrollingWorkspace { return toggleFullscreenInStrip(window, workspace, io) }
         window.isFullscreen = newState
         window.noOuterGapsInFullscreen = args.noOuterGaps
 

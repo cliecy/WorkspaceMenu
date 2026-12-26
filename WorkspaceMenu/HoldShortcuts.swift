@@ -305,6 +305,9 @@ final class HoldShortcutsController {
         if !canRun { perform(hint.reset()) }
     }
 
+    /// The shortcuts are on the screen.
+    var isShowing: Bool { hint.phase == .showing }
+
     func stop() {
         sync(canRun: false)
     }
@@ -387,7 +390,8 @@ final class HoldShortcutsController {
     func delayPassed() {
         let flags = flags
         // Recording a shortcut needs the modifiers for itself.
-        let available = !model.hotkeys.isSuspended && model.shortcutSheet(held: flags).hasShortcuts
+        // Not over Settings while it waits for a gesture or a button with this modifier
+        let available = !model.hotkeys.isSuspended && !model.recordingGesture && !model.recordingMouse && model.shortcutSheet(held: flags).hasShortcuts
         perform(hint.delayPassed(flags: flags, interrupted: interrupted, available: available))
     }
 
@@ -495,7 +499,8 @@ protocol HoldKeyTapping: AnyObject {
 }
 
 /// Hears of the keyboard before other apps' taps can drop an event. Listen-only: it cannot change or stop one, and
-/// it never looks at which key it was. It needs no permission beyond Accessibility.
+/// it never looks at which key it was. Up to macOS 27.2 the permission to move windows covers it. From 27.3 on macOS is
+/// reported to want Input Monitoring for it as well; without that there is no tap, and the monitors do the work.
 @MainActor
 final class HoldKeyTap: HoldKeyTapping {
     enum Event {

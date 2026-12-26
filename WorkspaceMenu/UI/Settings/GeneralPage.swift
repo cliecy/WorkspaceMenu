@@ -111,11 +111,16 @@ struct GeneralPage: View, SettingsPageInfo {
     @State private var loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
     @State private var externalRunning = EngineSession.externalRunning
     @State private var hoveredEngine: EngineMode?
+    @State private var screenRecording = GuidedPermission.screenRecording.allowed
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static var title: String { Page.general.title }
     static var symbol: String { Page.general.symbol }
     static var searchKeywords: [String] {
         ["engine", "aerospace", "login", "startup", "stage manager", "heads-up", "hud", "about",
+         "switching", "slide", "soft", "blur", "animation", "instant", "screen recording", "pointer", "mouse", "wallpaper", "desktop", "鼠标", "墙纸", "桌面", "切换", "滑动", "柔和", "动画", "无动画", "录屏",
          "version", "update", "更新", "引擎", "登录", "台前调度", "提示", "关于",
          "版本", "language", "english", "chinese", "语言", "中文", "英文", "简体中文"]
     }
@@ -130,6 +135,13 @@ struct GeneralPage: View, SettingsPageInfo {
                         DSSegmented(selection: Binding(get: { model.language }, set: model.setLanguage),
                                     options: AppLanguage.allCases.map { ($0, $0.title, "") })
                     }
+                    switchStyleRows
+                    if model.integrated, model.pointerFollowsFocus() {
+                        DSToggleRow(title: L.pointerStays, caption: L.pointerStaysCaption,
+                                    isOn: Binding(get: { model.pointerStaysOnSwitch }, set: model.setPointerStaysOnSwitch))
+                    }
+                    DSToggleRow(title: L.wallpaperClick, caption: L.wallpaperClickCaption,
+                                isOn: Binding(get: { model.wallpaperClick.isOn }, set: model.setWallpaperClick))
                     DSToggleRow(title: tr("Open WorkspaceMenu when you log in", "登录时打开 WorkspaceMenu"),
                                 caption: loginNeedsApproval
                                     ? tr("Allow WorkspaceMenu in System Settings › General › Login Items.",
@@ -156,13 +168,32 @@ struct GeneralPage: View, SettingsPageInfo {
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in refresh() }
     }
 
     private func refresh() {
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let status = SMAppService.mainApp.status
         loginEnabled = status == .enabled
         loginNeedsApproval = status == .requiresApproval
         externalRunning = EngineSession.externalRunning
+        screenRecording = GuidedPermission.screenRecording.allowed
+    }
+
+    // MARK: Switching workspaces
+
+    @ViewBuilder private var switchStyleRows: some View {
+        let shown = model.switchStyle ?? .standard
+        DSPickerRow(title: SwitchStyle.settingTitle,
+                    caption: SwitchStyle.caption(shown, allowed: screenRecording, reduceMotion: reduceMotion, lowPower: lowPower,
+                                                 reduceTransparency: reduceTransparency)) {
+            DSSegmented(selection: Binding(get: { shown }, set: model.setSwitchStyle),
+                        options: SwitchStyle.allCases.map { ($0, $0.title, "") })
+        }
+        .settingsDisabled(model.integrated ? nil : tr("Only with built-in tiling", "仅适用于内置平铺"))
+        if model.integrated, shown == .slide, !screenRecording {
+            TextLink(L.openScreenRecording) { model.perform(.allowSliding) }
+        }
     }
 
     // MARK: Tiling engine
@@ -249,6 +280,7 @@ struct GeneralPage: View, SettingsPageInfo {
     // MARK: Open at login
 
     private func setLogin(_ on: Bool) {
+        if RealMac.isLeftAlone { return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             refresh()
@@ -345,10 +377,11 @@ struct GeneralPage: View, SettingsPageInfo {
 
     static let documentation = URL(string: "https://github.com/cliecy/WorkspaceMenu#readme")!
 
-    /// WorkspaceMenu's license and AeroSpace's licenses, as the app bundle carries them.
-    static var licenses: [URL] {
-        guard let resources = Bundle.main.resourceURL else { return [] }
-        return [resources.appendingPathComponent("LICENSE"), resources.appendingPathComponent("AeroSpace")]
+    static var licenses: [URL] { Bundle.main.resourceURL.map(licenses(in:)) ?? [] }
+
+    /// The licenses of WorkspaceMenu, AeroSpace and Defi, as the app bundle carries them (`scripts/bundle.sh`).
+    static func licenses(in resources: URL) -> [URL] {
+        ["LICENSE", "AeroSpace", "Defi"].map(resources.appendingPathComponent)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 }

@@ -17,7 +17,7 @@ enum HoldShortcutsText {
 /// The shortcuts that work right now, grouped by what the user wants to do.
 struct ShortcutSheet: Equatable {
     enum Kind: Int, CaseIterable {
-        case workspaces, windows, layout, other, mouse
+        case workspaces, windows, layout, other, mouse, trackpad
 
         var title: String {
             switch self {
@@ -26,6 +26,7 @@ struct ShortcutSheet: Equatable {
             case .layout: return tr("Layout", "布局")
             case .other: return tr("Other", "其他")
             case .mouse: return tr("Mouse buttons", "鼠标按键")
+            case .trackpad: return tr("Trackpad", "触控板")
             }
         }
     }
@@ -57,14 +58,13 @@ struct ShortcutSheet: Equatable {
     /// Whether any shortcut uses the held modifiers, alone or with more. Without one there is nothing to show.
     let hasShortcuts: Bool
 
-    /// `mode` is the engine's binding mode and `bindings` are that mode's. Outside main, all its keys are listed
-    /// whatever is held, because they are what the keyboard does until the mode ends. `held` nil lists everything.
-    /// `notes` are the user's names for their own commands, by key.
-    init(bindings: [String: [String]], app: [String: Shortcut], mouse: MouseButtonBindings, mode: String = "main",
-         held: NSEvent.ModifierFlags?, unified: Bool, notes: [String: String] = [:]) {
+    /// `mode` is the engine's binding mode. Outside main, all its keys are listed whatever is held, because they are what the
+    /// keyboard does until the mode ends. `held` nil lists everything.
+    init(_ catalogue: ShortcutCatalogue, mouse: MouseButtonBindings, trackpad: TrackpadBindings = .off, mode: String = "main",
+         held: NSEvent.ModifierFlags?) {
         let held = held.map { $0.intersection(HoldHint.modifiers) }
-        let config = bindings.map { Entry(notation: $0.key, commands: $0.value, unified: unified, note: notes[$0.key]) }
-        let own = app.map { Entry(action: $0.key, shortcut: $0.value, unified: unified) }
+        let config = catalogue.config(mode)
+        let own = catalogue.entries.filter { $0.mode == nil && !$0.key.isEmpty }
         let entries = (mode == "main" ? config + own : own)
         var shown = entries.filter { held == nil || $0.flags == held }
         if mode != "main" { shown += config }
@@ -73,9 +73,10 @@ struct ShortcutSheet: Equatable {
             let rows = Self.rows(shown.filter { $0.kind == kind })
             return rows.isEmpty ? nil : Group(kind: kind, rows: rows)
         }
-        let buttons = MouseButton.allCases.filter { mouse[$0] != .passThrough }
-            .map { Row(keys: [$0.title], title: mouse[$0].title(unified: unified)) }
+        let buttons = mouse.rows(catalogue).map { Row(keys: [$0.keys], title: $0.title) }
         if !buttons.isEmpty { groups.append(Group(kind: .mouse, rows: buttons)) }
+        let gestures = trackpad.rows(catalogue).map { Row(keys: [$0.keys], title: $0.title) }
+        if !gestures.isEmpty { groups.append(Group(kind: .trackpad, rows: gestures)) }
         self.groups = groups
 
         var further: [UInt: Int] = [:]
@@ -95,94 +96,7 @@ struct ShortcutSheet: Equatable {
 
     // MARK: Rows
 
-    /// One shortcut before rows are put together.
-    struct Entry {
-        let flags: NSEvent.ModifierFlags
-        /// The key as the user's keyboard labels it, and its name in AeroSpace's notation.
-        let key: String
-        let keyName: String
-        let title: String
-        /// What it does, to tell apart the user's own commands that have the same name.
-        let action: String
-        let kind: Kind
-        /// Place among the rows of its group: more used actions first.
-        let rank: Int
-        var workspace: (name: String, verb: WorkspaceVerb)?
-        var direction: (word: String, verb: String)?
-
-        enum WorkspaceVerb: Int { case go, move, moveAndGo }
-
-        var cap: String { Shortcut.symbols(flags) + key }
-
-        init(notation: String, commands: [String], unified: Bool, note: String? = nil) {
-            let shortcut = Shortcut(aerospace: notation)
-            flags = Shortcut.modifiers(aerospace: notation)
-            keyName = notation.split(separator: "-").last.map(String.init) ?? notation
-            key = shortcut?.keyDisplay ?? keyName.uppercased()
-            title = ShortcutSheet.title(commands, unified: unified, note: note)
-            action = commands.contains(where: CommandName.isCustom) ? commands.joined(separator: "\n") : title
-            let words = commands.map(ConfigActionMap.tokens)
-            (kind, rank) = Self.place(words.first?.first ?? "")
-            workspace = Self.workspace(words)
-            if words.count == 1, let verb = words[0].first, let word = words[0].dropFirst().first(where: BindingText.directions.contains),
-               BindingText.directional(verb, [word]) != nil {
-                direction = (word, verb)
-            }
-        }
-
-        init(action: String, shortcut: Shortcut, unified: Bool) {
-            flags = shortcut.flags
-            key = shortcut.keyDisplay
-            keyName = shortcut.aerospace?.split(separator: "-").last.map(String.init) ?? key
-            title = ShortcutTitles.title(for: action, unified: unified)
-            self.action = title
-            if action.hasPrefix("workspace.go.") {
-                workspace = (String(action.dropFirst("workspace.go.".count)), .go)
-                (kind, rank) = Self.place("workspace")
-            } else if action.hasPrefix("workspace.move.") {
-                workspace = (String(action.dropFirst("workspace.move.".count)), .move)
-                (kind, rank) = Self.place("move-node-to-workspace")
-            } else if action == "panel" {
-                (kind, rank) = (.other, 0)
-            } else {
-                (kind, rank) = Self.place("arrange")
-            }
-        }
-
-        private static let verbs: [(Kind, [String])] = [
-            (.workspaces, ["workspace", "workspace-back-and-forth", "move-node-to-workspace", "summon-workspace",
-                           "move-workspace-to-monitor"]),
-            (.windows, ["focus", "focus-back-and-forth", "move", "swap", "resize", "join-with", "focus-monitor",
-                        "move-node-to-monitor", "close", "close-all-windows-but-current", "macos-native-minimize"]),
-            (.layout, ["fullscreen", "macos-native-fullscreen", "layout", "arrange", "window-mode", "balance-sizes",
-                       "flatten-workspace-tree", "split"]),
-        ]
-
-        private static func place(_ verb: String) -> (Kind, Int) {
-            for (kind, verbs) in verbs {
-                if let index = verbs.firstIndex(of: verb) { return (kind, index) }
-            }
-            return (.other, 1)
-        }
-
-        /// The one workspace a binding goes to or moves the window to, flags aside.
-        private static func workspace(_ commands: [[String]]) -> (String, WorkspaceVerb)? {
-            func target(_ words: [String], _ verb: String) -> String? {
-                let names = words.dropFirst().filter { !$0.hasPrefix("--") }
-                guard words.first == verb, names.count == 1, names[0] != "next", names[0] != "prev" else { return nil }
-                return names[0]
-            }
-            if commands.count == 1 {
-                if let name = target(commands[0], "workspace") { return (name, .go) }
-                if let name = target(commands[0], "move-node-to-workspace") {
-                    return (name, commands[0].contains("--focus-follows-window") ? .moveAndGo : .move)
-                }
-            }
-            if commands.count == 2, let name = target(commands[0], "move-node-to-workspace"),
-               target(commands[1], "workspace") == name { return (name, .moveAndGo) }
-            return nil
-        }
-    }
+    typealias Entry = ShortcutCatalogue.Entry
 
     static func workspaceTitle(_ names: String, _ verb: Entry.WorkspaceVerb) -> String {
         switch verb {
@@ -215,11 +129,7 @@ struct ShortcutSheet: Equatable {
 
     private static func rows(_ entries: [Entry]) -> [Row] {
         var rows: [(rank: Int, order: Int, key: String, row: Row)] = []
-        // Numeric, so F2 comes before F10.
-        var rest = entries.sorted { a, b in
-            (a.rank, a.flags.rawValue) != (b.rank, b.flags.rawValue) ? (a.rank, a.flags.rawValue) < (b.rank, b.flags.rawValue)
-                : a.keyName.compare(b.keyName, options: .numeric) == .orderedAscending
-        }
+        var rest = entries.sorted(by: Entry.inOrder)
 
         /// Takes entries out of `rest` by index.
         func take(_ indices: [Int]) -> [Entry] {
@@ -258,7 +168,7 @@ struct ShortcutSheet: Equatable {
 
                 // Letters that open the workspace of the same name.
                 let letters = candidates { entry, name in
-                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), let scalar = name.uppercased().unicodeScalars.first,
+                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), !entry.isLabelledOtherwise, let scalar = name.uppercased().unicodeScalars.first,
                           ("A"..."Z").contains(scalar) else { return nil }
                     return Int(scalar.value)
                 }
@@ -282,7 +192,7 @@ struct ShortcutSheet: Equatable {
             var sets: [[Int]] = []
             for word in BindingText.directions {
                 let same = members.filter { rest[$0].direction?.word == word }
-                    .sorted { (isArrow(rest[$0]) ? 1 : 0, rest[$0].keyName) < (isArrow(rest[$1]) ? 1 : 0, rest[$1].keyName) }
+                    .sorted { (rest[$0].isArrow ? 1 : 0, rest[$0].keyName) < (rest[$1].isArrow ? 1 : 0, rest[$1].keyName) }
                 for (number, index) in same.enumerated() {
                     if sets.count <= number { sets.append([]) }
                     sets[number].append(index)
@@ -314,8 +224,6 @@ struct ShortcutSheet: Equatable {
             ($0.element.rank, $0.element.order, $0.offset) < ($1.element.rank, $1.element.order, $1.offset)
         }.map(\.element.row)
     }
-
-    private static func isArrow(_ entry: Entry) -> Bool { BindingText.directions.contains(entry.keyName) }
 
     /// "A–E, G, M–P".
     private static func ranges(_ letters: [Int]) -> String {
@@ -511,7 +419,7 @@ struct SheetFit: Equatable {
         // Leave out the least used rows until the rest fits; the mouse buttons stay, they are few.
         var room = limit.height - top
         while let columns = pack(room), width(columns) > limit.width || columns.isEmpty,
-              let last = sections.lastIndex(where: { $0.kind != .mouse }) {
+              let last = sections.lastIndex(where: { $0.kind != .mouse && $0.kind != .trackpad }) {
             hidden += sections[last].rows.removeLast().count
             if sections[last].rows.isEmpty { sections.remove(at: last) }
             room = limit.height - top - metrics.footer

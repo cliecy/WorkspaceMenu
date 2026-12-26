@@ -24,6 +24,8 @@ private final class SnapFakeEngine: WindowEngine {
     func install(default mode: WindowMode, workspaces: [String: WindowMode], tiling: [String: String]) {}
     func installKeptLayouts(default layout: KeptLayout, workspaces: [String: KeptLayout]) {}
     func promoteFocusedWindow() -> Bool { false }
+    func scrolls(_ workspace: String) -> Bool { false }
+    func runStripAction(_ action: StripAction, workspace: String) -> Bool { false }
     func focusedWorkspace() -> String { "2" }
     func workspace(_ name: String) async -> EngineWorkspace? {
         let list = windows.map { w in LayoutWindow(id: w.id, frame: frames[w.id] ?? w.frame, focused: w.focused) }
@@ -116,7 +118,7 @@ private func testDefaultShortcutAddedOnUpgrade() {
     let allKey = ModeAction.allKeepLayout(nil).key
     let allDefault = HotkeyCenter.defaultShortcuts[allKey]!
     func center(_ setUp: (HotkeyCenter) -> Void, _ check: (HotkeyCenter, Int) -> Void) {
-        let suite = "WorkspaceMenuSnapUpgradeTests.\(UUID().uuidString)"
+        let suite = testSuite("WorkspaceMenuSnapUpgradeTests")
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -149,7 +151,7 @@ private func testDefaultShortcutAddedOnUpgrade() {
 
 @MainActor
 private func testDefaultLayoutShortcuts() {
-    let suite = "WorkspaceMenuSnapHotkeyTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuSnapHotkeyTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -309,7 +311,7 @@ private func testSnapMathEdgeAndSlotResolution() {
 
 @MainActor
 private func testSnapWindowAndSettings() async {
-    let suite = "WorkspaceMenuSnapModeTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuSnapModeTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -395,7 +397,7 @@ private func testMoveSlotAndControllerUndo() async {
               "Unaligned maximized window snaps into leftmost slot on move-left")
 
     // WindowModeController executes moveSlot and Undo restores both swapped frames.
-    let suite = "WorkspaceMenuMoveSlotTests.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenuMoveSlotTests")
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -443,7 +445,7 @@ private func testMoveSlotAndControllerUndo() async {
     }
 
     // AppModel mouseSideButtons preference persists across reload and supports instant Undo.
-    let prefSuite = "WorkspaceMenuMousePrefTests.\(UUID().uuidString)"
+    let prefSuite = testSuite("WorkspaceMenuMousePrefTests")
     let prefDefaults = UserDefaults(suiteName: prefSuite)!
     prefDefaults.removePersistentDomain(forName: prefSuite)
     defer { prefDefaults.removePersistentDomain(forName: prefSuite) }
@@ -466,8 +468,8 @@ private func testMoveSlotAndControllerUndo() async {
     model.setMouseButton(.middle, .passThrough)
     checkSnap(model.mouseSideButtons == .workspaces, "Choices equal to a preset select it")
     checkSnap(model.feedback.performUndo() && model.mouseSideButtons == .custom
-              && model.mouseBindings.middle == .shortcut("panel"), "Undo restores the previous buttons")
+              && model.mouseBindings[.middle] == .shortcut("panel"), "Undo restores the previous buttons")
     model.setMouseSideButtons(.forwardOnly)
-    checkSnap(model.mouseBindings == .forwardOnly && model.customMouseButtons.middle == .shortcut("panel"),
+    checkSnap(model.mouseBindings == .forwardOnly && model.customMouseButtons[.middle] == .shortcut("panel"),
               "Presets keep the Custom choice for later")
 }
