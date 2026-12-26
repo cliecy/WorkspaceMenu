@@ -74,17 +74,19 @@ struct ProtectedWindowTests {
 
     @Test func thePicturesOfTheOthersAreDropped() {
         let store = WindowCaptureStore.shared, cache = WindowCaptureCache.shared
-        defer { cache.only = nil; store.clear() }
+        // Other suites use the same store at the same time, also its wallpaper
+        let own = Set((1...3 as ClosedRange<UInt64>).map { refresh($0).id })
+        defer { cache.only = nil; store.retainPictures(store.pictureIDs.subtracting(own)) }
         for id in 1...3 as ClosedRange<UInt64> {
             store.setPicture(WindowPicture(contents: NSObject(), size: CGSize(width: 1, height: 1), capturedAt: 1), for: refresh(id))
         }
         cache.only = [refresh(1).id, refresh(2).id]
-        #expect(store.pictureIDs == [refresh(1).id, refresh(2).id])
+        #expect(store.pictureIDs.intersection(own) == [refresh(1).id, refresh(2).id])
         // One that comes in between lasts until the next word, also if that says the same
         store.setPicture(WindowPicture(contents: NSObject(), size: CGSize(width: 1, height: 1), capturedAt: 1), for: refresh(3))
         cache.only = [refresh(1).id, refresh(2).id]
-        #expect(store.pictureIDs == [refresh(1).id, refresh(2).id])
+        #expect(store.pictureIDs.intersection(own) == [refresh(1).id, refresh(2).id])
         cache.only = nil
-        #expect(store.pictureIDs.count == 2)
+        #expect(store.pictureIDs.intersection(own).count == 2)
     }
 }
