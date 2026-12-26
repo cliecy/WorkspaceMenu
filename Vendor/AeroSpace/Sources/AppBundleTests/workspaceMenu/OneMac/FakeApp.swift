@@ -299,9 +299,12 @@ final class FakeApp: @unchecked Sendable {
     /// It answers nobody for this long, or until `wakesUp`.
     func hangs(for time: Micro? = nil) { hungUntil = time.map { max(hungUntil, mac.clock.now + $0) } ?? .max }
 
+    /// Nil if it ran from the beginning.
+    private(set) var startedAt: Micro?
+
     fileprivate func startsUp(for time: Micro) {
         hangs(for: time)
-        (deafUntil, isUpAt) = (mac.clock.now + time / 3, mac.clock.now + time)
+        (startedAt, deafUntil, isUpAt) = (mac.clock.now, mac.clock.now + time / 3, mac.clock.now + time)
     }
 
     func wakesUp() {

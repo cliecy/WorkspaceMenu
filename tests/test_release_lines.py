@@ -931,6 +931,12 @@ class Notes(unittest.TestCase):
         self.assertNotIn("universal", text)
         self.assertNotIn("通用版", text)
 
+    def test_only_3_0_0_says_what_is_hardly_tried(self):
+        for version, said in [("3.0.0", True), ("3.0.1", False), ("3.1.0", False)]:
+            text = prepare_release.notes(self.folder(version, "15.4"), version)
+            for part in ["have hardly been used on a real Mac", "还几乎没有在真实的 Mac 上用过"]:
+                self.assertEqual(part in text, said, version)
+
     def test_beta_notes(self):
         text = prepare_release.notes(self.folder("2.1.0", "15.4", CHANGELOG_3), "3.0.0-beta.1")
         self.assertIn("tells you about the next test version and about 3.0.0", text)

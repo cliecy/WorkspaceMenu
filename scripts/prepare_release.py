@@ -138,6 +138,14 @@ def prepare(root, bump):
     return new
 
 
+# Said once, in the notes of 3.0.0: what the tests cover but hardly anyone has used yet.
+NEW_IN_3_0_0 = """
+**Three things are new and have hardly been used on a real Mac:** the new settings for mouse buttons (any key, Hold and move), trackpad gestures, and the rule for direction keys across displays. The automatic tests cover them. Please [tell us](https://github.com/%(repo)s/issues) when something is off.
+
+**有三项是全新的，还几乎没有在真实的 Mac 上用过：**鼠标按键的新设置（任意按键、“按住并移动”）、触控板手势，以及方向键跨显示器的规则。自动测试覆盖了它们。如果发现哪里不对，请[告诉我们](https://github.com/%(repo)s/issues)。
+""" % {"repo": REPO}
+
+
 def notes(root, version):
     major, _, _, beta = release_plan.parse(version)
     minimum = plist_value(read(root, PLIST), "LSMinimumSystemVersion")
@@ -200,7 +208,7 @@ After `OK`, quit WorkspaceMenu, unzip and replace the app in Applications, then 
 CI ran `make test` (host, engine, handoff and Python tests) and `make package` on the tagged commit. The {built_en} was checked against the CI checksum, signed offline with the WorkspaceMenu Release Signing identity, and the uploaded file was downloaded again and compared.
 
 CI 在打标签的提交上运行了 `make test`（应用、引擎、交接及 Python 测试）和 `make package`。{built_zh} 先与 CI 校验和比对，再离线使用 WorkspaceMenu Release Signing 证书签名，上传后重新下载核对。
-
+{NEW_IN_3_0_0 if version == "3.0.0" else ""}
 [Full changelog · 完整更新日志](https://github.com/{REPO}/blob/v{version}/CHANGELOG.md)
 """
 
