@@ -542,6 +542,7 @@ do {
                 try await testReviewFixes()
                 try await testUsabilityFixes()
                 try await testConfigReadOffMain()
+                try await testKeyMapping()
             } catch {
                 fail("Unexpected test error: \(error)")
             }

@@ -114,6 +114,11 @@ struct ShortcutSheet: Equatable {
 
         var cap: String { Shortcut.symbols(flags) + key }
 
+        /// Whether the keyboard has another letter on this key than the config calls it.
+        var isLabelledOtherwise: Bool {
+            key.count == 1 && keyName.count == 1 && key.first!.isASCII && key.first!.isLetter && key.lowercased() != keyName.lowercased()
+        }
+
         init(notation: String, commands: [String], unified: Bool, note: String? = nil) {
             let shortcut = Shortcut(aerospace: notation)
             flags = Shortcut.modifiers(aerospace: notation)
@@ -258,7 +263,7 @@ struct ShortcutSheet: Equatable {
 
                 // Letters that open the workspace of the same name.
                 let letters = candidates { entry, name in
-                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), let scalar = name.uppercased().unicodeScalars.first,
+                    guard name.count == 1, entry.keyName.lowercased() == name.lowercased(), !entry.isLabelledOtherwise, let scalar = name.uppercased().unicodeScalars.first,
                           ("A"..."Z").contains(scalar) else { return nil }
                     return Int(scalar.value)
                 }
