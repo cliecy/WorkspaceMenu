@@ -426,7 +426,48 @@ extension MacSequence {
     /// `swap` goes to the next display only if the key says so, as `move` and `focus` do.
     private static let swapsOverDisplays = parseCommand("swap --boundaries all-monitors-outer-frame left").cmdOrNil != nil
 
+    /// The seeds above this have the same people and Macs. They look at something and close it, one after the other, and often go on before
+    /// the app has answered. Some apps are slow, some ask first, dialogs and bubbles come up, some windows are kept on top, and a program may
+    /// draw a frame around each window. Nothing that they didn't have in front may ever close.
+    static let closingDays: UInt64 = 120_000
+
+    private static func closingDay(_ number: UInt64) -> MacSequence {
+        var world = MacWorld.ordinary(closingDays + number)
+        var random = BenchRandom(seed: ~(number &* 67_867_979)), steps: [MacStep] = []
+        world.habits.drawsFrames = random.number(0 ... 4) == 0
+        for index in world.apps.indices {
+            if random.number(0 ... 2) == 0 { world.apps[index].traits.cost = .steady(random.pick([15.ms, 40.ms, 70.ms, 120.ms])) }
+            world.apps[index].traits.asksBeforeClosing = random.number(0 ... 7) == 0
+        }
+        for index in world.windows.indices where random.number(0 ... 5) == 0 { world.windows[index].level = 3 }
+        func pause() -> MacStep { .wait(random.pick([10, 30, 60, 120, 200, 300, 500, 800, 1500])) }
+        func looks() -> MacStep {
+            switch random.number(0 ... 16) {
+                case ..<3: .dialog
+                case 3: .bubble(random.pick([800, 2500]))
+                case ..<6: .click(random.number(0 ... 11))
+                case ..<8: .pick(app: random.number(0 ... 4), isDock: random.number(0 ... 3) == 0)
+                case ..<10: .open(app: random.number(0 ... 4))
+                case 10: .tab(random.pick([MacStep.front, MacStep.next]))
+                case 11: .changesTab(random.number(0 ... 11))
+                case ..<14: .key("workspace \(random.number(1 ... world.workspaces))")
+                case 14: .key("focus \(random.pick(["left", "right"]))")
+                case 15: .cycle
+                default: .close(MacStep.front)
+            }
+        }
+        while steps.count < 120 {
+            for _ in 0 ..< random.pick([0, 1, 1, 1, 2]) { steps += [looks(), pause()] }
+            steps += [.key("close"), pause()]
+            // So that something is left to close
+            if random.number(0 ... 2) > 0 { steps += [.open(app: random.number(0 ... 4)), .wait(random.pick([300, 900, 1500]))] }
+            if random.number(0 ... 5) == 0 { steps.append(.wait(4000)) }
+        }
+        return MacSequence(world: world, steps: steps + [.wait(3000)] + (1 ... world.workspaces).flatMap { [.key("workspace \($0)"), .wait(900)] })
+    }
+
     static func desk(_ seed: UInt64) -> MacSequence {
+        if seed > closingDays { return closingDay(seed - closingDays) }
         if seed > ordinaryDays { return ordinaryDay(seed - ordinaryDays) }
         if seed > pictureDesks { return pictureDesk(seed - pictureDesks) }
         if seed > handDesks { return handDesk(seed - handDesks) }

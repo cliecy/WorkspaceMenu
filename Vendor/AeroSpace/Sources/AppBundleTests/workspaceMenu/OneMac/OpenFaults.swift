@@ -11,21 +11,30 @@ enum OpenFaults {
 
     private static let cases: [String: Comment] = [
         // Which window has the keyboard
-        "f15AChoiceAfterThatIsFollowed": "The last window of an app that takes 0.1 s for each answer closes, and 0.7 s later another app is clicked in the Dock. Its window waits 0.6 s for the keyboard",
         "f56ToADisplayInNativeFullscreen": "The window in front goes to a display where an app is in full screen. It stays behind the full screen, and nothing has the keyboard",
         "d28AnotherAppWhileTheClosedWindowFades": "The only window of a workspace closes and fades for a quarter of a second, and with Command still down another app is taken. The empty workspace stays, without a keyboard",
         "j53ANewTabWhereAWindowHasJustClosed": "A new tab in a window that has opened right after another one closed waits 0.9 s for the keyboard",
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
-        "j57ANewWindowRightAfterAClosedOne": "Within a second after a window has closed, a launcher opens a new one. The window that was there before takes the keyboard from it",
-        "j58AnAppThatTakesOverIsHeardLate": "The last window of a workspace closes, and its app hands over to the next one more than 0.1 s later. The person is taken to the workspace of that app",
         "k1TheNextWindowOfTheSameApp": "⌘` to a window on another workspace, in an app that takes 0.12 s for each answer. Its workspace comes only after 1.5 s",
+        "v3TheyGoOnBeforeItComes": "An app is started, and 0.03 s later they go to another workspace. Its window comes to them, and after 0.1 s the keyboard goes back to the one before",
+        // `close`
+        "e64TheAnswerComesTooLate": "A slow app has just opened a window or a dialog, and before it has answered `close` they are in another of its windows. That one closes",
+        "e66SomethingElseHasComeFirst": "`workspace 2`, 5 ms later Cmd-` and 30 ms later `close`: the window of workspace 2 closes",
+        "e67AWindowOnTopThatIsHidden": "The app in front has another window that stays on top, on a workspace that isn't in view. `close` does nothing",
+        // After a restart
+        "r10ARuleForTheAppInFront": "An update, and the window in front belongs to an app with the rule that it always opens on another workspace. That workspace is in view, and the window is hidden on its own",
+        // New windows
+        "v8ADialogWaitsOnItsWorkspace": "An app that takes 0.04 s or more for each answer opens a dialog, and they go to another workspace before it has answered. The dialog comes along",
+        "v9ANewWindowStaysWhereItCameUp": "The same with a new window",
+        "v10TheFirstWindowOfAWorkspace": "The same with the first window of an empty workspace",
+        // Nobody sees it
+        "w10TheDesktopIsRevealed": "While a click on the wallpaper moves the windows aside, each is asked back four times for nothing",
         // Tabs
         "j54TheNextTabStaysWhereTheClosedOneWas": "`close` closes a tab of a slow app, and the person clicks on the other display. The next tab goes to the workspace there",
         "j56ATabThatChangesUnheard": "A window that isn't in front changes its tab without a word from its app. Until the next look its tile belongs to a tab that isn't there",
     ]
 
     private static let seeds: [UInt64: Comment] = [
-        30: "`close` 30 ms after a click in the Dock closes the window that was in front before",
         43: "A command 30 ms after Command and Tab, and overtaken 30 ms later, works on the window that was in front before",
         50_011: "An app is unhidden while its window is behind a full screen. Nothing has the keyboard",
     ]

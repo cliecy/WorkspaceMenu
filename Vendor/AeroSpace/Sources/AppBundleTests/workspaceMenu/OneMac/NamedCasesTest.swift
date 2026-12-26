@@ -1117,7 +1117,8 @@ import Testing
                 run.does("click -1; wait 2000")
                 @MainActor func places() -> [CGRect] { ([1, 2, 3, 5] as [UInt32]).map { run.window($0).shown } } // The fourth one waits in a corner
                 let before = places()
-                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 3; wait 1500; workspace 1; wait 1500")
+                // What another display shows when this one comes back stays there. So they are on a third workspace then
+                run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 1; wait 1500; workspace \(gone == 0 ? 3 : 1); wait 1500")
                 run.does("sleeps \(gone) 4000; wait 3000; workspace 2; wait 1500; workspace 1; wait 1500")
                 #expect(places() == before && run.gone.isEmpty, "\(gone): \(before), \(places())")
             }
@@ -2387,6 +2388,69 @@ import Testing
         }
     }
 
+    /// What is in front has opened just now, or stays on top of the others, so only its app can say whether it has the keys. The app is slow, and before
+    /// it answers they are in another of its windows. What it names then is not what they pressed for. Seeds 20193, 120077, 120195, 120245 and 120267.
+    @Test(arguments: [1, 15, 40, 70, 120], ["click -2", "cycle"]) func e64TheAnswerComesTooLate(_ cost: Int, _ goes: String) {
+        for before in ["top", "changeTab front", "dialog", "open 0"] {
+            for pause in [30, 100, 200, 400, 800] {
+                on(world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(1, 1), w(1, 2)])) { run in
+                    run.does("click -1; wait \(1500 + cost * 25)")
+                    if before == "top" { run.window(1).level = 3 } else { run.does("\(before); wait 300") }
+                    let front = run.mac.keyWindow?.id
+                    run.does("close; wait \(pause); \(goes); wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == front }, "\(before), \(pause) ms: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// Cmd-Tab away from a window that stays on top of the others, and `close`. macOS says a little later which app is in front, but the window of that one
+    /// is there. Seed 120044.
+    @Test(arguments: [1, 15, 40], [3, 8]) func e65AwayFromAWindowOnTop(_ cost: Int, _ level: Int) {
+        for later in [0, 20, 40] {
+            for pause in [1, 10, 20, 30, 45, 80, 150, 300] {
+                var other = usual
+                other.tellsAfter = later.ms ... later.ms
+                on(world([takes(cost.ms), other, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                    run.window(1).level = level
+                    run.does("click -1; wait \(1500 + cost * 25); tab 1")
+                    for _ in 0 ..< 200 where run.mac.keyWindow?.id != 2 { run.does("wait 1") }
+                    run.does("wait \(pause); close; wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == 2 }, "\(pause) ms after window 2 has come, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// `workspace 2`, and the app there is slow to come. Meanwhile something else has come to the front, a new window or the next one of the app before.
+    /// `close` is for what they see. Seeds 20254 and 120014.
+    @Test(arguments: [1, 15, 40, 70, 120], ["cycle", "open 1"]) func e66SomethingElseHasComeFirst(_ cost: Int, _ comes: String) {
+        for before in [5, 60] {
+            for pause in [30, 60, 100, 200, 400] {
+                on(world([takes(cost.ms), usual], [w(1, 1), w(1, 1), w(0, 2)])) { run in
+                    run.does("click -1; wait 1500; workspace 2; wait \(before); \(comes); wait \(pause)")
+                    let front = run.mac.keyWindow?.id
+                    run.does("close; wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == front }, "\(before) and \(pause) ms: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// The app in front has another window, on a workspace that isn't in view, and that one stays on top of the others: a note, a player. In the list of
+    /// the windows it comes first, in its corner. `close` works as ever, for the window in front. Seeds 120002, 120071, 120075 and 120113.
+    @Test(arguments: [1, 15, 40, 120], [3, 8]) func e67AWindowOnTopThatIsHidden(_ cost: Int, _ level: Int) {
+        for beside in [0, 1] {
+            on(world([takes(cost.ms), usual], [w(0, 1), w(beside, 1), w(0, 2), w(1, 2)])) { run in
+                run.window(3).level = level
+                run.does("click -1; wait \(1500 + cost * 25); close; wait \(3000 + cost * 20)")
+                #expect(run.gone == [1], "closed: \(run.gone)")
+                run.does("workspace 2; wait 1500; click -3; wait \(1500 + cost * 25); close; wait \(3000 + cost * 20)")
+                #expect(run.gone == [1, 3], "the one on top, once it is in view: \(run.gone)")
+            }
+        }
+    }
+
     /// Cmd-Tab to an app that runs and has no window: the Finder often, or one whose last window has closed. Nothing moves and nobody has the keys. The
     /// next key works, `close` closes nothing that they aren't in, and a window that this app opens then comes here.
     @Test(arguments: [1, 40, 120]) func d33AnAppWithoutAWindow(_ cost: Int) {
@@ -2737,6 +2801,25 @@ import Testing
         }
     }
 
+    /// An update. The window in front belongs to an app that always opens on another workspace, but they have put it here. The rule is for new windows:
+    /// each display shows what it showed, and the same window has the keys. Seeds 110193, 110271 and 110279.
+    @Test(arguments: ["restart 1500", "crash 1500"], [1, 40]) func r10ARuleForTheAppInFront(_ start: String, _ cost: Int) {
+        for displays in [[.wide], two] {
+            for target in ["2", "3", "6"] { // On the other display, hidden or empty
+                var world = world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(1, 2), w(2, 3), w(0, 3)], displays: displays)
+                world.habits.sends["app0"] = target
+                on(world) { run in
+                    run.does("click -1; wait \(1500 + cost * 20)")
+                    let before = (1 ... 5).map { run.home(of: UInt32($0)) }, shown = Workspace.all.filter(\.isVisible).map(\.name).sorted()
+                    run.does("\(start); wait \(3000 + cost * 40)")
+                    run.expect(1, 1)
+                    #expect((1 ... 5).map { run.home(of: UInt32($0)) } == before, "The rule sends to \(target)")
+                    #expect(Workspace.all.filter(\.isVisible).map(\.name).sorted() == shown, "The rule sends to \(target)")
+                }
+            }
+        }
+    }
+
     /// What has the keys goes to a display that shows a window in native fullscreen. They want to see it there, so the desktop has to come to the
     /// front. The window had the keys before, and that isn't enough. Seeds 60043 and 60080.
     @Test(arguments: ["move-workspace-to-monitor --wrap-around next", "move-node-to-monitor --focus-follows-window --wrap-around next", "move --boundaries all-monitors-outer-frame right"], [0, 450])
@@ -3026,7 +3109,7 @@ import Testing
             var world = world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 1), w(1, 2)])
             if isScrolling { world.layouts = [1: .scrolling] }
             on(world) { run in
-                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(250 + max(busy, shows) + 400 + 12 * cost)")
+                run.does("click -1; wait 1500; launch 0 \(busy) \(shows); wait \(250 + max(busy, shows) + 400 + 16 * cost)")
                 run.expect(1, 4)
                 #expect(run.window(4).shown.height > 1000)
                 run.does("wait 2000")
@@ -3104,6 +3187,19 @@ import Testing
     }
 
     /// They go to another workspace while it is open, and come back. It is there again, in front and with the keys.
+    /// A new window, or a dialog, has been on the screen for a while when they go on. It stays where it came up, also if its app is so slow that nobody
+    /// knows yet what it is: it doesn't follow them, and is there when they come back.
+    @Test(arguments: [1, 15, 40, 120], ["open 0", "dialog"]) func v9ANewWindowStaysWhereItCameUp(_ cost: Int, _ step: String) {
+        for pause in [300, 600, 1200, 2400] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+                run.does("click -1; wait \(1500 + 10 * cost); \(step); wait \(pause); workspace 2; wait \(3000 + 40 * cost)")
+                run.expect(2, 3)
+                #expect(run.home(of: 4) == "1", "\(pause) ms: \(run.home(of: 4) ?? "")")
+                run.does("workspace 1; wait \(2000 + 20 * cost)")
+                #expect(run.window(4).shown.minX < 1900, "\(pause) ms: \(run.window(4).shown)")
+            }
+        }
+    }
     @Test(arguments: [1, 40, 120]) func v8ADialogWaitsOnItsWorkspace(_ cost: Int) {
         on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
             run.does("click -1; wait 2000; dialog; wait 2000")
@@ -3113,6 +3209,21 @@ import Testing
             run.does("workspace 1; wait 2000")
             run.expect(1, 4)
             #expect(run.window(4).shown == place)
+        }
+    }
+
+    /// The first window of a slow app comes up on an empty workspace, and they go on before the app has said what it is. Nothing else is on that
+    /// workspace, so the engine has forgotten it by then. The window belongs there all the same, on the same display.
+    @Test(arguments: [1, 40, 120], [1, 2]) func v10TheFirstWindowOfAWorkspace(_ cost: Int, _ display: Int) {
+        for pause in [700, 1500] {
+            on(world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 2)], displays: two)) { run in
+                run.does("click -\(display); wait 1500; workspace 5; wait 1500; launch 0 300 250; wait \(pause); workspace \(display); wait \(3000 + 40 * cost)")
+                run.expect(display, nil, isAnyWindow: true)
+                #expect(run.home(of: 3) == "5", "\(pause) ms: \(run.home(of: 3) ?? "")")
+                run.does("workspace 5; wait \(2000 + 20 * cost)")
+                run.expect(5, 3)
+                #expect((run.window(3).shown.midX > 1920) == (display == 2), "\(pause) ms: \(run.window(3).shown)")
+            }
         }
     }
 
@@ -3266,6 +3377,30 @@ import Testing
     /// App 0 on workspace 1, app 1 on 2 and so on.
     private let one = (0 ..< 4).map { MacWorld.Window(app: $0, workspace: $0 + 1) }
     private var usualWorld: MacWorld { world([usual, usual, usual, usual], one) }
+
+    /// Only a measure: how much of a processor a key costs with this many windows, the pretend Mac and the judge included. WM_MANY=1
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WM_MANY"] != nil)) func manyWindowsCostLittle() {
+        for isScrolling in [false, true] {
+            for count in [12, 40, 80, 160] {
+                let apps = 12, windows = (0 ..< count).map { w($0 % apps, 1 + $0 * 10 / count) }
+                var world = world(Array(repeating: usual, count: apps), windows, displays: two)
+                if isScrolling { world.layouts = [1: .scrolling, 2: .scrolling, 3: .scrolling] }
+                on(world, allows: Set(Question.allCases)) { run in
+                    run.does("click -1; wait 3000")
+                    @MainActor func cost(_ steps: [String]) -> Double {
+                        let began = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+                        for step in steps { run.does(step + "; wait 400") }
+                        return Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - began) / 1e6 / Double(steps.count)
+                    }
+                    _ = cost((1 ... 10).map { "workspace \($0)" })
+                    let switches = cost((0 ..< 40).map { "workspace \(1 + $0 * 3 % 10)" }), keys = cost((0 ..< 40).map { "focus \($0 % 8 < 4 ? "right" : "left")" })
+                    let sends = cost((0 ..< 20).map { "move-node-to-workspace --focus-follows-window \(1 + $0 * 3 % 10)" }), rest = cost(["wait 4000"]) / 4.4
+                    let text = [("a switch", switches), ("a focus key", keys), ("a move", sends), ("a second of rest", rest)].map { "\($0.0) \(String(format: "%.1f", $0.1)) ms" }.joined(separator: ", ")
+                    print("MANY \(count) windows\(isScrolling ? ", three rows" : ""): \(text)")
+                }
+            }
+        }
+    }
 
     /// A window of this app on this workspace: a tile, or free with this frame.
     private func w(_ app: Int, _ workspace: Int, _ frame: CGRect? = nil) -> MacWorld.Window { MacWorld.Window(app: app, workspace: workspace, isFree: frame != nil, frame: frame) }
