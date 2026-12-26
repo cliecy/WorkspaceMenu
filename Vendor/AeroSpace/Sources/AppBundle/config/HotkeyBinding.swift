@@ -54,7 +54,7 @@ extension HotKey {
         hotkeys[binding.descriptionWithKeyCode] = makeBindingKey(binding, {
             SwitchLog.shared?.reached(.heard)
             let mode = activeMode // One that began since doesn't know this key
-            FocusTurn.$keyAt.withValue(FocusOwner.shared.lastKeyAt) {
+            FocusTurn.$keyAt.withValue(FocusOwner.shared.shortcutAt) {
                 OrderPlace.run(closes: binding.commands.closes) {
                     if let mode, activeMode != nil {
                         try await runBinding(binding.descriptionWithKeyCode, notation: binding.descriptionWithKeyNotation, mode: mode,
