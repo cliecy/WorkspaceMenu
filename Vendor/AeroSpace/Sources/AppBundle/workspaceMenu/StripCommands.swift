@@ -301,6 +301,7 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 /// Before a window moves to another workspace: the strip there is settled without it. Returns the width the window
 /// takes along from its own strip if the user chose it, unless one display is upright and the other is not.
 @MainActor func prepareStrip(of target: Workspace, for window: Window) -> Double? {
+    if SavedPlaces.shared.mayBringBack(window) { return nil }
     if target.scrolls { target.conformToLayout() }
     guard let workspace = window.scrollingWorkspace, workspace.isPortrait == target.isPortrait else { return nil }
     return strips[workspace.name]?.strip.columns.first { $0.windows.contains(window.windowId.rawId) }.flatMap { $0.hasOwnWidth ? $0.width : nil }
@@ -309,7 +310,8 @@ private func scrolledIn(_ frame: CGRect, _ area: CGRect) -> CGRect {
 /// After it. From the display to the left it enters at the left end, so the opposite key takes it straight back;
 /// up, down or without a direction it goes where a new window would. The mouse drops it beside `target`.
 @MainActor func enterStrip(_ window: Window, width: Double?, moving direction: CardinalDirection?, beside target: Window? = nil, before: Bool = false) {
-    guard window.lifeStatus.isInhabited, let workspace = window.scrollingWorkspace, var strip = strips[workspace.name]?.strip else { return }
+    // After a restart a rule can take it here before it is back in its own column
+    guard window.lifeStatus.isInhabited, !SavedPlaces.shared.mayBringBack(window), let workspace = window.scrollingWorkspace, var strip = strips[workspace.name]?.strip else { return }
     if let target { strip.focus(target.windowId.rawId) }
     strip.add(window.windowId.rawId, width: width, portrait: workspace.isPortrait, alone: target != nil || direction?.orientation == .h)
     if before { strip.moveColumn(.left) }

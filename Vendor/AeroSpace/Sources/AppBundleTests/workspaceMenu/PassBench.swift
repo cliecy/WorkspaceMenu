@@ -633,6 +633,12 @@ final class BenchWindow: Window, CustomStringConvertible, @unchecked Sendable {
         bench.reportMove(self)
     }
 
+    /// Somebody else puts it there, while the engine doesn't run.
+    @MainActor func isPut(at frame: Rect) {
+        bench.log.add(.movedItself(label), benchText(frame.topLeftCorner))
+        _ = place.move(to: frame, at: bench.clock.now, slide: 0)
+    }
+
     /// Its app makes it this big and keeps it so.
     @MainActor func resizesItself(to size: CGSize) {
         bench.log.add(.movedItself(label), benchText(nil, size))
@@ -1544,7 +1550,7 @@ final class PassBench {
         guard !window.isClosed, !window.isInCorner else { return }
         log.add(.clicked(window.label))
         let decision = FocusOwner.shared.requests.newest?.number
-        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.isBound ? window : nil) }
+        if TrayMenuModel.shared.isEnabled { FocusOwner.shared.clicked(window.isBound ? window : nil, number: window.number) }
         // Not on a window that is just being hidden: that was meant for what is there now
         if !TrayMenuModel.shared.isEnabled || window.nodeWorkspace?.isVisible != false || decision != FocusOwner.shared.requests.newest?.number { wish = (nil, window) }
         if window.isPopup { wish = nil }

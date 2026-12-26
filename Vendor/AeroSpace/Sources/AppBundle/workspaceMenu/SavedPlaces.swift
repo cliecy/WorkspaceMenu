@@ -94,6 +94,7 @@ final class SavedPlaces {
         for workspace in saved?.workspaces ?? [] {
             if let strip = workspace.scroll.flatMap(KeptStrip.init) { strips[workspace.name] = strip }
         }
+        if isOld { readOldDisplays() }
         displays = (saved?.displays ?? []).map { Display(saved: $0) }
         connectDisplays()
         if let saved {
@@ -102,6 +103,38 @@ final class SavedPlaces {
             showFocused()
         }
         noteDisplays()
+        for info in globalSortedMonitorInfos { shownAtStart[info.rect.cgRect.origin] = info.visibleWorkspace.name }
+    }
+
+    /// By where each display is. While the engine finds the windows, a rule of the window in front can bring another workspace into view.
+    private var shownAtStart: [CGPoint: String] = [:]
+
+    private func showAgain() {
+        defer { shownAtStart = [:] }
+        if isUserElsewhere { return }
+        for info in globalSortedMonitorInfos {
+            if let name = shownAtStart[info.rect.cgRect.origin], info.visibleWorkspace.name != name { _ = info.setVisibleWorkspace(workspace(name)) }
+        }
+    }
+
+    /// Versions before 3.0 didn't save which workspace a display showed. But they saved a frame only for windows of hidden ones.
+    private func readOldDisplays() {
+        guard let old = saved?.windows, !old.isEmpty else { return }
+        let frames = isSameSession ? server?.frames(Set(old.map { OpaqueWindowId($0.id) })) ?? [:] : [:], infos = globalSortedMonitorInfos
+        /// By display: how many windows of a workspace were in view there.
+        var inView: [[String: Int]] = infos.map { _ in [:] }
+        for window in old where WorkspaceName.parse(window.workspace).isSuccess {
+            let center = (window.frame ?? frames[OpaqueWindowId(window.id)]).map { CGPoint(x: $0.midX, y: $0.midY) }
+            let there = center.flatMap { center in infos.firstIndex { $0.rect.cgRect.contains(center) } } ?? (infos.count == 1 ? 0 : nil)
+            if let there { inView[there][window.workspace, default: 0] += window.frame == nil ? 1 : 0 }
+        }
+        saved?.displays = zip(infos, inView).map { info, count in
+            let shown = count.filter { $0.value > 0 }.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+            return SavedDisplay(name: info.name, frame: info.rect.cgRect, shows: shown ?? "", workspaces: count.keys.sorted())
+        }
+        // Which of them had the keyboard, `start` finds out from the window in front
+        let shown = saved?.displays.map(\.shows).first { $0 != "" }
+        saved?.focus = shown.map { SavedFocus(workspace: $0) }
     }
 
     /// The first session, once the engine knows the windows. Returns whether the workspace in front has its layout.
@@ -110,6 +143,7 @@ final class SavedPlaces {
         let front = try await getNativeFocusedWindow(.cancellable)
         try await bringBack()
         guard let saved else { return false }
+        showAgain()
         // A window the user can see and has in front keeps the focus: what was saved before a crash may be older. One in
         // native fullscreen always does, or macOS would leave its Space.
         if front?.inNativeSpace != true {
@@ -121,8 +155,11 @@ final class SavedPlaces {
                 _ = window.focusWindow()
             } else if let workspace, workspace.isVisible {
                 _ = workspace.focusWorkspace()
+            } else if !globalFocus.workspace.isVisible {
+                _ = mainMonitorInfo.visibleWorkspace.focusWorkspace()
             }
         }
+        showFocused()
         return saved.workspaces.contains { $0.name == globalFocus.workspace.name }
     }
 
@@ -148,6 +185,8 @@ final class SavedPlaces {
 
     var isWaiting: Bool { saved != nil }
     func isWaiting(for apps: Set<pid_t>) -> Bool { waiting.values.contains { apps.contains($0.pid) } }
+    /// Found, and nobody has compared it yet with what was saved.
+    func mayBringBack(_ window: Window) -> Bool { !waiting.isEmpty && !looked.contains(window.windowId) }
     /// Windows that are not back and still can come. A strip keeps their columns.
     var missing: [SavedWindow] { Array(waiting.values) }
 
@@ -449,8 +488,16 @@ final class SavedPlaces {
         }) { known?.tree = whole }
         if let known, known.tree != nil || !back.contains(where: { $0.window.parent is TilingContainer }) { return known }
         let root = workspace.rootTilingContainer, area = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps.cgRect
-        let tiled = back.filter { $0.window.parent is TilingContainer }.map { item in
-            let frame = item.saved.frame ?? item.frame ?? .zero
+        let tiles = back.filter { $0.window.parent is TilingContainer }
+        // Versions before 3.0 put the windows in view in the middle of their display when they quit. Where each one was is lost then, and
+        // the order in which they opened is the best guess
+        let middle = tiles.first?.frame.map { CGPoint(x: $0.midX, y: $0.midY) }
+        let isLost = isOld && tiles.allSatisfy { item in
+            guard item.saved.frame == nil, let middle, let frame = item.frame else { return false }
+            return abs(frame.midX - middle.x) <= 1 && abs(frame.midY - middle.y) <= 1
+        }
+        let tiled = tiles.map { item in
+            let frame = isLost ? .zero : item.saved.frame ?? item.frame ?? .zero
             return (id: item.window.windowId.rawId, x: (frame.minX - area.minX) / max(1, area.width), y: (frame.minY - area.minY) / max(1, area.height))
         }
         var result = SavedWorkspace(name: workspace.name, layout: workspace.keptRecipe, root: known?.root ?? LayoutRoot(root), tiled: tiled, portrait: workspace.isPortrait)
@@ -597,7 +644,7 @@ extension MonitorInfo {
 }
 
 extension Workspace {
-    @MainActor fileprivate static func existing(_ name: String) -> Workspace? { all.first { $0.name == name } }
+    @MainActor static func existing(_ name: String) -> Workspace? { all.first { $0.name == name } }
 
     /// The engine soon forgets one that nobody sees and that has no windows.
     @MainActor fileprivate var lasts: Bool { isVisible || !isEffectivelyEmpty }

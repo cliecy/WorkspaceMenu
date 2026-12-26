@@ -19,6 +19,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **Direction keys go to the display you expect.** With several displays, the key goes to the nearest display the window faces, and the opposite key right after goes back. With several windows there, the one beside yours that you used last gets the focus. `swap` can go to the next display too, with `--boundaries all-monitors-outer-frame`, and both places keep their sizes. In a new installation the direction keys go over all displays from the start; an existing config stays as it is.
 - **Move keys take floating windows to the next display.** With Keep layout off, ⌥⇧H/J/K/L moves a window between the slots on its display, and from the last one over the edge to the next display. The opposite key takes it back to its old place and size, unless you moved it meanwhile. A window you floated goes over at once. If you have your own config, the keys need `--boundaries all-monitors-outer-frame` for that.
 - **After a restart, an update or a crash everything is as it was.** Windows are back in their workspaces in the same order, with the same splits and sizes, every display shows the workspace it showed, and the focused window has the focus. Nothing resizes when you first go to a workspace. Windows you closed stay closed, and a new window opens on the workspace you are on. After the Mac restarts, windows go to their places as their apps open them, for three minutes or until you go to another workspace.
+- The first start after 2.x shows the workspace that was in front. If 2.x was quit before the update, the windows in view may come back in another order, because 2.x doesn't save it.
+- After a crash or an update, slow apps no longer hold up the others, and an app that always opens on another workspace no longer brings that workspace to the front.
+- A new window or dialog of a slow app stays on the workspace where it came up when you go on to another one.
 - **A display that comes back gets its workspaces back.** Unplug a display and plug it in again, and it shows what it showed before. Workspaces you moved meanwhile stay where you put them.
 - **Windows come back to their own place.** A window that returns from full screen, from the Dock or with its hidden app goes back to where it was, with its size, also after a restart.
 - **Closing or minimizing a window keeps you where you are.** macOS then often brings another window of the same app, or another app, to the front. That no longer takes you to another workspace. An app that you choose yourself right after that, with ⌘Tab or in the Dock, is followed.
@@ -89,6 +92,9 @@ Notes for 3.0 collect here while it is built on the `next` branch, so that 2.x r
 - **移动键也能把浮动窗口带到相邻的显示器。** 保持布局关闭时，⌥⇧H/J/K/L 先让窗口在本屏的槽位之间移动，到最后一个槽位后再按，就越过边缘去相邻的显示器。按反方向的键，窗口会回到原来的位置和大小，除非你中途移动过它。你自己浮动的窗口会直接过去。如果你用自己的配置，这些键需要加上 `--boundaries all-monitors-outer-frame`。
 - **重启、更新或崩溃之后，一切照旧。** 窗口回到原来的工作区，顺序、分割和大小都不变；每块显示器还是显示原来的工作区；焦点也在原来的窗口上。第一次切到某个工作区时，窗口不会再变大小。关掉的窗口不会再回来，新窗口总是开在你所在的工作区。电脑重启后，各个应用的窗口一打开就回到原来的位置，直到三分钟后，或你切换到别的工作区为止。
 - **接回来的显示器会拿回自己的工作区。** 拔掉显示器再接上，它显示的还是原来的内容。这期间你移动过的工作区留在你放的地方。
+- 从 2.x 更新后第一次启动，会显示之前在最前面的工作区。如果更新前退出了 2.x，当时看得见的窗口顺序可能会变，因为 2.x 没有保存顺序。
+- 崩溃或更新后，响应慢的应用不再拖慢其他应用；设为“总是在某个工作区打开”的应用，也不会再把那个工作区带到最前面。
+- 响应慢的应用打开新窗口或对话框后，即使你马上切到别的工作区，它也会留在原来的工作区。
 - **窗口会回到自己原来的位置。** 窗口从全屏、程序坞回来，或随隐藏的应用一起重新显示时，会回到原处，大小也不变，重启之后也一样。
 - **关闭或最小化窗口后，你会留在原来的工作区。** 这时 macOS 常会把同一应用的另一个窗口或别的应用带到前面，现在不会再因此跳到别的工作区。如果你紧接着自己用 ⌘Tab 或程序坞选了应用，仍会切过去。
 - **WorkspaceMenu 打不开时，窗口也能找回。** 如果它崩溃后无法启动，在“终端”里运行 `open -n -a WorkspaceMenu --args --bring-windows-back`，就能找回它藏起来的窗口。平铺引擎没有运行时，“设置 → 状态检查”里也有同样的按钮。

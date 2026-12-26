@@ -950,6 +950,8 @@ final class SwitchDriver {
     func isGone(_ id: UInt32) -> Bool { sight.isGone(id) }
     /// The window server has it, but shows it nowhere: hidden, minimized or on another desktop.
     func isOffScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == false }
+    /// Those that people work in, and not what lies above everything.
+    func windowsOnScreen() -> [UInt32] { sight.onScreen().filter { !WindowGlance(layer: $0.layer, isOnScreen: true).isAboveAll }.map(\.id) }
     func isOnScreen(_ id: UInt32) -> Bool { sight.glance(at: id)?.isOnScreen == true }
     /// The menu bar, or a menu of any app, also of the Dock.
     func isMenu(_ id: UInt32) -> Bool { sight.glance(at: id).map { $0.layer == CGWindowLevelForKey(.mainMenuWindow) || $0.layer == CGWindowLevelForKey(.popUpMenuWindow) } ?? false }
