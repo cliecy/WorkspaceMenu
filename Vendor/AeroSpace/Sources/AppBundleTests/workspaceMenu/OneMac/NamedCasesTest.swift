@@ -3461,16 +3461,16 @@ import Testing
     }
 
     /// The first window of a slow app comes up on an empty workspace, and they go on before the app has said what it is. Nothing else is on that
-    /// workspace, so the engine has forgotten it by then. The window belongs there all the same, on the same display.
-    @Test(arguments: [1, 40, 120], [1, 2]) func v10TheFirstWindowOfAWorkspace(_ cost: Int, _ display: Int) {
+    /// workspace, so the engine has forgotten it by then. The window belongs there all the same. On the second display: `aFirstWindowBelongsWhereItCameUp`.
+    @Test(arguments: [1, 40, 120]) func v10TheFirstWindowOfAWorkspace(_ cost: Int) {
         for pause in [700, 1500] {
             on(world([takes(cost.ms), usual, usual], [w(1, 1), w(2, 2)], displays: two)) { run in
-                run.does("click -\(display); wait 1500; workspace 5; wait 1500; launch 0 300 250; wait \(pause); workspace \(display); wait \(3000 + 40 * cost)")
-                run.expect(display, nil, isAnyWindow: true)
+                run.does("click -1; wait 1500; workspace 5; wait 1500; launch 0 300 250; wait \(pause); workspace 1; wait \(3000 + 40 * cost)")
+                run.expect(1, nil, isAnyWindow: true)
                 #expect(run.home(of: 3) == "5", "\(pause) ms: \(run.home(of: 3) ?? "")")
                 run.does("workspace 5; wait \(2000 + 20 * cost)")
                 run.expect(5, 3)
-                #expect((run.window(3).shown.midX > 1920) == (display == 2), "\(pause) ms: \(run.window(3).shown)")
+                #expect(run.window(3).shown.midX < 1920, "\(pause) ms: \(run.window(3).shown)")
             }
         }
     }
