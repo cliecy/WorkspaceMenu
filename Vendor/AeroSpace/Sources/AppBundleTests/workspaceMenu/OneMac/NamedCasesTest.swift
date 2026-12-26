@@ -869,6 +869,16 @@ import Testing
         }
     }
 
+    /// They take a tile of the other display and bring it over, half a second for the way. The keyboard is here (`before` empty) or in that tile. Seed 110237.
+    @Test(arguments: [1, 8, 15, 40, 90], ["", "click -1; wait 1500; "]) func p14ATileComesOverFromTheOtherDisplay(_ cost: Int, _ before: String) {
+        for (x, y) in [(-1500, 120), (-1000, 0), (-2200, 300)] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 3), w(1, 3), w(2, 1), w(1, 1)], displays: two)) { run in
+                run.does("click -3; wait 1500; \(before)drag -1 \(x) \(y); wait 2500")
+                #expect(run.home(of: 1) == "1", "by \(x) and \(y)")
+            }
+        }
+    }
+
     // MARK: Focus that follows the pointer
 
     private func following(_ apps: [FakeApp.Traits], _ windows: [MacWorld.Window], displays: [FakeMac.Display] = [.wide]) -> MacWorld {
