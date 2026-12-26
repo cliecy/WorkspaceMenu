@@ -1181,6 +1181,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
     @MainActor func looksAround() {
         judgeCovers()
         judgeHold()
+        endsQuietly()
         if piece != nil, isAtRest { rests() }
     }
 
@@ -1480,7 +1481,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
                 if let touched { fingers.begins(on: touched, keys: mac.keyWindow?.id, at: way) }
                 fingers.isMixed()
             case .moved, .lifted:
-                guard !isOnRow, let row = fingers.row, !row.isLost else { break }
+                guard !isOnRow, let row = fingers.row, !row.isLost, !row.isQuiet else { break }
                 if !row.isMixed { find(.fingers, "the row on display \(row.display) is taken out of their hand") }
                 fingers.isTaken()
             case .cancelled: break
@@ -1497,7 +1498,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
 
     /// The row gets the focus, also on another display, unless hardly anything has happened.
     @MainActor func lifts(x: CGFloat, speed: CGFloat) {
-        guard let row = fingers.row, !row.isLost else { return }
+        guard let row = fingers.row, !row.isLost, !row.isQuiet else { return }
         if let empty = row.empty, !row.isMixed { find(.fingers, at: empty.at, "display \(row.display) is all but empty for \(empty.time / 1000) ms while they have its row", isExcused: piece?.isHard ?? false) }
         judgeFollowing(row)
         fingers.ends(x: x, speed: speed)
@@ -1562,6 +1563,14 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
             covers.insert(cover.since)
             find(.cover, at: since, "the row in pictures stays on display \(display) \(what)")
         }
+    }
+
+    /// The fingers haven't said a word for a second and a half, and the engine has let go of the pictures, so that what lies below can be clicked and typed into. It
+    /// is as if they had been lifted, and what they do after that comes to nothing.
+    @MainActor private func endsQuietly() {
+        guard let row = fingers.row, row.pictures != nil, row.end == nil, !row.isLost, row.actedAt == nil, mac.rowShifts[row.display] == nil, let last = row.way.last, mac.clock.now - last.at > 1400.ms else { return }
+        lifts(x: last.x + row.start, speed: 0)
+        fingers.isQuiet()
     }
 
     private func judgeCovers() {

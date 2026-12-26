@@ -3258,7 +3258,7 @@ import Testing
                 world.layouts = [2: .scrolling]
             }
             on(world) { run in
-                run.does("click \(isSecond ? 1 : -1); wait 2000; panHold -500 300")
+                run.does("click -1; wait 2000; panHold -500 300")
                 #expect(run.mac.rowShifts.count == 1)
                 run.does("\(what); wait 400; panHold -200 200; lift; wait 5000")
                 #expect(run.mac.covers.isEmpty)

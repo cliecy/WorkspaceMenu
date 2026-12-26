@@ -56,6 +56,8 @@ final class PanJudge: @unchecked Sendable {
         var actedAt: Micro?
         /// The engine has let go of it.
         var isLost = false
+        /// It has let go of the pictures because the fingers didn't say a word for long, and that counts as their end.
+        var isQuiet = false
         /// Something else has happened since it began: a key, a click, a window that came or went. That may end it.
         var isMixed = false
         /// The farthest that a window was from where the fingers had it.
@@ -110,6 +112,7 @@ final class PanJudge: @unchecked Sendable {
 
     func moves(to x: CGFloat) { if let row { self.row!.way.append((mac.clock.now, x - row.start)) } }
     func isTaken() { row?.isLost = true }
+    func isQuiet() { row?.isQuiet = true }
     func isMixed() { row?.isMixed = true }
     func acts() { if row?.end == nil, row?.actedAt == nil { row?.actedAt = mac.clock.now } }
 
@@ -123,10 +126,10 @@ final class PanJudge: @unchecked Sendable {
     /// The screen has changed, or the fingers have. `isAway`: it is in its corner.
     func looks(_ need: (UInt32) -> Micro, isAway: (CGRect, UInt32) -> Bool) {
         guard let row, row.end == nil, !row.isLost, !row.isMixed else { return }
-        if mac.covers[row.display] != nil { return } // Nobody sees the windows, and the pictures go with the fingers
         let now = mac.clock.now
         if let shift = mac.rowShifts[row.display] { return looksAtPictures(shift) }
-        if row.pictures != nil { return } // They have gone before the fingers have. `SwitchJudge` knows whether they may
+        // Nobody sees the windows below pictures. Or those have gone before the fingers have: `SwitchJudge` knows whether they may
+        if mac.covers[row.display] != nil || row.pictures != nil { return }
         looksForEmptiness(row, need, isAway)
         for window in mac.order where window.isOnScreen && window.place == .desktop {
             guard let start = row.frames[window.id] else { continue }
