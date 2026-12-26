@@ -2799,6 +2799,8 @@ import Testing
     /// Matters of a few milliseconds that nobody builds by hand: the random Mac of this seed, and the shortest sequence that was red
     /// on it. The judge says all there is to say.
     @Test(arguments: [
+        // An app that keeps a part of its windows in view, and in this corner that is on two displays. They wait in another one
+        Found(30448, "wait 20000"),
         Found(382, "move-node-to-workspace 1; move-node-to-workspace 2; workspace 4; workspace 2; tab 3; hide 1; wait 1500; workspace 3; wait 40; workspace 2; wait 40; workspace 2; wait 40; workspace 4; drag 7 60 0; wait 60; dock 2"),
         Found(219, "move-node-to-workspace 1; wait 250; workspace 4; workspace 1; wait 600; focus right; focus right; focus left; wait 120; wait 40; mission 200; move-node-to-workspace --focus-follows-window 2"),
         Found(361, "changeTab 9; changeTab 0; move-node-to-workspace 4; workspace 2; workspace 4; minimise 8; workspace 3; workspace 4; restore 4; wait 1500; workspace 1; wait 60; workspace 4; changeTab 11"),

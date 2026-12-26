@@ -102,6 +102,8 @@ struct FramePlan {
         var ask: Ask?
         /// How much further in than asked its app keeps a window that is sent to a corner. Zero as long as nobody has seen that.
         var keptIn = CGSize.zero
+        /// Corners where its app has not let a window wait: it came to rest far from there, in view.
+        var refusedCorners: [Point] = []
     }
 
     /// By the tab in front. When another tab of the group comes to the front, the whole entry is handed over to it before
@@ -692,6 +694,12 @@ struct FramePlan {
             let frame = Rect(topLeft(corner) + Point(x: corner.corner == .bottomLeftCorner ? keptIn.width : -keptIn.width, y: -keptIn.height), size).cgRect
             return displays.map { $0.rect.cgRect.intersection(frame) }.filter { !$0.isNull }.map { $0.width * $0.height }.reduce(0, +)
         }
+        let refused = known[window.windowId]?.refusedCorners ?? []
+        func isRefused(_ corner: ParkingCorner) -> Bool {
+            let place = topLeft(corner)
+            return refused.contains { abs($0.x - place.x) <= 2 && abs($0.y - place.y) <= 2 }
+        }
+        let allowed = refused.isEmpty ? corners : corners.filter { !isRefused($0) }, corners = allowed.isEmpty ? corners : allowed
         let hiding = corners.filter(isOutOfSight)
         if keptIn != .zero, let least = hiding.map(areaInSight).min(), let place = hiding.first(where: { areaInSight($0) <= least + 1 }) { return (place.display.id, topLeft(place)) }
         let first = hiding.first ?? corners[0]

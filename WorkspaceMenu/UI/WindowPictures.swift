@@ -285,8 +285,8 @@ extension L {
         tr("Window pictures need Screen Recording…", "窗口画面需要「录屏」权限…")
     }
     static var windowPicturesWhy: String {
-        tr("macOS will ask to allow Screen Recording, so the cards can show what is in each window. Each time you open the panel, it takes one picture of every window in the workspace you look at. The pictures stay in memory and are dropped when the panel closes.",
-           "macOS 会请你允许「录屏」，这样卡片才能显示窗口里的内容。每次打开面板，只给你正在看的工作区里每个窗口拍一张。画面只留在内存里，面板关上就丢掉。")
+        tr("macOS will ask to allow Screen Recording, so the cards can show what is in each window. Each time you open the panel, it takes one picture of every window in the workspace you look at. The pictures stay in memory and are dropped when the panel closes. A scrolling row uses pictures too.",
+           "macOS 会请你允许「录屏」，这样卡片才能显示窗口里的内容。每次打开面板，只给你正在看的工作区里每个窗口拍一张。画面只留在内存里，面板关上就丢掉。卷轴里的整排窗口也会用到画面。")
     }
     static var windowPicturesRestart: String {
         tr("macOS may ask you to reopen WorkspaceMenu afterwards. macOS shows a small dot by the clock for about ten seconds after pictures are taken.",
