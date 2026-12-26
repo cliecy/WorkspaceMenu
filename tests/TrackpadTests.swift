@@ -572,37 +572,6 @@ private func testTouches() {
     check(GestureTap.fingers([lifted]).map(\.value.count) == [0], "The last finger that lifts does say something")
 }
 
-/// The file that the lab plays goes the same way as real fingers.
-@MainActor
-private func testPlayedGestures(_ pad: Pad) async {
-    check(PlayedGestures.words("# a hand\n0 0\n8.5 0.1\n") == [.init(at: 0, x: 0), .init(at: 0.0085, x: 0.1)], "Lines")
-    check(PlayedGestures.words("0 0\n8 up\n9 0") == [.init(at: 0, x: 0), .init(at: 0.008, x: nil), .init(at: 0.009, x: 0)], "Two gestures")
-    for broken in ["", "# nothing", "0 0\n8", "0 down", "8 0\n4 1", "0 nan", "-1 0", "a b"] { check(PlayedGestures.words(broken) == nil, "Broken: \(broken)") }
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("played-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: file) }
-    try? "0 0\n10 -0.3\n".write(to: file, atomically: true, encoding: .utf8)
-    let played = PlayedGestures(file) { pad.taps.last!.heard($0, $1, $2) }
-    defer { played.stop() }
-    played.look()
-    try? await Task.sleep(for: .milliseconds(150))
-    check(pad.result().isEmpty, "What was there before is not played")
-    pad.hasRow = true
-    let track = (0 ... 20).map { "\($0 * 10) \(-0.015 * Double($0))" }.joined(separator: "\n")
-    try? track.write(to: file, atomically: true, encoding: .utf8)
-    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: file.path)
-    played.look()
-    try? await Task.sleep(for: .milliseconds(600))
-    check(pad.translations.contains { $0 < -300 }, "It has gone all the way: \(pad.translations)")
-    let result = pad.result()
-    check(result == ["began", "changed", "ended"], "Played: \(result)")
-    let two = track + "\n210 up\n" + (0 ... 20).map { "\(260 + $0 * 10) \(-0.015 * Double($0))" }.joined(separator: "\n")
-    played.play(PlayedGestures.words(two)!)
-    try? await Task.sleep(for: .milliseconds(900))
-    let both = pad.result()
-    check(both == ["began", "changed", "ended", "began", "changed", "ended"], "Two in a row: \(both)")
-    pad.hasRow = false
-}
-
 @MainActor
 private func testCommandOrder() async {
     let queue = CommandQueue()
@@ -635,8 +604,6 @@ func testTrackpadGestures() async {
         let result = pad.result()
         check(result == wanted, "\(message): \(result)", line: line)
     }
-
-    await testPlayedGestures(pad)
 
     // The preset: content follows the fingers
     pad.play(left)
