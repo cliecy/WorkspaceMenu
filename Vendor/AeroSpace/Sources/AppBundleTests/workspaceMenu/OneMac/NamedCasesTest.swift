@@ -127,6 +127,32 @@ import Testing
         }
     }
 
+    /// Of a slow app, on the screen for a while when they go on, and the engine doesn't know yet what it is. It doesn't follow them.
+    @Test(arguments: [1, 15, 40, 120], [300, 600, 1200, 2400]) func aNewWindowBelongsWhereItCameUp(_ cost: Int, _ pause: Int) {
+        on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 1), w(2, 2)])) { run in
+            run.does("click -1; wait \(1500 + 10 * cost); open 0; wait \(pause); workspace 2; wait \(3000 + 40 * cost)")
+            run.expect(2, 3)
+            #expect(run.home(of: 4) == "1")
+            run.does("workspace 1; wait \(2000 + 20 * cost)")
+            #expect(run.window(4).shown.minX < 1900 && run.window(4).isOnScreen)
+        }
+    }
+
+    /// The same if it is the first window of an empty workspace, which the engine has forgotten by then. It comes back on its display.
+    @Test(arguments: [1, 40, 120], [700, 1500]) func aFirstWindowBelongsWhereItCameUp(_ cost: Int, _ pause: Int) {
+        for display in [1, 2] {
+            on(world([takes(cost.ms), usual, usual], [w(0, 1), w(1, 2), w(2, 3)], displays: two)) { run in
+                run.does("click -1; wait \(1500 + 10 * cost); workspace 5; wait 1500")
+                if display == 2 { run.does("move-workspace-to-monitor --wrap-around next; wait 1500") }
+                run.does("open 0; wait \(pause); workspace \(display == 2 ? 3 : 1); wait \(3000 + 40 * cost)")
+                #expect(run.home(of: 4) == "5")
+                run.does("workspace 5; wait \(2000 + 20 * cost)")
+                #expect(run.home(of: 4) == "5" && run.window(4).isOnScreen, "from display \(display)")
+                #expect((run.window(4).shown.midX < 1920) == (display == 1), "from display \(display): \(run.window(4).shown)")
+            }
+        }
+    }
+
     /// J1, seeds 10294 and 60159. The display shows a window in native fullscreen, and a key that names the display goes to that one
     /// and not to the workspace behind it.
     @Test(arguments: ["focus-monitor --wrap-around next", "focus-monitor --wrap-around prev", "focus-monitor main",

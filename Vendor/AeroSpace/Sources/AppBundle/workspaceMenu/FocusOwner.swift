@@ -534,7 +534,9 @@ final class FocusOwner {
 
     /// Nil is anything that isn't a window of ours, such as the Dock or a menu. A popup is no window to follow either: it is on no
     /// workspace, and only its app comes to the front.
-    func clicked(_ window: Window?, isMenu: Bool = false) {
+    /// `number`: also of a window that the engine doesn't know yet.
+    func clicked(_ window: Window?, isMenu: Bool = false, number: UInt32? = nil) {
+        if let number { RefreshOwner.shared.isUsed(number) }
         let window = window?.visualWorkspace == nil ? nil : window
         if let window, window.nodeWorkspace?.isVisible != true, requests.isMisplaced(target(window), now: now) { return }
         acts()
