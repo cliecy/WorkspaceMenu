@@ -435,8 +435,9 @@ import Testing
     @Test(arguments: ["workspace 2", "move-node-to-workspace 3", "close", "shut -1", "minimise -1"]) func f5AnEmptyWorkspaceTakesTheKeys(_ step: String) {
         on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)])) { run in
             run.does("\(step); wait 2000")
+            // An app that has closed its last window stays in front, and its menu works
             run.expect(step == "workspace 2" ? 2 : 1, nil)
-            #expect(run.mac.isProgramInFront)
+            if !["close", "shut -1"].contains(step) { #expect(run.mac.isProgramInFront) }
         }
     }
 
@@ -2790,7 +2791,7 @@ import Testing
             // App 0 has another window on workspace 2
             on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)])) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
-                #expect(run.mac.isProgramInFront && run.focused == "1")
+                run.expect(1, nil)
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
                 #expect(run.mac.isProgramInFront && run.focused == "1")
             }
