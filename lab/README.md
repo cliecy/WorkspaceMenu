@@ -79,3 +79,23 @@ One virtual display, 1024 × 768 at 1x and 60 Hz, on 3 shared virtual cores. Two
 ## Files
 
 `LabApp.swift` test app · `LabTool.swift` recorder, keys, second program, calibration · `make_apps.py` one copy per kind · `setup-mac.sh` permissions on the hosted Mac · `drive.py` scenes · `analyse.py` numbers · `report.py` table · `gate.py` checks · `plan.py` job matrix
+
+## What a hosted Mac tries besides switching
+
+- `features.py`: mouse buttons, direction keys over two and three displays, `close` after a change of tab, a scrolling row beside another display, windows of others around a `close` (`bystander`, `clicks`, `chrome`), `close` with the real browser (`browser`) and with file dialogs (`dialogs`). `Hands.swift` posts the input, `TabApp.swift` is the app.
+- `starts.py`: first start, crash, update from a released version, the app replaced, and quit during a `close`; `electron.js` is a real Electron window beside them.
+- `hosted.py`: the gate of `local/` on a hosted Mac.
+
+`run.json` chooses all of them, `plan.py` says what each key means. A push to `claude/switch-lab` that changes anything here except this file, `local/` and `probe/` starts a run. A push also starts the CI of the pull request, which needs a Mac; end that run if others wait.
+
+## Still to do (26 December 2026)
+
+Stopped before they ran. Put one line into `run.json` and push:
+
+1. The whole gate and all features on the release commit 3.0.0. The gate has not run through on any build after c3e444d (x24), and on macOS 27 not on that one either.
+   `{"builds": "c58a714a", "arrivals": 20, "candidate": "c58a714a", "gate": true, "gate_runners": ["xcode-27", "macos-26", "macos-15"], "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--parts mouse close tab edge directions bystander clicks --tries 12", "starts": ""}`
+2. The repaired `close` (draft PR #140) against 3.0.0 and 2.1.3: Dock, double press, dialogs, Command-W and Tab. To compare: on 721a7519, of 400 presses each, 252 closed nothing after a click in the Dock (macOS 26 and 27), 88 and 103 after a double press; a window below the file dialog of a slow app was told to close in 5 and 8 of 99 tries.
+   `{"builds": "v2.1.3 5e3c8f35 8f6946b2", "arrivals": 20, "candidate": "8f6946b2", "reference": "v2.1.3 5e3c8f35", "bad": "", "gate": true, "gate_runners": ["xcode-27", "macos-26"], "gate_args": "--parts tab --styles slide --tries 50", "measure": false, "features": true, "features_runners": ["xcode-27", "macos-26"], "features_args": "--parts browser dialogs --kinds Dock twice --tries 50", "starts": ""}`
+3. 200 tries of `close` per kind on the state that has the repair. Command-Tab, the browser's own dialogs, a note and a window kept on top, and all of macOS 15 have never run with the new `close`, except 12 tries each with the old one.
+   `{"builds": "<commit>", "arrivals": 20, "candidate": "<commit>", "gate": false, "measure": false, "features": true, "features_runners": ["xcode-27", "macos-26", "macos-15"], "features_args": "--parts dialogs browser --tries 200", "starts": ""}`
+4. Command-H and a normal quit: who is in front then. `probe/front.py` has it; any change in `probe/` starts it.
