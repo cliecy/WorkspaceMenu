@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   # One run at a time and at most 2 Mac jobs in it, so pull request checks and releases always find a free machine.
-  group: switch-lab
+  group: switch-lab-probe  # This once beside a run of the group switch-lab, up to 4 Macs
   cancel-in-progress: false
 
 jobs:

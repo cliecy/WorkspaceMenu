@@ -1,1 +1,1 @@
-{"builds": "721a7519", "arrivals": 20, "candidate": "721a7519", "reference": "", "bad": "", "gate": false, "measure": false, "features": true, "features_runners": ["xcode-27", "macos-26", "macos-15"], "features_args": "--parts clicked dialogs browser --tries 200", "starts": ""}
+{"builds": "5e3c8f35", "arrivals": 20, "candidate": "5e3c8f35", "reference": "", "bad": "", "gate": false, "measure": false, "features": false, "starts": "2.1.3", "starts_args": "--parts crash update --tries 5"}
