@@ -1779,7 +1779,7 @@ final class SwitchJudge: FakeMacWatcher, @unchecked Sendable {
         }
     }
 
-    private var rowsGlide: Bool { mac.habits.glides && mac.habits.covers == .none && !mac.habits.reducesMotion }
+    private var rowsGlide: Bool { mac.habits.glides && (mac.habits.covers == .none || mac.habits.swipesPictures) && !mac.habits.reducesMotion }
 
     /// The way of each column after the last key: never back and forth, not for longer than it takes, and no jump if the apps are fast.
     private func judgeGlides(_ piece: Piece) {

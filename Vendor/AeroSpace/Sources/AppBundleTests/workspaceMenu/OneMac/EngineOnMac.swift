@@ -92,7 +92,7 @@ final class EngineOnMac: FakeMacProgram, SwitchUnderTest {
         CloseHides.shared.reset()
 
         makeRowDisplayLink = { [mac] in LinkOnMac(mac, $0, $1) }
-        swipesPictures = mac.habits.swipesPictures || ProcessInfo.processInfo.environment["WM_HUNT_PICTURES"] != nil
+        swipesPictures = mac.habits.swipesPictures
         RowFill.shared = RowFill(pictures)
         displaysClipWindows = { [mac] in mac.habits.hasSeparateSpaces ?? true }
 

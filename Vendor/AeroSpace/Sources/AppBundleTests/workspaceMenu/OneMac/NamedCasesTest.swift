@@ -3245,6 +3245,27 @@ import Testing
         }
     }
 
+    /// Two displays, and a display goes, comes back or changes while they have pictures of a row: of the one on the first display, or of the other one.
+    @Test(arguments: [1, 40], [
+        "unplug", "unplug; wait 2500; plug", "unplug; plug", "resolution", "noDisplay 1500", "arranges 1", "arranges 2", "resizes 0", "resizes 1", "sleeps 1 2500", "workspace 2", "workspace 1", "workspace 3",
+        "open 4", "shut 5", "tab 4", "click 5", "focus-monitor --wrap-around next",
+    ]) func h6WithTwoDisplays(_ cost: Int, _ what: String) {
+        for (isSoft, isSecond) in [(false, false), (true, false), (false, true), (true, true)] {
+            var world = held(cost, isSoft: isSoft)
+            world.displays = two
+            if isSecond {
+                world.windows = [w(0, 2), w(1, 2), w(2, 2), w(3, 2), w(4, 1)]
+                world.layouts = [2: .scrolling]
+            }
+            on(world) { run in
+                run.does("click \(isSecond ? 1 : -1); wait 2000; panHold -500 300")
+                #expect(run.mac.rowShifts.count == 1)
+                run.does("\(what); wait 400; panHold -200 200; lift; wait 5000")
+                #expect(run.mac.covers.isEmpty)
+            }
+        }
+    }
+
     /// One swipe after the other, and right after the last one a shortcut.
     @Test(arguments: [1, 40, 120], [20, 100, 300]) func h5OneSwipeAfterTheOther(_ cost: Int, _ pause: Int) {
         for isSoft in [false, true] {
