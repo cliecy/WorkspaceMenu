@@ -6,6 +6,10 @@
 
 ### Unreleased
 
+### v2.1.4
+
+Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new in 2.0.0 and what upgrading changes](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0). All of it applies to 2.1.4.
+
 - **Shortcuts are right with Dvorak, Colemak and your own key names.** With `[key-mapping]` in your `aerospace.toml`, Settings, the guide and the shortcut panel named the wrong keys, and recording a shortcut missed real conflicts or reported free keys as used. The shortcuts themselves always worked (#85).
 
 ### v2.1.3
@@ -187,6 +191,10 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+### v2.1.4
+
+从 1.3.8 升级？2.0 改变了窗口的排法，请先看 [2.0.0 的更新内容和升级会改变什么](https://github.com/cliecy/WorkspaceMenu/releases/tag/v2.0.0)，这些同样适用于 2.1.4。
 
 - **用 Dvorak、Colemak 或自定义按键名时，快捷键显示正确了。**`aerospace.toml` 里有 `[key-mapping]` 时，设置、指南和快捷键面板会显示错误的按键，录制快捷键时也会漏报真正的冲突，或把空闲的按键说成已占用。快捷键本身一直能正常使用（#85）。
 
