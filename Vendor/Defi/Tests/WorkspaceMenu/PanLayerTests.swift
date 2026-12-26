@@ -164,6 +164,82 @@ import Testing
         }
     }
 
+    /// A timer in place of the display.
+    private final class Refreshes: TickSource {
+        private let heard: () -> Void
+        private var timer: Timer?
+        init(_ heard: @escaping () -> Void) { self.heard = heard }
+        func add(to loop: RunLoop) {
+            let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [heard] _ in heard() }
+            loop.add(timer, forMode: .default)
+            self.timer = timer
+        }
+        func pause(_ isPaused: Bool) { timer?.fireDate = isPaused ? .distantFuture : .now }
+        func end() { timer?.invalidate() }
+    }
+
+    private func waits(_ seconds: Double = 2, until isTrue: () -> Bool) -> Bool {
+        let end = CACurrentMediaTime() + seconds
+        while CACurrentMediaTime() < end { if isTrue() { return true }; Thread.sleep(forTimeInterval: 0.001) }
+        return isTrue()
+    }
+
+    /// The main thread does something else. The row still follows, until it is let go or taken away, and then the thread is gone.
+    @Test(arguments: ["let go", "ended"]) @NavigationActor func theRowMovesWhileTheMainThreadIsBusy(_ end: String) throws {
+        try withRow(9_012) { row in
+            let id: UInt64 = end == "let go" ? 5_001 : 5_002 // The travel of a pan stays with its number
+            _ = pan(row, id)
+            let layer = try #require(row.layer(restingAt: 0)), rest = layer.position.x
+            let isBusy = DispatchSemaphore(value: 0), goesOn = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async { isBusy.signal(); goesOn.wait() }
+            isBusy.wait()
+            var isFree = false
+            defer { if !isFree { goesOn.signal() } }
+            let now = CACurrentMediaTime()
+            RibbonProxyPointerTrack.shared.setPanTravel((id, -120), at: now - 1)
+            RibbonProxyPointerTrack.shared.setPanTravel((id, -120), at: now - 0.9)
+            let ticks = TickThread(Refreshes { RibbonProxyPointerTrack.shared.movesPan(at: CACurrentMediaTime()) }, name: "test")
+            #expect(waits { layer.position.x == rest - 120 })
+            // The next word of the fingers, with the main thread still busy
+            RibbonProxyPointerTrack.shared.setPanTravel((id, -200), at: CACurrentMediaTime())
+            #expect(waits { abs(layer.position.x - (rest - 200)) < 1 })
+            goesOn.signal()
+            isFree = true
+            if end == "let go" { row.presenter.endPan(velocity: 0, vertical: false) } else { row.presenter.cancel("test") }
+            let place = layer.position
+            RibbonProxyPointerTrack.shared.setPanTravel((id, -500), at: CACurrentMediaTime())
+            Thread.sleep(forTimeInterval: 0.05)
+            #expect(layer.position == place)
+            ticks.stop()
+            #expect(waits { ticks.thread.isFinished })
+        }
+    }
+
+    @Test func aThreadThatIsPausedOrStoppedHearsNothing() {
+        nonisolated(unsafe) var count = 0
+        let lock = NSLock(), heard = { lock.withLock { count += 1 } }, all = { lock.withLock { count } }
+        let ticks = TickThread(Refreshes(heard), name: "test")
+        #expect(waits { all() > 3 })
+        ticks.pause(true)
+        Thread.sleep(forTimeInterval: 0.03)
+        let paused = all()
+        Thread.sleep(forTimeInterval: 0.05)
+        #expect(all() == paused && !ticks.thread.isFinished)
+        ticks.pause(false)
+        #expect(waits { all() > paused })
+        ticks.stop()
+        #expect(waits { ticks.thread.isFinished })
+        let last = all()
+        Thread.sleep(forTimeInterval: 0.05)
+        #expect(all() == last)
+        // Stopped before it has begun
+        for _ in 0..<50 {
+            let short = TickThread(Refreshes(heard), name: "test")
+            short.stop()
+            #expect(waits { short.thread.isFinished })
+        }
+    }
+
     /// The focus is on another display, or in no window.
     @Test @NavigationActor func theRowIsTakenWhereItIsSeen() throws {
         try withRow(9_005) { row in

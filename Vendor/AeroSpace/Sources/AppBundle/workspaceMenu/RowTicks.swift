@@ -1,5 +1,7 @@
 import AppKit
 import Common
+import DefiMacOS
+import Synchronization
 
 // WorkspaceMenu extension: when a row that moves takes its next step. One step for each refresh of its display, right after it, so
 // the apps have almost the whole time until the next one. Steps timed with a sleep drift against the refreshes, and now and then one
@@ -88,30 +90,41 @@ final class RowTicks {
     }
 }
 
-private final class ScreenLink: NSObject, RowDisplayLink {
-    private var link: CADisplayLink?
-    private let told: @MainActor (ContinuousClock.Instant) -> Void
-    var isPaused = true { didSet { link?.isPaused = isPaused } }
+/// The refreshes are heard on a thread of their own, because the main one hears of every second only. Everything else stays there.
+@MainActor
+private final class ScreenLink: RowDisplayLink {
+    private var ticks: ScreenTicks?
+    var isPaused = true { didSet { if isPaused != oldValue { ticks?.pause(isPaused) } } }
 
     init?(_ display: CGDirectDisplayID, _ told: @escaping @MainActor (ContinuousClock.Instant) -> Void) {
         guard let screen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display }) else { return nil }
-        self.told = told
-        super.init()
-        let link = screen.displayLink(target: self, selector: #selector(refreshed)), most = Float(max(screen.maximumFramesPerSecond, 30))
-        // A display that can go slower to save power doesn't while a row moves
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: most, maximum: most, preferred: most)
-        link.isPaused = true
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        let hop = NewestTick { [weak self] time in
+            guard let self, ticks != nil, !isPaused else { return }
+            let ago = min(max(CACurrentMediaTime() - time, 0), 0.1)
+            told(.now - .seconds(ago))
+        }
+        ticks = ScreenTicks(screen, rate: Double(max(screen.maximumFramesPerSecond, 30)), isPaused: true) { hop.heard($0) }
     }
 
     func stop() {
-        link?.invalidate() // It holds on to this object until then
-        link = nil
+        ticks?.stop()
+        ticks = nil
     }
+}
 
-    @objc private func refreshed(_ link: CADisplayLink) {
-        let ago = min(max(CACurrentMediaTime() - link.timestamp, 0), 0.1)
-        told(.now - .seconds(ago))
+/// Brings the ticks to the main thread. While that one is busy they don't queue up: it gets the newest, once.
+final class NewestTick: Sendable {
+    private let newest = Mutex<CFTimeInterval?>(nil)
+    private let told: @MainActor (CFTimeInterval) -> Void
+    init(_ told: @escaping @MainActor (CFTimeInterval) -> Void) { self.told = told }
+
+    func heard(_ time: CFTimeInterval) {
+        let isFirst = newest.withLock { let isFirst = $0 == nil; $0 = time; return isFirst }
+        if !isFirst { return }
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                if let time = newest.withLock({ let time = $0; $0 = nil; return time }) { told(time) }
+            }
+        }
     }
 }
