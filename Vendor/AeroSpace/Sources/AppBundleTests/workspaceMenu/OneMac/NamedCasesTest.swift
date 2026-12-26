@@ -2545,6 +2545,24 @@ import Testing
         }
     }
 
+    /// `close` twice, a click on another app in the Dock, and `close` twice again: each closes the window in front, at the speed of a person. The Dock is on
+    /// the first display, the windows are on the second, and one of another app stays on top there. On hosted Macs 252 of 400 presses did nothing.
+    @Test(arguments: [1, 15, 40], [1, 2]) func e68CloseAfterAClickInTheDock(_ cost: Int, _ app: Int) {
+        for (seed, pause) in [30, 100, 300, 600].enumerated() {
+            for gap in [450, 600, 1500] {
+                var world = world([takes(cost.ms), takes(cost.ms), usual, usual], [w(0, 1), w(0, 2), w(0, 2), w(0, 2), w(1, 2), w(1, 2), w(1, 2), w(2, 3), w(2, 3), w(2, 3), w(3, 2)], displays: [.wide, .right])
+                world.seed = UInt64(seed)
+                on(world) { run in
+                    run.window(11).level = 3
+                    run.does("workspace 3; wait 1000; workspace 2; wait 1000; click -2; wait 1500; close; wait \(gap); close; wait 1500")
+                    #expect(run.gone.count == 2, "\(gap) ms between two: \(run.gone)")
+                    run.does("dock \(app); wait \(pause + cost * 5); close; wait \(gap); close; wait 2000")
+                    #expect(run.gone.count == 4, "\(pause) ms after the click, \(gap) ms between two: \(run.gone)")
+                }
+            }
+        }
+    }
+
     /// Cmd-Tab away from a window that stays on top of the others, and `close`. macOS says a little later which app is in front, but the window of that one
     /// is there. Seed 120044.
     @Test(arguments: [1, 15, 40], [3, 8]) func e65AwayFromAWindowOnTop(_ cost: Int, _ level: Int) {

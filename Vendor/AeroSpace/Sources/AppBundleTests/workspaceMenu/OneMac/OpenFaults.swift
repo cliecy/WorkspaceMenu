@@ -18,6 +18,7 @@ enum OpenFaults {
         // `close`
         "e64TheAnswerComesTooLate": "A slow app has just opened a window or a dialog, and before it has answered `close` they are in another of its windows. That one closes",
         "e65AwayFromAWindowOnTop": "A window that stays on top of all others has the keyboard. They take another app with ⌘Tab, and `close` comes within 0.03 s of its window: the one on top closes",
+        "e68CloseAfterAClickInTheDock": "`close` closes the right window each time, but then its app puts another of its windows in front than the one they used last, and the keyboard stays there",
         // After a restart
         "r10ARuleForTheAppInFront": "An update, and the window in front belongs to an app with the rule that it always opens on another workspace. That workspace is in view, and the window is hidden on its own",
         // New windows
