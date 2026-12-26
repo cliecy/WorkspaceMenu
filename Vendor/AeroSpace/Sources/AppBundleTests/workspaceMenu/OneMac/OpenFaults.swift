@@ -11,17 +11,13 @@ enum OpenFaults {
 
     private static let cases: [String: Comment] = [
         // Which window has the keyboard
-        "f56ToADisplayInNativeFullscreen": "The window in front goes to a display where an app is in full screen. It stays behind the full screen, and nothing has the keyboard",
         "d28AnotherAppWhileTheClosedWindowFades": "⌘W closes the only window of a workspace, and with Command still down Tab takes another app. That app is taken back: the empty workspace stays, without a keyboard. A real Mac does it each time. This one names the moment of a key exactly, so here only a window that fades for a quarter of a second shows it",
         "j53ANewTabWhereAWindowHasJustClosed": "A new tab in a window that has opened right after another one closed waits 0.9 s for the keyboard",
         "j55ATabIsKnownLateWhileSomethingCloses": "An app that takes 0.1 s for each answer has a new tab, the person goes to another workspace and closes a window that asks first. The keyboard goes back to the app with the tab",
         "k1TheNextWindowOfTheSameApp": "⌘` to a window on another workspace, in an app that takes 0.12 s for each answer. Its workspace comes only after 1.5 s",
-        "v3TheyGoOnBeforeItComes": "An app is started, and 0.03 s later they go to another workspace. Its window comes to them, and after 0.1 s the keyboard goes back to the one before",
         // `close`
         "e64TheAnswerComesTooLate": "A slow app has just opened a window or a dialog, and before it has answered `close` they are in another of its windows. That one closes",
         "e65AwayFromAWindowOnTop": "A window that stays on top of all others has the keyboard. They take another app with ⌘Tab, and `close` comes within 0.03 s of its window: the one on top closes",
-        "e66SomethingElseHasComeFirst": "`workspace 2`, 5 ms later Cmd-` and 30 ms later `close`: the window of workspace 2 closes",
-        "e67AWindowOnTopThatIsHidden": "The app in front has another window that stays on top, on a workspace that isn't in view. `close` does nothing",
         // After a restart
         "r10ARuleForTheAppInFront": "An update, and the window in front belongs to an app with the rule that it always opens on another workspace. That workspace is in view, and the window is hidden on its own",
         // New windows

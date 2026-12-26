@@ -636,6 +636,22 @@ struct FocusRequestsTest {
         #expect(comes(9, 2000) == [] && report(nine, 2001) == [] && requests.newest?.state == .confirmed)
     }
 
+    /// They start an app and press the key of a workspace. The app comes a moment later, and its window takes a while (v3). One that ran before,
+    /// or that was asked for earlier, can be a late answer.
+    @Test(arguments: [true, false], [true, false]) func anAppThatHasJustBeenStartedKeepsTheKeys(isNew: Bool, isAsked: Bool) {
+        arrive(one, 0)
+        if isAsked { _ = go(Self.target(7), 20) }
+        let first = check(go(nine, 40))!
+        _ = comes(7, 100)
+        let last = requests.newest?.state == .sent ? first : nil
+        let actions = requests.due(last?.number ?? 0, now: at(540), isNew: { $0 == 7 && isNew })
+        if isNew, !isAsked {
+            #expect(actions == [] && requests.newest?.state == .missed)
+            #expect(follows(report(Self.target(7), 600)) == 7)
+            #expect(sends(go(nine, 700)) == [9]) // The next key counts
+        } else if !isAsked { #expect(actions.map(sends) == [9]) }
+    }
+
     /// It is asked for twice, and its app refuses both times.
     private func giveUp(_ target: FocusRequests.Target, _ time: Int) {
         let second = check(requests.due(check(go(target, time))!.number, now: at(time + 500))!)!
@@ -920,7 +936,7 @@ struct FocusRequestsTest {
 
     // MARK: Windows that end
 
-    /// Judge 35. ⌘W, Command is up again, and macOS has the next app in front before anybody hears that the window has closed.
+    /// Judge 35. ⌘Q, Command is up again, and macOS has the next app in front before anybody hears that the first one has ended.
     @Test func theAppAfterAClosedWindowIsNotFollowedAlsoIfNobodyHasHeardOfTheEnd() {
         arrive(nine, 0)
         requests.pressed(isCommand: true)
@@ -954,6 +970,18 @@ struct FocusRequestsTest {
         requests.pressed(isCommand: true)
         _ = requests.cameToFront(pid: 2, isLeftGone: true, now: at(6000))
         #expect(follows(report(two, 6010)) == nil && requests.isUnasked)
+    }
+
+    /// ⌘W, and Tab with Command still held. The app of the window still runs, and macOS brings no other one then: this one was chosen, however soon.
+    @Test(arguments: [5, 60, 150, 600], [true, false]) func anotherAppAfterTheLastWindowIsFollowedWhileTheFirstOneRuns(_ gap: Int, isHeard: Bool) {
+        arrive(nine, 0)
+        requests.pressed(isCommand: true)
+        if isHeard {
+            #expect(ends(nine, 5000))
+            requests.leaveToMacOS()
+        }
+        _ = comes(2, 5000 + gap)
+        #expect(follows(report(two, 5001 + gap)) == 2)
     }
 
     /// Cmd-Q: macOS picks the next app, wherever it is.
@@ -1079,14 +1107,14 @@ struct FocusRequestsTest {
         #expect(report(nine, 5600, here: true) == []) // Only once
     }
 
-    /// Its app hands over to the next one with its last window. The engine may hear of that one first.
+    /// Its app ends with its last window. The engine may hear of the next one first.
     @Test(arguments: [true, false]) func whatComesWithAClosedWindowIsNotFollowed(isFirst: Bool) {
         arrive(nine, 0)
         requests.pressed(isCommand: true)
-        if !isFirst { #expect(ends(nine, 5010)); requests.leaveToMacOS() }
+        if !isFirst { #expect(ends(nine, 5010, isAppGone: true)); requests.leaveToMacOS() }
         _ = comes(2, 5020, isByShortcut: true)
         let read = requests.nextNumber()
-        if isFirst { _ = ends(nine, 5021, inFront: 2) }
+        if isFirst { _ = ends(nine, 5021, isAppGone: true, inFront: 2) }
         #expect(follows(requests.reported(.window(two, isElsewhere: true), read: read, now: at(5022))) == nil)
     }
 
@@ -1216,7 +1244,9 @@ private final class Rules {
     func nextNumber() -> Int { rules.nextNumber() }
     func isOverruled(_ command: Int) -> Bool { rules.isOverruled(command) }
     func decided(by command: Int) { rules.decided(by: command) }
-    func due(_ check: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action]? { rules.due(check, now: now) }
+    func due(_ check: Int, now: ContinuousClock.Instant, isNew: (Int32) -> Bool = { _ in false }) -> [FocusRequests.Action]? {
+        rules.due(check, now: now, isNew: isNew)
+    }
     func asked(_ target: FocusRequests.Target, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.asked(target, now: now) }
     func send(_ number: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.send(number, now: now) }
     func reported(_ report: FocusRequests.Report, read: Int, now: ContinuousClock.Instant) -> [FocusRequests.Action] { rules.reported(report, read: read, now: now) }
