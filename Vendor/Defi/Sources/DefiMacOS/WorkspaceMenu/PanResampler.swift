@@ -1,5 +1,5 @@
-// Copied word for word from a newer Defi than the rest of this folder (commit 098934aa, `Sources/DefiMacOS/Motion/PanResampler.swift`,
-// the same MIT license). It goes when we take that Defi.
+// Adapted from a newer Defi than the rest of this folder (commit 098934aa, `Sources/DefiMacOS/Motion/PanResampler.swift`,
+// the same MIT license). Local changes discard stale reports and restart interpolation at a turn.
 
 import Foundation
 
@@ -9,17 +9,31 @@ import Foundation
 struct PanResampler {
   /// Fingers silent for this long rest where they are.
   static let rest = 0.04
+  private var turn: (arrival: Double, time: Double)?
   private var samples: [(time: TimeInterval, travel: Double)] = []
   /// Between two reports, and from a report to its arrival here.
   private var interval = 1.0 / 60, delay: TimeInterval?
 
   mutating func add(_ travel: Double, time: TimeInterval, now: TimeInterval) {
     if let last = samples.last {
-      guard time > last.time else {
+      guard time >= last.time else { return }
+      if time == last.time {
         samples[samples.count - 1].travel = travel
         return
       }
-      if time - last.time < Self.rest { interval += (time - last.time - interval) * 0.15 }
+      if time - last.time < Self.rest {
+        interval += (time - last.time - interval) * 0.15
+        // When a reversal arrives early, the interpolation clock can still be on the
+        // outward stroke. Bias it toward the returning report, then let the usual
+        // clock catch up. Keeping the last segment lets the next refresh move too.
+        if samples.count >= 2,
+           (travel - last.travel) * (last.travel - samples[samples.count - 2].travel) < 0 {
+          turn = (now, time)
+        }
+      } else {
+        turn = nil
+        samples.removeAll(keepingCapacity: true)
+      }
     }
     let late = min(max(now - time, 0), Self.rest)
     delay = delay.map { $0 + (late - $0) * 0.15 } ?? late
@@ -29,7 +43,10 @@ struct PanResampler {
 
   func travel(at now: TimeInterval) -> Double {
     guard let last = samples.last else { return 0 }
-    let time = now - (delay ?? 0) - interval / 2
+    var time = now - (delay ?? 0) - interval / 2
+    // In the next report interval use only a third of a report of the
+    // half-report prediction budget. The normal clock soon takes over.
+    if let turn { time = max(time, turn.time + max(0, now - turn.arrival) / 3) }
     guard samples.count > 1, now - last.time < Self.rest + (delay ?? 0) else { return last.travel }
     let next = samples.firstIndex { $0.time >= time } ?? samples.count - 1
     guard next > 0 else { return samples[0].travel }

@@ -31,6 +31,31 @@ private final class Hand: Sendable {
 
     init() { driver = SoftDriver(surface, now: { [hand] in hand.now }, runs: false) }
 
+    @Test(arguments: [60, 120]) func removalInvalidatesOutstandingShows(_ hz: Int) {
+        let cover = SoftDriver(surface, rate: hz, now: { [hand] in hand.now }, runs: false)
+        #expect(cover.rate == hz)
+        let press = cover.press(waits: true)
+        hand.move(10)
+        cover.dismantle()
+        cover.showIfUp(press)
+        #expect(surface.isHidden && cover.step() && surface.isClear)
+    }
+
+    @Test func aLateShowCannotBringInTheNextCoverEarly() {
+        let old = driver.press(waits: true)
+        hand.move(15)
+        let newest = driver.press(waits: true)
+        hand.move(5)
+        driver.showIfUp(old)
+        driver.lift(old)
+        #expect(surface.isHidden)
+        driver.showIfUp(newest)
+        #expect(!surface.isHidden)
+        driver.lift(newest)
+        hand.move(121)
+        #expect(driver.step() && surface.isClear)
+    }
+
     @Test func itRisesAtOnceAndGoesOnSight() async {
         let press = driver.press()
         #expect(!surface.isHidden)

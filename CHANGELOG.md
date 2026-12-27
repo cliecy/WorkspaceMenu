@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- Scrolling rows follow quick reversals more closely and keep up with high-refresh displays when the main thread is busy. Reversing a Slide switch no longer carries the old direction into the new slide, and a delayed Soft blur can’t reopen a removed overlay.
+
 ### v3.0.0
 
 3.0 rebuilds how windows are switched, moved and brought back, and adds a scrolling layout and trackpad gestures. It needs **macOS 15.4 or later and a Mac with Apple silicon**; on macOS 14 or an Intel Mac, stay on 2.x, which keeps getting fixes.
@@ -270,6 +272,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- 卷轴快速反向时更跟手，主线程忙时也能按高刷新率屏幕的节奏移动窗口画面。滑动切换工作区时反向操作不会沿原方向继续滑，柔和切换时迟到的模糊效果也不会让已撤下的遮罩重新出现。
 
 ### v3.0.0
 

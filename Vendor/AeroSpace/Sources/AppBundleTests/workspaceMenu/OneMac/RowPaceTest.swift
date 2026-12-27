@@ -29,6 +29,34 @@ struct RowPaceTest {
         #expect(told == [4, 5])
     }
 
+    @Test(arguments: [60, 120]) func aReversalReturnsToTheFirstColumn(_ rate: Int) {
+        let out = FingerTrack.hand(-720, for: 300)
+        let back = out.points.reversed().dropFirst().map { FingerTrack.Point(at: 600.ms - $0.at, x: $0.x) }
+        let pace = pace([1, 1, 1, 1], perSecond: rate, FingerTrack(out.points + back))
+        #expect(pace.astray == 0, "\(pace.table)")
+        let final = pace.refreshes.suffix(rate / 5)
+        #expect(final.allSatisfy { abs($0.windows[1] ?? 1000) <= 1 }, "\(pace.table)")
+    }
+
+    @Test func aLateRefreshCannotRewindTheGlide() {
+        final class Link: RowDisplayLink {
+            var isPaused = true
+            func stop() {}
+        }
+        let make = makeRowDisplayLink
+        defer { makeRowDisplayLink = make }
+        var refresh: (@MainActor (ContinuousClock.Instant) -> Void)?
+        makeRowDisplayLink = { _, told in refresh = told; return Link() }
+        var steps: [ContinuousClock.Instant] = []
+        let ticks = RowTicks(1) { steps.append($0); return true }
+        ticks.run()
+        let now = EngineTime.current.now()
+        for ms in [16, 16, 8, 24] { refresh?(now + .milliseconds(ms)) }
+        ticks.stop()
+        refresh?(now + .milliseconds(32))
+        #expect(steps == [now + .milliseconds(16), now + .milliseconds(24)])
+    }
+
     /// Four columns of half the display. The apps take this long for each answer.
     private func pace(_ costs: [Double], perSecond rate: Int, _ track: FingerTrack) -> RowPace {
         let apps = costs.map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }

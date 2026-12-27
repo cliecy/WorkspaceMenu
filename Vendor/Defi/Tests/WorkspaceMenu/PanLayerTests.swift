@@ -76,6 +76,20 @@ import Testing
         RibbonProxyPointerTrack.shared.move(to: .zero, at: now)
     }
 
+    @Test @NavigationActor func aRefreshFromAnOldLinkCannotMoveTheNewRow() throws {
+        try withRow(9_081) { row in
+            #expect(pan(row, 81) == 0)
+            let track = RibbonProxyPointerTrack.shared, now = CACurrentMediaTime()
+            let layers = row.layers, rest = layers.map(\.position)
+            track.setPanTravel((81, -75), at: now)
+            // Generation zero predates the first hold.
+            #expect(!track.movesPan(at: now, generation: 0))
+            #expect(layers.map(\.position) == rest)
+            #expect(track.movesPan(at: now))
+            #expect(layers.map(\.position.x) == rest.map { $0.x - 75 })
+        }
+    }
+
     @Test @NavigationActor func allColumnsMoveTogether() throws {
         try withRow(9_001) { row in
             #expect(pan(row) == 0)

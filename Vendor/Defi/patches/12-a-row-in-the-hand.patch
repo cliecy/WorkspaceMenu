@@ -156,7 +156,7 @@ index 12696bcb..359a5608 100644
 +    }
      tick(with: screen)
    }
- 
+
 +  private func refreshRate(of screen: NSScreen) -> Double {
 +    RibbonProxyStore.shared.allScreens.first { $0.displayID == screen.displayID }?.refreshRate ?? Double(screen.maximumFramesPerSecond)
 +  }

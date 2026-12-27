@@ -65,8 +65,10 @@ final class RowTicks {
     }
 
     private func tick(at time: ContinuousClock.Instant) {
-        guard isRunning else { return }
-        last = max(last, time)
+        // A delayed display callback may predate a watchdog step or a new run.
+        // Never rewind the release glide or send the same layout twice.
+        guard isRunning, time > last else { return }
+        last = time
         if step(time) { idle = 0 } else { idle += 1 }
         if idle >= Self.idleTicks { rest() }
     }

@@ -1,0 +1,85 @@
+diff --git a/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift b/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
+index 359a5608..c9810426 100644
+--- a/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
++++ b/Sources/DefiMacOS/Motion/RibbonProxyPointer.swift
+@@ -269,13 +269,17 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+   }
+
+   func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
+-    lock.withLock {
++    let generation = lock.withLock {
+       self.mode = mode; drawnInput = nil; modeGeneration &+= 1
+       if mode == nil { guests = []; pointerFrame = nil }
++      return modeGeneration
+     }
+     if case .pan(let pan) = mode { pace(pan.ribbon.first?.0.superlayer) } else { pace(nil) }
+     let displayID: CGDirectDisplayID? = mode == nil ? nil : display
+-    DispatchQueue.main.async { MainActor.assumeIsolated { RibbonProxyPointerTicker.shared.run(on: displayID) } }
++    DispatchQueue.main.async { [self] in
++      guard lock.withLock({ modeGeneration == generation }) else { return }
++      RibbonProxyPointerTicker.shared.run(on: displayID, generation: generation)
++    }
+   }
+
+   var isStretching: Bool { lock.withLock { if case .stretch = mode { true } else { false } } }
+@@ -301,8 +305,10 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
+   /// WorkspaceMenu: a pan's layers move with the lock held. `endPan` runs on another thread, and a frame that had begun
+   /// before it would take the springs of the release away and put the ribbon back under the fingers.
+   /// The commit is in there as well: after `endPan` nothing of the hand is on its way any more.
+-  @discardableResult func movesPan(at time: CFTimeInterval) -> Bool {
++  @discardableResult func movesPan(at time: CFTimeInterval, generation: UInt64? = nil) -> Bool {
+     lock.withLock {
++      // A refresh already in flight may outlive the link, even across displays.
++      if let generation, generation != modeGeneration { return false }
+       guard case .pan(let pan) = mode else { return false }
+       let input = CGPoint(x: panTravel.flatMap { $0.id == pan.id ? $0.samples.travel(at: time) : nil } ?? 0, y: 0)
+       guard input != drawnInput else { return true }
+@@ -438,9 +444,9 @@ final class RibbonProxyPointerTicker: NSObject {
+   private var isPan = false
+
+   /// Ticks at the refresh of the display holding the window, none without one.
+-  func run(on displayID: CGDirectDisplayID?) {
++  func run(on displayID: CGDirectDisplayID?, generation: UInt64) {
+     let isPan = displayID != nil && !RibbonProxyPointerTrack.shared.followsPointer
+-    guard displayID != self.displayID || isPan != self.isPan else { return }
++    guard isPan || displayID != self.displayID || isPan != self.isPan else { return }
+     (self.displayID, self.isPan) = (displayID, isPan)
+     if let pan {
+       pan.ticks.stop()
+@@ -459,7 +465,7 @@ final class RibbonProxyPointerTicker: NSObject {
+       let log = PanTickLog()
+       pan = (ScreenTicks(screen, rate: refreshRate(of: screen)) { time in
+         log.add(time)
+-        RibbonProxyPointerTrack.shared.movesPan(at: time)
++        RibbonProxyPointerTrack.shared.movesPan(at: time, generation: generation)
+       }, log)
+       return
+     }
+diff --git a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+index 119edc87..84311a0f 100644
+--- a/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
++++ b/Sources/DefiMacOS/Motion/RibbonProxyRenderer.swift
+@@ -636,7 +636,8 @@ final class RibbonProxyPresenter {
+           ribbonProxyVisualStop(travel: abs(to.width - from.width) + abs(to.height - from.height), spring: motionSpring)))
+       } else {
+         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
+-        let launched = ribbonProxyMove(layer, from: from, to: to, velocity: velocity, sizeVelocity: sizeVelocity,
++        let launch = ribbonProxyRetargetVelocity(velocity, from: from, to: to)
++        let launched = ribbonProxyMove(layer, from: from, to: to, velocity: launch, sizeVelocity: sizeVelocity,
+           spring: motionSpring, at: start)
+         slides[window.id] = (from, to, start, launched.position, launched.size)
+         // A motion from rest starts after its lead: it settles that much later than now.
+@@ -2488,6 +2489,13 @@ func ribbonProxyEnteringStart(_ from: CGRect, to: CGRect, beside drawn: [RibbonP
+   return (from.offsetBy(dx: dx, dy: neighbour.drawn.minY - neighbour.from.minY), neighbour.velocity)
+ }
+
++/// A reversed switch starts at the presented frame. Carrying velocity away from
++/// the new destination would continue the old switch for several more frames.
++func ribbonProxyRetargetVelocity(_ velocity: CGPoint, from: CGRect, to: CGRect) -> CGPoint {
++  let along = velocity.x * (to.midX - from.midX) + velocity.y * (to.midY - from.midY)
++  return along < 0 ? .zero : velocity
++}
++
+ /// Projects `(vx, vy)` onto travel `(dx, dy)` as a CASpringAnimation initialVelocity, clamped to `[-omega, omega]`.
+ private func ribbonProxyLaunchVelocity(vx: Double, vy: Double, dx: Double, dy: Double, omega: Double) -> Double {
+   let squared = dx * dx + dy * dy
