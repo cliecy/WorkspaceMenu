@@ -76,6 +76,10 @@ final class SwitchDriver {
             Self.trace?(event, actions)
             motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
+            if case .cover(let display, let number, true) = event,
+               state.stages.contains(where: { $0.display.id == display && $0.phase == .held && $0.cover?.number == number }) {
+                rowPicturesReady(on: display)
+            }
         }
         RowFill.shared.settle(state)
         if !owesFocus { endFocusWaits() }

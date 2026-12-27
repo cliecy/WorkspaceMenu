@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- When window pictures arrive during a drag, the scrolling row now catches up with the whole gesture, even if your fingers have stopped.
+
 - On a scrolling workspace with a slow app in view, a drag can start moving real windows before the next refresh, including in Instant mode and without Screen Recording.
 
 - Scrolling rows follow quick reversals more closely and keep up with high-refresh displays when the main thread is busy. Reversing a Slide switch no longer carries the old direction into the new slide, and a delayed Soft blur can’t reopen a removed overlay.
@@ -274,6 +276,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- 拖动卷轴时，即使手指已经停下，稍后就绪的窗口画面也会跟到手指停下的位置。
 
 - 卷轴中有响应较慢的应用时，拖动可在下一次屏幕刷新前开始移窗，即时切换或未开启录屏权限时也生效。
 

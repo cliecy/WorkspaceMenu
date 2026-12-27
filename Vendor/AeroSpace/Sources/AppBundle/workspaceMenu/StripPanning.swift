@@ -56,9 +56,9 @@ public enum StripPanAnswer: Sendable {
     struct Hand {
         /// Where the view of the strip was seen at first, and how far that is right of its windows in points.
         let seen: Double, shift: CGFloat
-        /// How far the fingers were by then. What was not seen to move is not made up for.
-        let share: Double
     }
+    /// Timestamp of the latest report, including those received during capture.
+    var reportTime: TimeInterval?
     /// The last time that `SwitchDriver.hold` was told of the fingers.
     var toldAt: ContinuousClock.Instant
     var stage = Stage.held
@@ -240,6 +240,7 @@ public func workspaceMenuStripPan(
     }
     pan!.heardAt = EngineTime.current.now()
     pan!.share = -translation / unit
+    pan!.reportTime = time
     switch phase {
         case .began, .changed:
             if case .held(let hand) = now.pictures { move(hand, workspace, at: time) }
@@ -375,10 +376,20 @@ public func workspaceMenuStripPan(
         pan!.toldAt = time
         _ = driver.hold(now.display, isScroll: true)
     }
-    guard case .wanted = now.pictures, let shift = driver.heldShift(now.display), let strip = strips[now.workspace]?.strip,
-          let workspace = Workspace.all.first(where: { $0.name == now.workspace }), let unit = unit(of: workspace) else { return true }
-    pan!.pictures = .held(.init(seen: strip.offset - shift / unit, shift: shift, share: now.share))
+    if case .wanted = now.pictures { rowPicturesReady(on: now.display) }
     return true
+}
+
+/// The picture starts at the captured view. Reports are relative to the
+/// beginning of the gesture, even if the fingers stopped before capture.
+@MainActor func rowPicturesReady(on display: UInt32) {
+    guard let now = pan, now.display == display, case .held = now.stage, case .wanted = now.pictures,
+          let shift = SwitchDriver.shared.heldShift(display), let strip = strips[now.workspace]?.strip, strip.isPanned,
+          let workspace = Workspace.all.first(where: { $0.name == now.workspace }), workspace.isVisible,
+          workspace.workspaceMonitorInfo.displayID == display, let unit = unit(of: workspace) else { return }
+    let hand = RowPan.Hand(seen: strip.offset - shift / unit, shift: shift)
+    pan!.pictures = .held(hand)
+    if let time = now.reportTime { move(hand, workspace, at: time) }
 }
 
 /// Where the fingers have the view, and how far right of its windows that is.
@@ -386,7 +397,7 @@ public func workspaceMenuStripPan(
     guard let strip = strips[workspace.name]?.strip, let unit = unit(of: workspace) else { return nil }
     var copy = strip
     copy.beginPan(at: hand.seen)
-    guard let wanted = copy.offset(pannedBy: share - hand.share) else { return nil }
+    guard let wanted = copy.offset(pannedBy: share) else { return nil }
     copy.movePan(to: wanted)
     return (copy.offset, (strip.offset - copy.offset) * unit)
 }
