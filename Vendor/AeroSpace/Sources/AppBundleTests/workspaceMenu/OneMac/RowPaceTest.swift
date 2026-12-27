@@ -68,6 +68,50 @@ struct RowPaceTest {
         }
     }
 
+    @Test func highRateInputUsesTheNextStepOnlyOnce() {
+        let track = FingerTrack((0...60).map { i in
+            FingerTrack.Point(at: (i * 8).ms, x: -CGFloat(min(i, 60 - i)) * 24)
+        })
+        let apps = [1, 15, 1, 1].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) },
+            windows: apps.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        let run = MacRun(world)
+        picturesPerSecond = { _ in 60 }
+        run.mac.pass(1500.ms)
+        let before = run.mac.windows[1]!.positions
+        var writesAtLift: Int?
+        run.mac.clock.at(run.mac.clock.now + 480.ms) {
+            MainActor.assumeIsolated { writesAtLift = run.mac.windows[1]!.positions - before }
+        }
+        let pace = run.plays(track, perSecond: 60)
+        // 60 input reports, 29 display periods. Count only the held part.
+        #expect(writesAtLift == 29)
+        #expect(pace.only([2]).held.behind.mean < 110, "\(pace.table)")
+        #expect(pace.only([1]).held.behind.mean < 35, "\(pace.table)")
+        #expect(pace.refreshes.last?.windows[2] == 0 && run.mac.keyWindow?.id == 1)
+        #expect(run.end().faults.isEmpty)
+    }
+
+    @Test(arguments: [60, 120])
+    func aSlowTargetDoesNotNeedAnotherRoundTripForTheLastPoints(_ rate: Int) {
+        let apps = [1, 40, 1, 1].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) },
+            windows: apps.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        world.seed = 41 // The slow app finishes reading its flag just before the target's last step.
+        let run = MacRun(world)
+        picturesPerSecond = { _ in rate }
+        run.mac.pass(1500.ms)
+        let before = run.mac.windows[2]!.positions
+        let pace = run.plays(.hand(-900, for: 300), perSecond: rate)
+        // A sixth move would leave this window short of its goal for another 80 ms.
+        #expect(run.mac.windows[2]!.positions - before == 5, "\(pace.table)")
+        #expect(pace.refreshes.filter { $0.at >= 460.ms }.allSatisfy { $0.windows[2] == -960 }, "\(pace.table)")
+        #expect(run.mac.keyWindow?.id == 2)
+        #expect(run.end().faults.isEmpty)
+    }
+
     @Test(arguments: [60, 120], [false, true])
     func aCancelledSlowRowReturnsWithItsFocus(_ rate: Int, _ sameApp: Bool) {
         let apps = [5, 5, 5, 5].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }

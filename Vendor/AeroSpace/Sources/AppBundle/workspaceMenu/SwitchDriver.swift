@@ -390,11 +390,15 @@ final class SwitchDriver {
     func hasRowPictures(_ display: UInt32) -> Bool { state.stages.first { $0.display.id == display }?.cover?.isScroll ?? false }
     func pictureShift(on display: UInt32) async -> CGFloat? { await motion?.shift(on: display) }
 
+    func needsPanLead(_ window: Window, frame: Duration) -> Bool {
+        outside.writer(window)?.needsLead(for: frame) == true
+    }
+
     /// Only a visible column matters. A slow app parked off screen can wait.
     func needsPanLead(_ workspace: Workspace, frame: Duration) -> Bool {
         workspace.rootTilingContainer.allLeafWindowsRecursive.contains { window in
             guard case .at = state.windows[window.number]?.goal else { return false }
-            return outside.writer(window)?.needsLead(for: frame) == true
+            return needsPanLead(window, frame: frame)
         }
     }
 

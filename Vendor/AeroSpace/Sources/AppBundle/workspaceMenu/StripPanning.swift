@@ -38,6 +38,8 @@ public enum StripPanAnswer: Sendable {
     /// Had it when this one began. The end of the pan before may still be about to move the focus.
     var former: UInt64?
     var target: UInt64?
+    /// When a move takes at least two frames, coalesce the tail of the target window.
+    var landsEarly = false
     /// The window with the focus closed meanwhile, or left the row, and when. Whichever has it right after that got it from macOS.
     var lost: (window: UInt64, at: ContinuousClock.Instant)?
     /// The pictures of the scroll before still slide there. The row goes on from where they are seen, and they stay until its
@@ -68,6 +70,8 @@ public enum StripPanAnswer: Sendable {
     var needsLead = false
     /// At most one early step between display callbacks.
     var advanced = false
+    /// A high-rate report already used the upcoming display step.
+    var spent = false
     var heardAt: ContinuousClock.Instant
 }
 
@@ -236,13 +240,15 @@ public func workspaceMenuStripPan(
             if case .held(let hand) = now.pictures { move(hand, workspace, at: time) }
             else {
                 scheduleStep()
-                // Start the normal write while the next refresh is still ahead.
-                // Allow 20% timing jitter around one report per refresh. Bursts
-                // still go through the display link, which also drains the tail.
-                if now.needsLead, !now.advanced, case .none = now.pictures,
-                   pan!.heardAt - now.heardAt >= now.ticks.frame * 4 / 5 {
+                // Allow 20% jitter around one report per refresh. With faster
+                // input the display takes the first step, then the first report
+                // in each interval can spend the next step ahead of time.
+                if now.needsLead, !now.advanced, !FocusTurn.isAnyInBody, case .none = now.pictures {
+                    let highRate = pan!.heardAt - now.heardAt < now.ticks.frame * 4 / 5
+                    if highRate && !now.hasMoved { return .taken }
                     pan!.advanced = true
-                    _ = step(at: pan!.heardAt)
+                    let moved = step(at: pan!.heardAt)
+                    if pan?.number == now.number { pan?.spent = highRate && moved }
                 }
             }
         case .ended where abs(translation) >= 3 || abs(velocity) >= PanLimit.swipe:
@@ -282,6 +288,12 @@ public func workspaceMenuStripPan(
     let ticks = RowTicks(display) { time in
         guard pan?.number == number else { return false }
         pan!.advanced = false
+        // Never defer the glide or focus hand-off. If input stops, the
+        // following refresh still picks up the last coalesced report.
+        if pan!.spent, case .held = pan!.stage {
+            pan!.spent = false
+            return true
+        }
         return step(at: time)
     }
     if case .held = pan?.stage { noteStill() } // Let go, it is only caught again
@@ -401,6 +413,9 @@ public func workspaceMenuStripPan(
     guard let now = pan, let window = strips[now.workspace]?.strip.releasePan(at: share, towards: towards) else { return goHome() }
     let number = now.number
     pan!.target = window
+    if now.needsLead, let target = Window.get(byId: OpaqueWindowId(window)) {
+        pan!.landsEarly = SwitchDriver.shared.needsPanLead(target, frame: now.ticks.frame * 2)
+    }
     focusing.insert(number)
     glide(speed)
     OrderPlace.run {
@@ -451,6 +466,21 @@ public func workspaceMenuStripPan(
     if mouseLocation.monitorApproximation.displayID == last.display { pointerIsOverSomethingNew() }
     if FocusTurn.isAnyInBody { return } // It ends with a layout
     SwitchDriver.shared.wish(isCommand: false)
+}
+
+/// A slow target cannot show each of the last two steps. In the second
+/// half of a glide, use its known landing if those steps already round to
+/// it. Other windows and cancelled gestures keep the original glide.
+@MainActor func panLanding(_ workspace: Workspace, strip: ColumnStrip, unit: Double) -> StripLag {
+    var lag = StripLag()
+    guard let now = pan, now.workspace == workspace.name, now.landsEarly,
+          case .gliding(let glide, let since) = now.stage, let target = now.target, let goal = strip.panGoal,
+          abs(strip.offset - goal) * unit >= 0.5 else { return lag }
+    let elapsed = (EngineTime.current.now() - since) / .seconds(1)
+    if elapsed >= glide.time / 2, abs(glide.left(after: elapsed + 2 * (now.ticks.frame / .seconds(1)))) * unit < 0.5 {
+        lag.shifts[target] = strip.offset - goal
+    }
+    return lag
 }
 
 // MARK: Steps
