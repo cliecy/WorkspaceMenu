@@ -394,10 +394,18 @@ final class SwitchDriver {
         outside.writer(window)?.needsLead(for: frame) == true
     }
 
-    /// Only a visible column matters. A slow app parked off screen can wait.
-    func needsPanLead(_ workspace: Workspace, frame: Duration) -> Bool {
-        workspace.rootTilingContainer.allLeafWindowsRecursive.contains { window in
-            guard case .at = state.windows[window.number]?.goal else { return false }
+    /// A parked app entering halfway through a drag must not change the
+    /// cadence of the columns already following the hand.
+    func panColumns(_ workspace: Workspace) -> [UInt32] {
+        workspace.rootTilingContainer.allLeafWindowsRecursive.compactMap { window in
+            guard case .at = state.windows[window.number]?.goal else { return nil }
+            return window.number
+        }
+    }
+
+    func needsPanLead(_ columns: [UInt32], frame: Duration) -> Bool {
+        columns.contains { id in
+            guard case .at = state.windows[id]?.goal, let window = windows[id] else { return false }
             return needsPanLead(window, frame: frame)
         }
     }

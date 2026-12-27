@@ -73,6 +73,21 @@ struct AppWriterTest {
         #expect(!world.writer.needsLead(for: .milliseconds(8)))
     }
 
+    @Test func slowMovesCountEvenWhenFlagQueriesAreFast() {
+        let world = World(flag: false)
+        world.app.takes = { $0 == "position1" ? .milliseconds(40) : .milliseconds(1) }
+        for frame in [home, corner, home] {
+            #expect(!world.writer.needsLead(for: .milliseconds(16)))
+            #expect(world.requests { world.writer.ask(1, frame) } == ["on?", "position1"])
+        }
+        #expect(world.writer.needsLead(for: .milliseconds(16)))
+        #expect(world.writer.needsLead(for: .milliseconds(32)))
+        #expect(!world.writer.needsLead(for: .milliseconds(50)))
+        world.app.takes = { _ in .milliseconds(1) }
+        #expect(world.requests { world.writer.ask(1, corner) } == ["on?", "position1"])
+        #expect(!world.writer.needsLead(for: .milliseconds(16)))
+    }
+
     @Test func thePositionIsTheSecondRequest() {
         let on = World(flag: true), off = World(flag: false)
         #expect(on.requests { on.writer.ask(1, home) } == ["off", "position1"])

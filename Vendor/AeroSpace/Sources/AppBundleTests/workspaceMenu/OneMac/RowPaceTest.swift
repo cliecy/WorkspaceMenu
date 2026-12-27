@@ -68,6 +68,27 @@ struct RowPaceTest {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aRefusedCaptureFallsBackToPacedMoves(replace: Bool) {
+        let apps = [5, 5, 5, 5].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) },
+            windows: apps.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        world.habits.covers = .saysPlain
+        let run = MacRun(world)
+        swipesPictures = true
+        picturesPerSecond = { _ in 120 }
+        run.mac.pass(1500.ms)
+        let track = FingerTrack.hand(-900, for: 300)
+        let pace = run.plays(track, perSecond: 120, replaceAt: replace ? track.points[18].at : nil)
+        if !replace {
+            #expect(pace.only([2]).held.behind.mean < 44, "\(pace.table)")
+        }
+        #expect(run.mac.covers.isEmpty && run.mac.keyWindow?.id == 2)
+        #expect(pace.refreshes.last?.windows[2] == -960)
+        #expect(run.end().faults.isEmpty)
+    }
+
     @Test func highRateInputUsesTheNextStepOnlyOnce() {
         let track = FingerTrack((0...60).map { i in
             FingerTrack.Point(at: (i * 8).ms, x: -CGFloat(min(i, 60 - i)) * 24)

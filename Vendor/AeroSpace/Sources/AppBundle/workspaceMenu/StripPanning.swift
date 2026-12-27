@@ -66,8 +66,12 @@ public enum StripPanAnswer: Sendable {
     var share = 0.0
     /// The row has gone anywhere at all.
     var hasMoved = false
-    /// Decided once when the hand takes a row of real windows.
+    /// No sampling on pictures. A direct step also covers a failed picture
+    /// request, a takeover without a shift, or a cover that has just gone.
     var needsLead = false
+    var columns: [UInt32]?
+    var nextLeadCheck: ContinuousClock.Instant?
+    var fellBack = false
     /// Allow one correction if the early step repeats a slow window's last position.
     enum Advance { case ready, sent, repeated, corrected }
     var advance = Advance.ready
@@ -309,7 +313,7 @@ public func workspaceMenuStripPan(
     } else if driver.hasRowPictures(display) {
         takeOver(number)
     } else {
-        pan!.needsLead = driver.needsPanLead(workspace, frame: ticks.frame)
+        checkLead(workspace, at: now)
     }
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
@@ -363,6 +367,7 @@ public func workspaceMenuStripPan(
             letGo() // Something else has ended it: a lock, a click, another Space
             return true
         }
+        pan!.fellBack = true
         pan!.pictures = .none // There are none, so its windows move themselves
         return false
     }
@@ -417,7 +422,7 @@ public func workspaceMenuStripPan(
     guard let now = pan, let window = strips[now.workspace]?.strip.releasePan(at: share, towards: towards) else { return goHome() }
     let number = now.number
     pan!.target = window
-    if now.needsLead, let target = Window.get(byId: OpaqueWindowId(window)) {
+    if !SwitchDriver.shared.goesOnPictures(now.display), let target = Window.get(byId: OpaqueWindowId(window)) {
         pan!.landsEarly = SwitchDriver.shared.needsPanLead(target, frame: now.ticks.frame * 2)
     }
     focusing.insert(number)
@@ -441,7 +446,13 @@ public func workspaceMenuStripPan(
     takePictures(speed: 0)
     guard let now = pan, strips[now.workspace] != nil else { return drop() }
     strips[now.workspace]?.strip.returnPan()
-    if SwitchDriver.shared.goesOnPictures(now.display), focusing.isEmpty { letGo() } else { glide() }
+    if SwitchDriver.shared.goesOnPictures(now.display), focusing.isEmpty {
+        guard now.fellBack else { return letGo() }
+        // A replacement begins in the same turn as the cancellation. Let it
+        // take the current offset before a new cover can send the row home.
+        pan!.stage = .waiting
+        unsafe EngineTime.soon { if pan?.number == now.number { letGo() } }
+    } else { glide() }
 }
 
 @MainActor private func glide(_ speed: Double = 0) {
@@ -495,6 +506,17 @@ public func workspaceMenuStripPan(
     pan!.advance = .repeated
 }
 
+/// A fast app can slow down, or have too few replies when the pan starts.
+/// Recheck only on active steps, at most once per writer turn budget.
+@MainActor private func checkLead(_ workspace: Workspace, at time: ContinuousClock.Instant) {
+    guard let now = pan, !now.needsLead, now.nextLeadCheck.map({ time >= $0 }) ?? true else { return }
+    let driver = SwitchDriver.shared
+    let columns = now.columns ?? driver.panColumns(workspace)
+    pan!.columns = columns
+    pan!.needsLead = driver.needsPanLead(columns, frame: now.ticks.frame)
+    pan!.nextLeadCheck = time + AppWriter.longestTurn
+}
+
 // MARK: Steps
 
 @MainActor private func scheduleStep() { pan?.ticks.run() }
@@ -520,7 +542,9 @@ public func workspaceMenuStripPan(
     var isOver = false
     let wanted: Double?
     switch now.stage {
-        case .held: wanted = strip.offset(pannedBy: now.share)
+        case .held:
+            checkLead(workspace, at: time)
+            wanted = strip.offset(pannedBy: now.share)
         case .waiting: return false
         case .gliding(let glide, let since):
             let seconds = (time - since) / .seconds(1)

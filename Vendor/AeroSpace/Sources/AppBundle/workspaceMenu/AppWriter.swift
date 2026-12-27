@@ -202,6 +202,8 @@ final class AppWriter: Sendable {
         var silentUntil: ContinuousClock.Instant?
         /// How long the app took for its last answers.
         var answers: [Duration] = []
+        /// A cheap flag read can hide a consistently expensive position write.
+        var moves: [Duration] = []
 
         /// News in the order they happened. Whoever adds some passes on all that is there.
         var news: [WriteNews] = []
@@ -290,6 +292,7 @@ final class AppWriter: Sendable {
     func needsLead(for frame: Duration) -> Bool {
         state.withLock { state in
             state.answers.count == Self.lastAnswers && state.answers.allSatisfy { $0 * 2 >= frame }
+                || state.moves.count == Self.lastAnswers && state.moves.allSatisfy { $0 >= frame }
         }
     }
 
@@ -553,8 +556,8 @@ final class AppWriter: Sendable {
         }
         guard switchFlagOff(while: { $0.writes[window]?.needsTopLeft == true }) else { return }
         // Not what was wanted when this began, but what is wanted now
-        guard let (number, topLeft) = takeTopLeft(window) else { return }
-        let reply = request { app.setTopLeft(window, topLeft, limit: $0) }
+        guard let (number, topLeft, pure) = takeTopLeft(window) else { return }
+        let reply = request(move: pure) { app.setTopLeft(window, topLeft, limit: $0) }
         noteWrite()
         switch reply {
             case .answer: break
@@ -660,7 +663,7 @@ final class AppWriter: Sendable {
         passOn()
     }
 
-    private func takeTopLeft(_ window: UInt32, isFinishing: Bool = false) -> (number: Int, topLeft: Point)? {
+    private func takeTopLeft(_ window: UInt32, isFinishing: Bool = false) -> (number: Int, topLeft: Point, pure: Bool)? {
         let now = thread.now
         return state.withLock { state in
             guard let write = state.writes[window], write.needsTopLeft, let topLeft = write.wanted.topLeft,
@@ -671,7 +674,7 @@ final class AppWriter: Sendable {
             if write.needsSize && write.sizeSince == nil { state.writes[window]?.sizeSince = now }
             state.lastPlaced = window
             state.lastPosition = nil
-            return (write.number, topLeft)
+            return (write.number, topLeft, write.wanted.size == nil && !write.wantsBefore)
         }
     }
 
@@ -697,13 +700,21 @@ final class AppWriter: Sendable {
     }
 
     /// One request. Remembers whether the app answers, and how fast.
-    private func request<T>(within share: Duration? = nil, _ body: (Duration) -> AppReply<T>) -> AppReply<T> {
+    private func request<T>(within share: Duration? = nil, move: Bool = false, _ body: (Duration) -> AppReply<T>) -> AppReply<T> {
         let start = thread.now
         let isSilent = state.withLock { $0.isSilent(start) }
         let limit = share ?? (isSilent ? Self.shortLimit : Self.answerLimit)
         let reply = body(limit)
         let now = thread.now
         state.withLock { state in
+            switch reply {
+                case .answer:
+                    if move {
+                        if state.moves.count == Self.lastAnswers { state.moves.removeFirst() }
+                        state.moves.append(now - start)
+                    }
+                default: state.moves.removeAll()
+            }
             if case .silent = reply {
                 if limit >= Self.answerLimit { state.silentUntil = now + Self.trustsSilence }
             } else {
@@ -865,7 +876,7 @@ final class AppWriter: Sendable {
 
         while let window = next({ $0.needsTopLeft }) {
             let left = count().positions + (owesFlag ? 1 : 0)
-            guard let (number, topLeft) = takeTopLeft(window, isFinishing: true) else { continue }
+            guard let (number, topLeft, _) = takeTopLeft(window, isFinishing: true) else { continue }
             note(window, number, request(within: share(left)) { app.setTopLeft(window, topLeft, limit: $0) })
         }
         for _ in 0 ..< 2 where owesFlag { giveBack(within: share(1 + count().sizes)) }
