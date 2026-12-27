@@ -7,6 +7,28 @@ import Testing
 @MainActor
 @Suite(.serializedGlobally)
 struct RowPaceTest {
+    /// The thread that hears the refreshes doesn't wait for the main one, and the apps get no order for each that was missed.
+    @Test func ofTheTicksDuringABusyMomentOnlyTheNewestCounts() async {
+        var told: [Double] = []
+        let hop = NewestTick { told.append($0) }
+        func hears(_ times: [Double]) {
+            let over = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                for time in times { hop.heard(time) }
+                over.signal()
+            }
+            over.wait() // The main thread is busy until then
+        }
+        func rests() async { await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } } }
+        hears([1, 2, 3, 4])
+        #expect(told.isEmpty)
+        await rests()
+        #expect(told == [4])
+        hears([5])
+        await rests()
+        #expect(told == [4, 5])
+    }
+
     /// Four columns of half the display. The apps take this long for each answer.
     private func pace(_ costs: [Double], perSecond rate: Int, _ track: FingerTrack) -> RowPace {
         let apps = costs.map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
