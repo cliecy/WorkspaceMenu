@@ -72,8 +72,9 @@ protocol WriterThread: Sendable {
 
 /// WorkspaceMenu: asks one app for the frames of its windows, on that app's own thread. Nothing here waits for another app.
 ///
-/// **It remembers nothing about where windows are.** Whoever asks decides whether a window needs a frame, and remembers
-/// which sizes an app refuses. The writer knows the requests that are still open, and whether it owes the app its flag.
+/// Whoever asks decides whether a window needs a frame and remembers which sizes an app refuses. The writer knows the
+/// open requests and whether it owes the app its flag. The last acknowledged position is only a hint for scheduling
+/// another input report. It is never evidence of where the window is now.
 ///
 /// **Who calls what.** `ask`, `raise`, `withdraw`, `afterWrites`, `finish` and `close` are called by the owner of the
 /// switch, on one thread (the main one), and return at once. What becomes of a request comes back through `news`.
@@ -179,6 +180,8 @@ final class AppWriter: Sendable {
         var raise: Raise?
         /// The window whose position was sent last. It lets the others go first, or it alone would get all of them.
         var lastPlaced: UInt32?
+        /// A scheduling hint only. Even an acknowledged position can have changed externally.
+        var lastPosition: Point?
         /// To run when the write with that number has ended.
         var waiting: [Int: [@Sendable () -> Void]] = [:]
         var isWorking = false
@@ -287,6 +290,15 @@ final class AppWriter: Sendable {
     func needsLead(for frame: Duration) -> Bool {
         state.withLock { state in
             state.answers.count == Self.lastAnswers && state.answers.allSatisfy { $0 * 2 >= frame }
+        }
+    }
+
+    /// Never complete or skip a write on this basis. A fresher report may
+    /// still replace a pure move while the flag check is in flight.
+    func repeatsPosition(_ id: UInt32) -> Bool {
+        state.withLock { state in
+            guard state.lastPlaced == id, let point = state.lastPosition, let write = state.writes[id] else { return false }
+            return write.needsTopLeft && !write.needsSize && write.wanted.topLeft == point
         }
     }
 
@@ -556,6 +568,8 @@ final class AppWriter: Sendable {
             case .gone: return end(window, nil, .gone)
         }
         guard let write = state.withLock({ state -> Write? in
+            // A reversal can replace the request while the app answers.
+            if state.lastPlaced == window { state.lastPosition = topLeft }
             guard let write = state.writes[window], write.number == number else { return nil }
             state.news.append(WriteNews(window: window, number: number, what: .placed))
             return write
@@ -656,6 +670,7 @@ final class AppWriter: Sendable {
             state.writes[window]?.turn = turn
             if write.needsSize && write.sizeSince == nil { state.writes[window]?.sizeSince = now }
             state.lastPlaced = window
+            state.lastPosition = nil
             return (write.number, topLeft)
         }
     }

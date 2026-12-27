@@ -715,6 +715,7 @@ final class SwitchDriver {
         if let topLeft = wanted.topLeft { note(id, at: CGRect(origin: topLeft.asCGPoint, size: wanted.size ?? places[id]?.first?.size ?? .zero)) }
         // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
         let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer), canWait: canWait)
+        if !isParking { noteRepeatedPanMove(writer, window) }
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         guard let same else { return }

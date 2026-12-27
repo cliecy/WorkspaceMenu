@@ -93,6 +93,30 @@ struct RowPaceTest {
         #expect(run.end().faults.isEmpty)
     }
 
+    @Test func aTurnCanReplaceARepeatedPositionWhileTheFlagIsBeingRead() {
+        let track = FingerTrack((0...60).map { i in
+            FingerTrack.Point(at: (i * 8).ms, x: -CGFloat(min(i, 60 - i)) * 24)
+        })
+        let apps = [1, 40, 1, 1].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) },
+            windows: apps.indices.map { MacWorld.Window(app: $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        world.seed = 7
+        let run = MacRun(world)
+        picturesPerSecond = { _ in 60 }
+        // The reports at 200 and 280 ms have the same position. The report
+        // at 288 ms arrives before the second flag read has returned.
+        run.mac.pass(1500.ms + 9 * (1_000_000 / 60) / 16)
+        let before = run.mac.windows[2]!.positions
+        let pace = run.plays(track, perSecond: 60)
+        let shifts = pace.refreshes.filter { $0.isHeld }.compactMap { $0.windows[2] }
+        let returned = zip(shifts, shifts.dropFirst()).first { $0 < $1 }
+        #expect(returned?.0 == -600 && returned?.1 == -576, "\(pace.table)")
+        #expect(run.mac.windows[2]!.positions - before == 7)
+        #expect(pace.refreshes.last?.windows[2] == 0 && run.mac.keyWindow?.id == 1)
+        #expect(run.end().faults.isEmpty)
+    }
+
     @Test(arguments: [60, 120])
     func aSlowTargetDoesNotNeedAnotherRoundTripForTheLastPoints(_ rate: Int) {
         let apps = [1, 40, 1, 1].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }

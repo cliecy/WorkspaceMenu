@@ -81,3 +81,11 @@ Mean / p95 ms from release to last sampled position change, 96 runs per cell on 
 | 120 | 160.05 / 210.05 | 160.05 / 210.05 | 139.22 / 193.91 | 128.63 / 142.87 |
 
 Across the 1,680 runs the landing change alone improved 109 of 3,360 tracked window settling times and worsened none. All held metrics were identical. Focus never settled later. The 40 ms quick track's mean focus time stayed at 125.85 ms at 60 Hz and 121.25 ms at 120 Hz.
+
+### Returning through an acknowledged position
+
+On a symmetric reversal, an older position can come up again while the flag is being read. With seed 7 and a start offset of 9/16 refresh at 60 Hz, the reports at 200 and 280 ms both corresponded to x = 360. The next report arrived at 288 ms, before the move went out at 291.03 ms. The writer now hints that the pending position repeats its last acknowledged one. The held row can use one more report in that interval. This never discards a request based on remembered geometry. In the test `aTurnCanReplaceARepeatedPositionWhileTheFlagIsBeingRead` the second request went to x = 384, with seven position writes including settling in either case.
+
+In the same 1,680 runs as above, that correction changed mean reversal at 60 Hz for 15 / 40 ms apps from 55.48 / 126.47 to 54.78 / 115.36 ms with 8 ms input, and from 60.87 / 132.38 to 54.62 / 130.81 ms with 4 ms input. For the 40 ms app on the 8 ms turn the p95 reversal dropped from 177.33 to 165.88 ms and p95 of the longest sampled gap from 166.66 to 83.33 ms. At 120 Hz the same turn was unchanged. Total queries / positions including settling reached 137,989 / 113,124. The separate 192 runs were unchanged.
+
+A further 504 turns varied the turn time (224, 240, 264 ms) and response jitter (fixed, ±3%, ±10%). Among 144 runs at 60 Hz with a 40 ms second window, consecutive duplicate positions on that window fell from 15 to 1 and p95 reversal from 179.42 to 166.87 ms. It received 820 moves during the drags in both versions. Its fast neighbour received 4,170 → 4,201. A report arriving after the position request starts cannot change it.

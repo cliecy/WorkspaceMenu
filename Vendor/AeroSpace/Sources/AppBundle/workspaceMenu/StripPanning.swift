@@ -68,8 +68,9 @@ public enum StripPanAnswer: Sendable {
     var hasMoved = false
     /// Decided once when the hand takes a row of real windows.
     var needsLead = false
-    /// At most one early step between display callbacks.
-    var advanced = false
+    /// Allow one correction if the early step repeats a slow window's last position.
+    enum Advance { case ready, sent, repeated, corrected }
+    var advance = Advance.ready
     /// A high-rate report already used the upcoming display step.
     var spent = false
     var heardAt: ContinuousClock.Instant
@@ -243,10 +244,13 @@ public func workspaceMenuStripPan(
                 // Allow 20% jitter around one report per refresh. With faster
                 // input the display takes the first step, then the first report
                 // in each interval can spend the next step ahead of time.
-                if now.needsLead, !now.advanced, !FocusTurn.isAnyInBody, case .none = now.pictures {
+                if now.advance == .repeated, !FocusTurn.isAnyInBody {
+                    pan!.advance = .corrected
+                    _ = step(at: pan!.heardAt)
+                } else if now.needsLead, now.advance == .ready, !FocusTurn.isAnyInBody, case .none = now.pictures {
                     let highRate = pan!.heardAt - now.heardAt < now.ticks.frame * 4 / 5
                     if highRate && !now.hasMoved { return .taken }
-                    pan!.advanced = true
+                    pan!.advance = .sent
                     let moved = step(at: pan!.heardAt)
                     if pan?.number == now.number { pan?.spent = highRate && moved }
                 }
@@ -287,7 +291,7 @@ public func workspaceMenuStripPan(
     let now = EngineTime.current.now(), number = lastPan
     let ticks = RowTicks(display) { time in
         guard pan?.number == number else { return false }
-        pan!.advanced = false
+        pan!.advance = .ready
         // Never defer the glide or focus hand-off. If input stops, the
         // following refresh still picks up the last coalesced report.
         if pan!.spent, case .held = pan!.stage {
@@ -481,6 +485,14 @@ public func workspaceMenuStripPan(
         lag.shifts[target] = strip.offset - goal
     }
     return lag
+}
+
+/// The next real report can replace a redundant move before it goes out.
+/// Without a report the normal write proceeds, including its flag check.
+@MainActor func noteRepeatedPanMove(_ writer: AppWriter, _ window: Window) {
+    guard let now = pan, now.advance == .sent, case .held = now.stage,
+          writer.repeatsPosition(window.number), window.nodeWorkspace?.name == now.workspace else { return }
+    pan!.advance = .repeated
 }
 
 // MARK: Steps
