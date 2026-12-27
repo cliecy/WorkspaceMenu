@@ -182,6 +182,9 @@ final class AppWriter: Sendable {
         var lastPlaced: UInt32?
         /// A scheduling hint only. Even an acknowledged position can have changed externally.
         var lastPosition: Point?
+        /// A pure move can also reappear while the app is still processing it.
+        /// Only lets one newer input replace its unsent successor.
+        var inFlight: Point?
         /// To run when the write with that number has ended.
         var waiting: [Int: [@Sendable () -> Void]] = [:]
         var isWorking = false
@@ -300,7 +303,9 @@ final class AppWriter: Sendable {
     /// still replace a pure move while the flag check is in flight.
     func repeatsPosition(_ id: UInt32) -> Bool {
         state.withLock { state in
-            guard state.lastPlaced == id, let point = state.lastPosition, let write = state.writes[id] else { return false }
+            guard !state.isClosed, state.finishBy == nil, state.lastPlaced == id,
+                  let point = state.lastPosition ?? state.inFlight, let write = state.writes[id],
+                  write.wanted.size == nil, !write.wantsBefore, write.canWait == .nothing else { return false }
             return write.needsTopLeft && !write.needsSize && write.wanted.topLeft == point
         }
     }
@@ -408,6 +413,7 @@ final class AppWriter: Sendable {
     /// What the app is handling right now can't be stopped. A job queued on the thread after this comes after it.
     func withdraw(_ window: UInt32) {
         let jobs = state.withLock { state in
+            if state.lastPlaced == window { state.inFlight = nil }
             if state.raise?.window == window { state.endRaise(.withdrawn) }
             return state.end(window, .withdrawn)
         }
@@ -435,6 +441,7 @@ final class AppWriter: Sendable {
         let end = thread.now + limit
         let isClosed = state.withLock { state in
             if state.isClosed { return true }
+            state.inFlight = nil
             state.finishBy = end
             state.endRaise(.withdrawn)
             return false
@@ -460,6 +467,7 @@ final class AppWriter: Sendable {
     func close() {
         let jobs: [@Sendable () -> Void]? = state.withLock { state in
             if state.isClosed { return nil }
+            state.inFlight = nil
             state.isClosed = true
             state.endRaise(.gone)
             return state.writes.sorted { $0.value.number < $1.value.number }.flatMap { state.end($0.key, .gone) }
@@ -674,7 +682,9 @@ final class AppWriter: Sendable {
             if write.needsSize && write.sizeSince == nil { state.writes[window]?.sizeSince = now }
             state.lastPlaced = window
             state.lastPosition = nil
-            return (write.number, topLeft, write.wanted.size == nil && !write.wantsBefore)
+            let pure = write.wanted.size == nil && !write.wantsBefore
+            state.inFlight = !isFinishing && pure && write.canWait == .nothing ? topLeft : nil
+            return (write.number, topLeft, pure)
         }
     }
 
@@ -707,6 +717,7 @@ final class AppWriter: Sendable {
         let reply = body(limit)
         let now = thread.now
         state.withLock { state in
+            if move { state.inFlight = nil }
             switch reply {
                 case .answer:
                     if move {
