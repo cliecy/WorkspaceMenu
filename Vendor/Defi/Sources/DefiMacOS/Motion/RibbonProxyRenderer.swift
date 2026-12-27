@@ -636,7 +636,8 @@ final class RibbonProxyPresenter {
           ribbonProxyVisualStop(travel: abs(to.width - from.width) + abs(to.height - from.height), spring: motionSpring)))
       } else {
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
-        let launched = ribbonProxyMove(layer, from: from, to: to, velocity: velocity, sizeVelocity: sizeVelocity,
+        let launch = ribbonProxyRetargetVelocity(velocity, from: from, to: to)
+        let launched = ribbonProxyMove(layer, from: from, to: to, velocity: launch, sizeVelocity: sizeVelocity,
           spring: motionSpring, at: start)
         slides[window.id] = (from, to, start, launched.position, launched.size)
         // A motion from rest starts after its lead: it settles that much later than now.
@@ -2486,6 +2487,13 @@ func ribbonProxyEnteringStart(_ from: CGRect, to: CGRect, beside drawn: [RibbonP
   let dx = neighbour.from.midX < from.midX
     ? neighbour.drawn.maxX - neighbour.from.maxX : neighbour.drawn.minX - neighbour.from.minX
   return (from.offsetBy(dx: dx, dy: neighbour.drawn.minY - neighbour.from.minY), neighbour.velocity)
+}
+
+/// A reversed switch starts at the presented frame. Carrying velocity away from
+/// the new destination would continue the old switch for several more frames.
+func ribbonProxyRetargetVelocity(_ velocity: CGPoint, from: CGRect, to: CGRect) -> CGPoint {
+  let along = velocity.x * (to.midX - from.midX) + velocity.y * (to.midY - from.midY)
+  return along < 0 ? .zero : velocity
 }
 
 /// Projects `(vx, vy)` onto travel `(dx, dy)` as a CASpringAnimation initialVelocity, clamped to `[-omega, omega]`.

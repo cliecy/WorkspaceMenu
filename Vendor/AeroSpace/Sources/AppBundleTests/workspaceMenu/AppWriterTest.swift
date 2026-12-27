@@ -60,6 +60,101 @@ private struct World {
 struct AppWriterTest {
     // MARK: - The order of requests
 
+    @Test func aSlowPairNeedsLeadButStillChecksEveryMove() {
+        let world = World(flag: false, takes: .milliseconds(5))
+        #expect(!world.writer.needsLead(for: .milliseconds(8)))
+        for frame in [home, corner] {
+            #expect(world.requests { world.writer.ask(1, frame) } == ["on?", "position1"])
+        }
+        #expect(world.writer.needsLead(for: .milliseconds(8)))
+        #expect(!world.writer.needsLead(for: .milliseconds(16)))
+        world.app.takes = { _ in .milliseconds(1) }
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "position1"])
+        #expect(!world.writer.needsLead(for: .milliseconds(8)))
+    }
+
+    @Test func slowMovesCountEvenWhenFlagQueriesAreFast() {
+        let world = World(flag: false)
+        world.app.takes = { $0 == "position1" ? .milliseconds(40) : .milliseconds(1) }
+        for frame in [home, corner, home] {
+            #expect(!world.writer.needsLead(for: .milliseconds(16)))
+            #expect(world.requests { world.writer.ask(1, frame) } == ["on?", "position1"])
+        }
+        #expect(world.writer.needsLead(for: .milliseconds(16)))
+        #expect(world.writer.needsLead(for: .milliseconds(32)))
+        #expect(!world.writer.needsLead(for: .milliseconds(50)))
+        world.app.takes = { _ in .milliseconds(1) }
+        #expect(world.requests { world.writer.ask(1, corner) } == ["on?", "position1"])
+        #expect(!world.writer.needsLead(for: .milliseconds(16)))
+    }
+
+    /// An in-flight hint only opens one opportunity to replace a pending
+    /// move. Neither the request nor its flag check is satisfied by the hint.
+    @Test(arguments: [false, true])
+    func returningToAnUnconfirmedPosition(_ changeAgain: Bool) {
+        let world = World(flag: false)
+        let writer = world.writer
+        var seen = false
+        world.app.onRequest = { name in
+            guard name == "position1", !seen else { return }
+            seen = true
+            #expect(!writer.repeatsPosition(1))
+            writer.ask(1, corner)
+            #expect(!writer.repeatsPosition(1))
+            writer.ask(1, home)
+            #expect(writer.repeatsPosition(1))
+            #expect(!writer.repeatsPosition(2))
+            if changeAgain { writer.ask(1, corner) }
+        }
+        #expect(world.requests { writer.ask(1, home) } == ["on?", "position1", "on?", "position1"])
+        #expect(seen && world.app.frames[1] == rect(changeAgain ? corner : home))
+        #expect(world.news.all.count { $0.what == .placed } == 1)
+        #expect(!writer.repeatsPosition(1))
+    }
+
+    @Test func anUnconfirmedHintIsOnlyForPendingPureMoves() {
+        let world = World(flag: false)
+        let writer = world.writer
+        var seen = false
+        world.app.onRequest = { name in
+            guard name == "position1", !seen else { return }
+            seen = true
+            writer.ask(1, corner)
+            writer.ask(1, home, wantsFrameBefore: true)
+            #expect(!writer.repeatsPosition(1))
+            writer.ask(1, half)
+            #expect(!writer.repeatsPosition(1))
+            writer.ask(1, home, canWait: .size)
+            #expect(!writer.repeatsPosition(1))
+            writer.ask(1, home)
+            #expect(writer.repeatsPosition(1))
+            writer.withdraw(1)
+            writer.ask(1, home)
+            #expect(!writer.repeatsPosition(1))
+        }
+        #expect(world.requests { writer.ask(1, home) } == ["on?", "position1", "on?", "position1"])
+        #expect(seen && world.app.frames[1] == rect(home))
+    }
+
+    @Test func aFailedMoveDropsItsHintBeforeTheReadBack() {
+        let world = World(flag: false)
+        let writer = world.writer
+        var read = false
+        world.app.fault = { !read && $0 == "position1" ? .refused : nil }
+        world.app.onRequest = { name in
+            if name == "position1" && !read {
+                writer.ask(1, corner)
+                writer.ask(1, home)
+                #expect(writer.repeatsPosition(1))
+            } else if name == "frame1?" {
+                read = true
+                #expect(!writer.repeatsPosition(1))
+            }
+        }
+        #expect(world.requests { writer.ask(1, home) } == ["on?", "position1", "frame1?", "on?", "position1"])
+        #expect(read && world.app.frames[1] == rect(home))
+    }
+
     @Test func thePositionIsTheSecondRequest() {
         let on = World(flag: true), off = World(flag: false)
         #expect(on.requests { on.writer.ask(1, home) } == ["off", "position1"])

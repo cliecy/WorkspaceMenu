@@ -76,6 +76,10 @@ final class SwitchDriver {
             Self.trace?(event, actions)
             motion?.carryOut(actions, from: before, to: state)
             for action in actions { carryOut(action) }
+            if case .cover(let display, let number, true) = event,
+               state.stages.contains(where: { $0.display.id == display && $0.phase == .held && $0.cover?.number == number }) {
+                rowPicturesReady(on: display)
+            }
         }
         RowFill.shared.settle(state)
         if !owesFocus { endFocusWaits() }
@@ -390,6 +394,26 @@ final class SwitchDriver {
     func hasRowPictures(_ display: UInt32) -> Bool { state.stages.first { $0.display.id == display }?.cover?.isScroll ?? false }
     func pictureShift(on display: UInt32) async -> CGFloat? { await motion?.shift(on: display) }
 
+    func needsPanLead(_ window: Window, frame: Duration) -> Bool {
+        outside.writer(window)?.needsLead(for: frame) == true
+    }
+
+    /// A parked app entering halfway through a drag must not change the
+    /// cadence of the columns already following the hand.
+    func panColumns(_ workspace: Workspace) -> [UInt32] {
+        workspace.rootTilingContainer.allLeafWindowsRecursive.compactMap { window in
+            guard case .at = state.windows[window.number]?.goal else { return nil }
+            return window.number
+        }
+    }
+
+    func needsPanLead(_ columns: [UInt32], frame: Duration) -> Bool {
+        columns.contains { id in
+            guard case .at = state.windows[id]?.goal, let window = windows[id] else { return false }
+            return needsPanLead(window, frame: frame)
+        }
+    }
+
     /// Nothing else is going on there that a row in the hand would disturb.
     func mayPan(_ display: UInt32) -> Bool {
         guard !state.isPaused, !state.isLocked, !state.hasQuit, plan != nil, let stage = state.stages.first(where: { $0.display.id == display }) else { return false }
@@ -703,6 +727,7 @@ final class SwitchDriver {
         if let topLeft = wanted.topLeft { note(id, at: CGRect(origin: topLeft.asCGPoint, size: wanted.size ?? places[id]?.first?.size ?? .zero)) }
         // The home of a tile is its place in the layout. A window of a hidden app is in neither tree, and may be a free one
         let key = writer.ask(id, wanted, isFocused: currentFocus.live.windowOrNil === window, wantsFrameBefore: isParking && !(window.parent is TilingContainer), canWait: canWait)
+        if !isParking { noteRepeatedPanMove(writer, window) }
         let pid = window.app.pid, same = requests[pid]?[key]
         requests[pid, default: [:]][key] = Request(window: id, number: number, isPlaced: same?.isPlaced ?? false)
         guard let same else { return }

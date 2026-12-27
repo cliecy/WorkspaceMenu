@@ -500,6 +500,33 @@ struct StripPanTest {
         try await bench.finish()
     }
 
+    /// Capture can finish after the last report. Its shift changes where the
+    /// gesture starts, not how far the fingers have travelled since then.
+    @Test(arguments: [false, true], [false, true])
+    func aLatePictureIncludesTheWholeDrag(_ soft: Bool, _ cancel: Bool) async throws {
+        let (bench, host) = try await onPictures(isSoft: soft), before = strip
+        let frames = bench.windows.map(\.frame.cgRect), distance = unit * 0.06
+        host.shift = -unit * 0.22
+        host.mood = .waits
+        #expect(pan(.began))
+        await bench.pass(5)
+        #expect(pan(.changed, -distance * 2) && pan(.changed, -distance))
+        await bench.pass(15)
+        #expect(host.travels.isEmpty)
+        host.mood = .agrees
+        host.goOn()
+        await bench.pass(5)
+        #expect(host.travels.count == 1 && abs((host.travels.last ?? 0) + distance) < 1)
+        #expect(strip.offset == before.offset && bench.windows.map(\.frame.cgRect) == frames)
+        host.liftsAtOnce = true
+        #expect(pan(cancel ? .cancelled : .ended, -distance))
+        try await expectRest(bench, from: before)
+        #expect(focused == (cancel ? "a" : "b"))
+        #expect(abs(strip.offset - (cancel ? before.offset : 0.5)) < 1e-6)
+        #expect(host.held.isEmpty && !host.isCovered(1))
+        try await bench.finish()
+    }
+
     /// It is over before the first picture is up. The row goes there all the same.
     @Test(arguments: [true, false]) func aFlickBeforeThePictures(_ agrees: Bool) async throws {
         let (bench, host) = try await onPictures(), before = strip

@@ -515,7 +515,11 @@ struct FramePlan {
             // While paused nobody has told the strip what came and went
             var columns = kept
             columns.sync(windows: live.map(\.windowId.rawId), focused: nil, portrait: context.screen.isPortrait)
-            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, context.lag).map { ($0.window, $0) })
+            var lag = context.lag
+            if isPanned && !context.isPaused && lag.isEmpty {
+                lag = panLanding(context.workspace, strip: columns, unit: context.screen.area.width + CGFloat(context.screen.columnGap))
+            }
+            let places = Dictionary(uniqueKeysWithValues: columns.placements(on: context.screen, lag).map { ($0.window, $0) })
             note(root, context.area, context.area)
             leftAlone += windows.filter { it in !live.contains { $0 === it } }.map { LeftAlone(window: $0, reason: .takesNoSpace) }
             var stands: [UInt32: CGRect] = [:]

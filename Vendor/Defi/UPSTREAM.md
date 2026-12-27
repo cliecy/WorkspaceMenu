@@ -16,7 +16,7 @@ The slides and the soft blur between workspaces use it (`SwitchMotion` in the en
 | `Sources/DefiMacOS/Borders/TabIndicatorDrawing.swift` | The tab rail that Motion can draw. We give it no tabs |
 | `Tests` | All tests of DefiModel and DefiCore, and the tests of Motion and Capture |
 
-`Sources/DefiMacOS/WorkspaceMenu/PanResampler.swift` and `Tests/WorkspaceMenu/PanResamplerTests.swift` are copies from a newer Defi (commit 098934aa) with a note at the top. They go when we take that Defi.
+`Sources/DefiMacOS/WorkspaceMenu/PanResampler.swift` and `Tests/WorkspaceMenu/PanResamplerTests.swift` come from a newer Defi (commit 098934aa). Our resampler ignores older reports, clears history after a pause and advances the interpolation clock at a reversal. Keep these differences until covered upstream. See `TurnTests`.
 
 Two files are ours and hold only pieces copied from Defi, each marked with the file it comes from:
 
@@ -44,6 +44,9 @@ Every change to a listed file is in [patches](patches), applied in order.
 11. `11-pictures-in-the-order-of-the-windows.patch`: the pictures lie in the order of the window list, and follow it during a motion. Defi put floating windows and the selected column on top, so a slide showed windows that nobody saw before or after it.
 12. `12-a-row-in-the-hand.patch`: for a row that the fingers move. Its place is worked out for the moment of the refresh, a frame that comes late can't move what has been let go, the wallpaper stays when the hand lets go, any window of the row says where it is drawn, and only the row gets the speed of the hand. While the hand has the row the display keeps its full rate: an animation that moves nothing runs on the overlay, because single commits let a ProMotion display fall to 60 Hz.
 13. `13-only-the-windows-of-the-row.patch`: for the soft style. `WindowCaptureCache.only` names the windows that may have a picture that lasts; those of the others are dropped, and `forget` ends the list when the host is switched off.
+14. `14-reverse.patch`: a display callback can move only the pan that started it. A slide retargeted from its presented frame carries forward velocity only towards the new destination.
+
+`TickThread.swift` in our WorkspaceMenu folder supplies a display link on a separate run loop for patch 12 and the engine. Soft uses a timer capped at the display maximum (30–120 Hz), rejects delayed shows from older presses and retires the driver on removal.
 
 ## Tests left out
 

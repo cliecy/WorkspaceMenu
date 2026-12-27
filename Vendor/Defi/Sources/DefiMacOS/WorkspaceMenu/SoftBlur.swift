@@ -97,12 +97,15 @@ final class SoftDriver: Sendable {
     private let surface: any SoftSurface
     private let now: @Sendable () -> Double
     private let runs: Bool
+    static func rate(for maximum: Int) -> Int { min(120, max(30, maximum)) }
+    let rate: Int
     private let queue = DispatchQueue(label: "local.cliecy.WorkspaceMenu.blur", qos: .userInteractive)
     private struct Timer: @unchecked Sendable { var source: (any DispatchSourceTimer)? }
     private let timer = Mutex(Timer())
 
     /// Without `runs`, tests call `step` and `rescue` themselves.
-    init(_ surface: any SoftSurface, now: @escaping @Sendable () -> Double = { CACurrentMediaTime() }, runs: Bool = true) {
+    init(_ surface: any SoftSurface, rate: Int = 120, now: @escaping @Sendable () -> Double = { CACurrentMediaTime() }, runs: Bool = true) {
+        self.rate = Self.rate(for: rate)
         self.surface = surface
         self.now = now
         self.runs = runs
@@ -118,19 +121,20 @@ final class SoftDriver: Sendable {
         let (press, end) = state.withLock { ($0.press(at: now), $0.end) }
         if runs {
             // Bringing in the window takes a moment, and what goes on beneath must not wait for that.
-            if waits { DispatchQueue.main.asyncAfter(deadline: .now() + Self.wait) { self.showIfUp() } } else { show() }
+            if waits { DispatchQueue.main.asyncAfter(deadline: .now() + Self.wait) { self.showIfUp(press) } } else { show() }
             run()
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + (end - now) + 0.3) { [weak self] in
                 self?.rescue(press)
             }
         } else if !waits {
-            showIfUp()
+            showIfUp(press)
         }
         return press
     }
 
     @MainActor func show() {
-        if runs { DispatchQueue.main.async { self.showIfUp() } } else { showIfUp() }
+        let press = state.withLock { $0.press }
+        if runs { DispatchQueue.main.async { self.showIfUp(press) } } else { showIfUp(press) }
     }
 
     func lift(_ press: Int) { let now = now(); state.withLock { $0.lift(press, at: now) } }
@@ -155,9 +159,11 @@ final class SoftDriver: Sendable {
         return isOver
     }
 
-    @MainActor private func showIfUp() {
+    // A delayed show belongs to the switch that requested it. A later switch
+    // may still be sending focus and must get its own waiting period.
+    @MainActor func showIfUp(_ press: Int) {
         let now = now()
-        if state.withLock({ !$0.isOver(at: now) }) { surface.show() }
+        if state.withLock({ $0.press == press && !$0.isOver(at: now) }) { surface.show() }
     }
 
     @MainActor private func hideIfOver() {
@@ -165,11 +171,23 @@ final class SoftDriver: Sendable {
         if state.withLock({ $0.isOver(at: now) }) { surface.hide() }
     }
 
+    /// The panel has gone away. No delayed show may order it front again.
+    @MainActor func dismantle() {
+        state.withLock { $0 = SoftMotion() }
+        timer.withLock { timer in
+            timer.source?.cancel()
+            timer.source = nil
+        }
+        surface.hide()
+        // A tick already setting the radius finishes before this last clear.
+        queue.async { [surface] in surface.set(0) }
+    }
+
     private func run() {
         timer.withLock { timer in
             guard timer.source == nil else { return }
             let source = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            source.schedule(deadline: .now(), repeating: 1.0 / 120, leeway: .nanoseconds(0))
+            source.schedule(deadline: .now(), repeating: 1.0 / Double(rate), leeway: .nanoseconds(0))
             source.setEventHandler { [weak self] in self?.tick() }
             timer.source = source
             source.activate()
@@ -210,14 +228,15 @@ final class SoftDriver: Sendable {
             let frame = CGRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width,
                 height: screen.visibleFrame.maxY - screen.frame.minY)
             // One that is up stays as it is.
-            if let cover = covers[id], cover.frame == frame || cover.driver.isUp { continue }
+            let rate = SoftDriver.rate(for: screen.maximumFramesPerSecond)
+            if let cover = covers[id], (cover.frame == frame && cover.driver.rate == rate) || cover.driver.isUp { continue }
             remove(id)
-            covers[id] = Self.cover(frame)
+            covers[id] = Self.cover(frame, rate: rate)
         }
         for id in covers.keys where !seen.contains(id) { remove(id) }
     }
 
-    private static func cover(_ frame: CGRect) -> Cover {
+    private static func cover(_ frame: CGRect, rate: Int) -> Cover {
         let panel = makeOverlayPanel(frame: frame, level: NSWindow.Level(rawValue: elevatedWindowDimLevel + 1),
             collectionBehavior: [.canJoinAllSpaces, .stationary, .ignoresCycle])
         panel.title = "WorkspaceMenu Blur"
@@ -232,12 +251,12 @@ final class SoftDriver: Sendable {
         ribbonProxyClearEventShape?(panel.windowNumber)
         let window = SoftWindow(root, panel)
         window.hide() // AppKit shows a new window's layer once by itself.
-        return Cover(frame: frame, panel: panel, driver: SoftDriver(window))
+        return Cover(frame: frame, panel: panel, driver: SoftDriver(window, rate: rate))
     }
 
     public func dismantle() { for id in Array(covers.keys) { remove(id) } }
 
-    private func remove(_ display: CGDirectDisplayID) { covers.removeValue(forKey: display)?.panel.orderOut(nil) }
+    private func remove(_ display: CGDirectDisplayID) { covers.removeValue(forKey: display)?.driver.dismantle() }
 
     public func press(_ display: CGDirectDisplayID, waits: Bool) -> Int? {
         prepare()

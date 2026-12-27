@@ -269,13 +269,17 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   }
 
   func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
-    lock.withLock {
+    let generation = lock.withLock {
       self.mode = mode; drawnInput = nil; modeGeneration &+= 1
       if mode == nil { guests = []; pointerFrame = nil }
+      return modeGeneration
     }
     if case .pan(let pan) = mode { pace(pan.ribbon.first?.0.superlayer) } else { pace(nil) }
     let displayID: CGDirectDisplayID? = mode == nil ? nil : display
-    DispatchQueue.main.async { MainActor.assumeIsolated { RibbonProxyPointerTicker.shared.run(on: displayID) } }
+    DispatchQueue.main.async { [self] in
+      guard lock.withLock({ modeGeneration == generation }) else { return }
+      RibbonProxyPointerTicker.shared.run(on: displayID, generation: generation)
+    }
   }
 
   var isStretching: Bool { lock.withLock { if case .stretch = mode { true } else { false } } }
@@ -300,11 +304,14 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
 
   /// WorkspaceMenu: a pan's layers move with the lock held. `endPan` runs on another thread, and a frame that had begun
   /// before it would take the springs of the release away and put the ribbon back under the fingers.
-  private func movesPan(at time: CFTimeInterval) -> Bool {
-    let (isPan, hasMoved) = lock.withLock { () -> (Bool, Bool) in
-      guard case .pan(let pan) = mode else { return (false, false) }
+  /// The commit is in there as well: after `endPan` nothing of the hand is on its way any more.
+  @discardableResult func movesPan(at time: CFTimeInterval, generation: UInt64? = nil) -> Bool {
+    lock.withLock {
+      // A refresh already in flight may outlive the link, even across displays.
+      if let generation, generation != modeGeneration { return false }
+      guard case .pan(let pan) = mode else { return false }
       let input = CGPoint(x: panTravel.flatMap { $0.id == pan.id ? $0.samples.travel(at: time) : nil } ?? 0, y: 0)
-      guard input != drawnInput else { return (true, false) }
+      guard input != drawnInput else { return true }
       let shift = pan.shift(travel: Double(input.x))
       CATransaction.begin(); CATransaction.setDisableActions(true)
       for (layer, rest) in pan.ribbon {
@@ -312,10 +319,9 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
         layer.position = pan.vertical ? CGPoint(x: rest.x, y: rest.y - shift) : CGPoint(x: rest.x + shift, y: rest.y)
       }
       drawnInput = input
-      return (true, true)
+      ribbonProxyCommit(#line)
+      return true
     }
-    if hasMoved { ribbonProxyCommit(#line) }
-    return isPan
   }
 
   /// `point` is in global top-left coordinates, shown at the refresh at `time`; a pan ignores it.
@@ -433,39 +439,47 @@ final class RibbonProxyPointerTicker: NSObject {
   private var linkScreen = CGRect.null
   private var primaryHeight: CGFloat = 0
 
-  /// WorkspaceMenu: the refreshes of a pan, and when the main thread heard of each. For one line in the log at its end.
-  private var ticks: [(at: CFTimeInterval, heard: CFTimeInterval)] = []
-  private func tellTicks() {
-    let gaps = zip(ticks, ticks.dropFirst()).map { ($1.at - $0.at) * 1_000 }.sorted(), late = ticks.map { ($0.heard - $0.at) * 1_000 }.max() ?? 0
-    let count = ticks.count
-    ticks = []
-    guard let longest = gaps.last else { return }
-    ribbonProxyLogger.notice("pan ticks=\(count) median=\(gaps[gaps.count / 2]) longest=\(longest) late=\(late)")
-  }
+  /// WorkspaceMenu: a pan has a thread of its own, which moves nothing but a pan.
+  private var pan: (ticks: ScreenTicks, log: PanTickLog)?
+  private var isPan = false
 
   /// Ticks at the refresh of the display holding the window, none without one.
-  func run(on displayID: CGDirectDisplayID?) {
-    guard displayID != self.displayID else { return }
-    self.displayID = displayID
-    tellTicks()
+  func run(on displayID: CGDirectDisplayID?, generation: UInt64) {
+    let isPan = displayID != nil && !RibbonProxyPointerTrack.shared.followsPointer
+    guard isPan || displayID != self.displayID || isPan != self.isPan else { return }
+    (self.displayID, self.isPan) = (displayID, isPan)
+    if let pan {
+      pan.ticks.stop()
+      if let line = pan.log.line { ribbonProxyLogger.notice("\(line, privacy: .public)") }
+      self.pan = nil
+    }
     guard let displayID, let screen = NSScreen.screens.first(where: { $0.displayID == displayID })
       // WorkspaceMenu: a ribbon in the hand belongs to its display and to no other one.
-      ?? (RibbonProxyPointerTrack.shared.followsPointer ? NSScreen.screens.first : nil)
+      ?? (isPan ? nil : NSScreen.screens.first)
     else {
       link?.invalidate(); link = nil
+      return
+    }
+    if isPan {
+      link?.invalidate(); link = nil
+      let log = PanTickLog()
+      pan = (ScreenTicks(screen, rate: refreshRate(of: screen)) { time in
+        log.add(time)
+        RibbonProxyPointerTrack.shared.movesPan(at: time, generation: generation)
+      }, log)
       return
     }
     tick(with: screen)
   }
 
+  private func refreshRate(of screen: NSScreen) -> Double {
+    RibbonProxyStore.shared.allScreens.first { $0.displayID == screen.displayID }?.refreshRate ?? Double(screen.maximumFramesPerSecond)
+  }
+
   private func tick(with screen: NSScreen) {
     link?.invalidate()
     let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
-    let rate = RibbonProxyStore.shared.allScreens.first { $0.displayID == screen.displayID }?.refreshRate
-      ?? Double(screen.maximumFramesPerSecond)
-    // WorkspaceMenu: a ribbon in the hand takes a step at every refresh, so not a slower one either.
-    link.preferredFrameRateRange = RibbonProxyPointerTrack.shared.followsPointer ? ribbonProxyFrameRateRange(rate)
-      : CAFrameRateRange(minimum: Float(rate), maximum: Float(rate), preferred: Float(rate))
+    link.preferredFrameRateRange = ribbonProxyFrameRateRange(refreshRate(of: screen))
     link.add(to: .main, forMode: .common)
     self.link = link
     linkScreen = screen.frame
@@ -474,10 +488,7 @@ final class RibbonProxyPointerTicker: NSObject {
 
   @objc private func tick(_ link: CADisplayLink) {
     let track = RibbonProxyPointerTrack.shared
-    guard track.followsPointer else {
-      ticks.append((link.timestamp, CACurrentMediaTime()))
-      return track.move(to: .zero, at: link.timestamp)
-    }
+    guard track.followsPointer else { return }
     let location = NSEvent.mouseLocation
     track.move(to: CGPoint(x: location.x, y: primaryHeight - location.y), at: link.targetTimestamp)
     // A window carried onto another display follows the pointer at that display's refresh.
