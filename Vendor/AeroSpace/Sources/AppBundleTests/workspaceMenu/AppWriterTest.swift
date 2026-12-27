@@ -60,6 +60,19 @@ private struct World {
 struct AppWriterTest {
     // MARK: - The order of requests
 
+    @Test func aSlowPairNeedsLeadButStillChecksEveryMove() {
+        let world = World(flag: false, takes: .milliseconds(5))
+        #expect(!world.writer.needsLead(for: .milliseconds(8)))
+        for frame in [home, corner] {
+            #expect(world.requests { world.writer.ask(1, frame) } == ["on?", "position1"])
+        }
+        #expect(world.writer.needsLead(for: .milliseconds(8)))
+        #expect(!world.writer.needsLead(for: .milliseconds(16)))
+        world.app.takes = { _ in .milliseconds(1) }
+        #expect(world.requests { world.writer.ask(1, home) } == ["on?", "position1"])
+        #expect(!world.writer.needsLead(for: .milliseconds(8)))
+    }
+
     @Test func thePositionIsTheSecondRequest() {
         let on = World(flag: true), off = World(flag: false)
         #expect(on.requests { on.writer.ask(1, home) } == ["off", "position1"])

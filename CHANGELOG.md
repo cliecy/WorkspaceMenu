@@ -6,6 +6,8 @@
 
 ### Unreleased
 
+- On a scrolling workspace with a slow app in view, a drag can start moving real windows before the next refresh, including in Instant mode and without Screen Recording.
+
 - Scrolling rows follow quick reversals more closely and keep up with high-refresh displays when the main thread is busy. Reversing a Slide switch no longer carries the old direction into the new slide, and a delayed Soft blur can’t reopen a removed overlay.
 
 ### v3.0.0
@@ -272,6 +274,8 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- 卷轴中有响应较慢的应用时，拖动可在下一次屏幕刷新前开始移窗，即时切换或未开启录屏权限时也生效。
 
 - 卷轴快速反向时更跟手，主线程忙时也能按高刷新率屏幕的节奏移动窗口画面。滑动切换工作区时反向操作不会沿原方向继续滑，柔和切换时迟到的模糊效果也不会让已撤下的遮罩重新出现。
 

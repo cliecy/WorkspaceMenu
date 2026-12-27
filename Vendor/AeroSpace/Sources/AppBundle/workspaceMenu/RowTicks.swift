@@ -24,7 +24,7 @@ final class RowTicks {
     /// After so many refreshes with nothing to do it rests until `run`.
     private static let idleTicks = 10
 
-    private let frame: Duration
+    let frame: Duration
     /// A step, for the moment of the refresh. Whether there was something to do, or will be.
     private let step: @MainActor (ContinuousClock.Instant) -> Bool
     private var link: (any RowDisplayLink)?

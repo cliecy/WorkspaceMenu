@@ -390,6 +390,14 @@ final class SwitchDriver {
     func hasRowPictures(_ display: UInt32) -> Bool { state.stages.first { $0.display.id == display }?.cover?.isScroll ?? false }
     func pictureShift(on display: UInt32) async -> CGFloat? { await motion?.shift(on: display) }
 
+    /// Only a visible column matters. A slow app parked off screen can wait.
+    func needsPanLead(_ workspace: Workspace, frame: Duration) -> Bool {
+        workspace.rootTilingContainer.allLeafWindowsRecursive.contains { window in
+            guard case .at = state.windows[window.number]?.goal else { return false }
+            return outside.writer(window)?.needsLead(for: frame) == true
+        }
+    }
+
     /// Nothing else is going on there that a row in the hand would disturb.
     func mayPan(_ display: UInt32) -> Bool {
         guard !state.isPaused, !state.isLocked, !state.hasQuit, plan != nil, let stage = state.stages.first(where: { $0.display.id == display }) else { return false }

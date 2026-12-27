@@ -57,6 +57,33 @@ struct RowPaceTest {
         #expect(steps == [now + .milliseconds(16), now + .milliseconds(24)])
     }
 
+    @Test func slowWindowsStartBeforeTheNextRefresh() {
+        let track = FingerTrack.hand(-900, for: 300)
+        let run = pace([5, 5, 5, 5], perSecond: 120, track)
+        // With a flag read and a move each taking 5 ms, waiting for the
+        // refresh first left both columns about 50 points behind.
+        for id in [1, 2] {
+            let held = run.only([id]).held
+            #expect(held.behind.mean < 45 && held.missed <= 8, "\(held)\n\(run.table)")
+        }
+    }
+
+    @Test(arguments: [60, 120], [false, true])
+    func aCancelledSlowRowReturnsWithItsFocus(_ rate: Int, _ sameApp: Bool) {
+        let apps = [5, 5, 5, 5].map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }
+        var world = MacWorld(apps: apps.map { MacWorld.App(traits: $0) },
+            windows: apps.indices.map { MacWorld.Window(app: sameApp ? 1 : $0, workspace: 1) })
+        world.layouts = [1: .scrolling]
+        let run = MacRun(world)
+        picturesPerSecond = { _ in rate }
+        run.mac.pass(1500.ms)
+        let pace = run.plays(.hand(-900, for: 300), perSecond: rate, cancel: true)
+        #expect(pace.refreshes.contains { ($0.windows[1] ?? 0) < -100 })
+        #expect(pace.refreshes.last?.windows[1] == 0 && pace.refreshes.last?.windows[2] == 0)
+        #expect(run.mac.keyWindow?.id == 1 && strips["1"]?.strip.offset == 0)
+        #expect(run.end().faults.isEmpty)
+    }
+
     /// Four columns of half the display. The apps take this long for each answer.
     private func pace(_ costs: [Double], perSecond rate: Int, _ track: FingerTrack) -> RowPace {
         let apps = costs.map { FakeApp.Traits(cost: .steady($0.ms), showsAfter: 2.ms ... 2.ms, comesAfter: 15.ms ... 15.ms) }

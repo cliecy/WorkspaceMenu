@@ -282,6 +282,14 @@ final class AppWriter: Sendable {
     /// The flag is off because of this writer and not given back yet.
     var owesFlag: Bool { state.withLock { $0.owesFlag } }
 
+    /// A position normally costs two serial replies, the flag and the move.
+    /// Use the fastest recent reply so a single stall cannot change the pace.
+    func needsLead(for frame: Duration) -> Bool {
+        state.withLock { state in
+            state.answers.count == Self.lastAnswers && state.answers.allSatisfy { $0 * 2 >= frame }
+        }
+    }
+
     /// The app hasn't answered since a request went without an answer.
     var isSilent: Bool { state.withLock { $0.silentUntil != nil } }
 

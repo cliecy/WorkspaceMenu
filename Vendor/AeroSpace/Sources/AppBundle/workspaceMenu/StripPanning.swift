@@ -64,6 +64,10 @@ public enum StripPanAnswer: Sendable {
     var share = 0.0
     /// The row has gone anywhere at all.
     var hasMoved = false
+    /// Decided once when the hand takes a row of real windows.
+    var needsLead = false
+    /// At most one early step between display callbacks.
+    var advanced = false
     var heardAt: ContinuousClock.Instant
 }
 
@@ -228,7 +232,19 @@ public func workspaceMenuStripPan(
     pan!.heardAt = EngineTime.current.now()
     pan!.share = -translation / unit
     switch phase {
-        case .began, .changed: if case .held(let hand) = pan!.pictures { move(hand, workspace, at: time) } else { scheduleStep() }
+        case .began, .changed:
+            if case .held(let hand) = now.pictures { move(hand, workspace, at: time) }
+            else {
+                scheduleStep()
+                // Start the normal write while the next refresh is still ahead.
+                // Allow 20% timing jitter around one report per refresh. Bursts
+                // still go through the display link, which also drains the tail.
+                if now.needsLead, !now.advanced, case .none = now.pictures,
+                   pan!.heardAt - now.heardAt >= now.ticks.frame * 4 / 5 {
+                    pan!.advanced = true
+                    _ = step(at: pan!.heardAt)
+                }
+            }
         case .ended where abs(translation) >= 3 || abs(velocity) >= PanLimit.swipe:
             let isSwipe = abs(velocity) >= PanLimit.swipe && translation * velocity > 0
             end(at: -(translation + velocity * PanLimit.throwing) / unit, towards: isSwipe ? (velocity < 0 ? 1 : -1) : 0, speed: -velocity / unit)
@@ -263,7 +279,11 @@ public func workspaceMenuStripPan(
     strips[workspace.name]?.strip = strip
     lastPan += 1
     let now = EngineTime.current.now(), number = lastPan
-    let ticks = RowTicks(display) { pan?.number == number && step(at: $0) }
+    let ticks = RowTicks(display) { time in
+        guard pan?.number == number else { return false }
+        pan!.advanced = false
+        return step(at: time)
+    }
     if case .held = pan?.stage { noteStill() } // Let go, it is only caught again
     pan?.ticks.stop()
     pan = RowPan(number: number, workspace: workspace.name, display: display, ticks: ticks, focused: focused, former: strip.focusedWindow, toldAt: now, heardAt: now)
@@ -272,6 +292,8 @@ public func workspaceMenuStripPan(
         ticks.run()
     } else if driver.hasRowPictures(display) {
         takeOver(number)
+    } else {
+        pan!.needsLead = driver.needsPanLead(workspace, frame: ticks.frame)
     }
     Task.startUnstructured { @MainActor in
         while let it = pan, it.number == number, case .held = it.stage {
