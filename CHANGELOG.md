@@ -6,6 +6,12 @@
 
 ### Unreleased
 
+- **`close` no longer closes a window other than the one in front of you.** In 3.0.0, with an app that answers slowly, it could close the window below a file dialog, or the window you had just left. It now closes the window that was in front when you pressed the key. If WorkspaceMenu can't tell which one that was, nothing closes; press it again.
+- **`close` works right after a click in the Dock, and more often when you press it twice.** It took the press for an older one and did nothing. While the first window is still closing, a second press still closes nothing, because you can't see yet which window comes next.
+- `close` works in an app that also has a window on top of all others in a workspace you don't see. If you leave such a window with ⌘Tab and press `close` at once, it no longer closes that window.
+- **⌘W, then Tab with ⌘ still held, keeps the app you choose.** In 3.0.0 the empty workspace took the keyboard back. The same goes for ⌘Q and ⌘H, unless an app takes very long to quit.
+- An app you open just before you switch workspaces keeps the keyboard once its window is there, and after you send a window to a display with an app in full screen, the keyboard has a window again.
+
 ### v3.0.0
 
 3.0 rebuilds how windows are switched, moved and brought back, and adds a scrolling layout and trackpad gestures. It needs **macOS 15.4 or later and a Mac with Apple silicon**; on macOS 14 or an Intel Mac, stay on 2.x, which keeps getting fixes.
@@ -270,6 +276,12 @@ Coming from 1.3.8? 2.0 changes how windows are kept in order: read [what's new i
 ## 简体中文
 
 ### 未发布
+
+- **`close` 不会再关错窗口。** 在 3.0.0 里，应用反应慢时，它可能关掉文件对话框下面的窗口，或者你刚离开的窗口。现在它只关你按键时最前面的那个。WorkspaceMenu 看不出是哪一个时，什么都不关，再按一次即可。
+- **点了程序坞里的应用后，马上按 `close` 也有用；连按两次时，第二次也更常有用。** 之前它把这次按键当成了更早的一次，所以什么都不做。第一个窗口还在关闭时，第二次按键仍然什么都不关，因为这时你还看不到接下来是哪个窗口。
+- 应用在你看不到的工作区里有一个总在最前面的窗口时，`close` 也能用了。用 ⌘Tab 离开这样的窗口后立刻按 `close`，也不会再关掉它。
+- **用 ⌘W 关闭窗口后，按着 ⌘ 不放再按 Tab，你选的应用会留在前面。** 在 3.0.0 里，空的工作区会把键盘抢回去。⌘Q 和 ⌘H 之后也一样，除非应用退出得特别慢。
+- 切换工作区之前刚打开的应用，窗口出现后会保住键盘；把窗口移到有全屏应用的显示器后，键盘也不会再落空。
 
 ### v3.0.0
 
