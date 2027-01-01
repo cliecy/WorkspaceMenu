@@ -1,1 +1,1 @@
-{"builds": "v3.0.0", "arrivals": 20, "candidate": "v3.0.0", "reference": "", "bad": "", "gate": true, "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--parts browser dialogs chrome --tries 50", "starts": ""}
+{"builds": "v3.0.0", "arrivals": 20, "candidate": "v3.0.0", "gate": true, "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--parts browser dialogs chrome --tries 50", "starts": ""}
