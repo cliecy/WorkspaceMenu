@@ -8,6 +8,7 @@ here = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(here / "local"), str(here)]
 from drive import CHROMIUM
 from managers import WorkspaceMenu, home, run
+from presses import COUNTS, judge
 
 PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome", "clicked", "browser", "dialogs"]
 WORK = pathlib.Path("/tmp/lab/features")
@@ -593,8 +594,8 @@ class Lab:
                 if kind.startswith("under"):
                     f.tell("note 2300 300")  # Over the windows of workspace 5
                     around |= {"f": f.ids[1], "note": f.wait(lambda x: x["e"] == "note")["n"]}
-                n = {what: 0 for what in ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", "nothing closed", "front changed at the press", "only a window of the other display in view", "a dialog was in front")}
-                faults, broken = [], 0
+                n = dict.fromkeys(COUNTS, 0)
+                other, idle, broken = [], {1: [], 2: []}, 0
                 while n["tries"] < self.tries and broken < 10:
                     i = n["tries"]
                     try:
@@ -658,42 +659,21 @@ class Lab:
                         broken += 1
                         print(f"     a try that broke off: {error}", flush=True)
                         continue
-                    n["tries"] += 1
-                    allowed, due = set(), set()
                     # The Dock can bring the browser's window on the other display, which is then in front for the person, too
                     brought = kind == "after a click in the Dock" and turn >= 2
+                    some, wrong, nothing = judge([one, two], gone, known, set(around.values()), brought, kind == "with a file dialog")
+                    n = {what: n[what] + some[what] for what in n}
                     real = two["pressed"] - one["pressed"]
-                    told = []
-                    for number, press in ((1, one), (2, two)):
-                        n["presses"] += 1
-                        x, y = front(press["before"]), front(press["after"])
-                        if kind == "with a file dialog" and press["before"] and press["before"][0] not in known:  # The dialog
-                            n["a dialog was in front"] += 1
-                            continue
-                        if x in around.values() and not brought:  # The workspace is empty. That one was never meant
-                            n["only a window of the other display in view"] += 1
-                            continue
-                        allowed |= {x}
-                        if x != y and not (y is None or x not in press["after"]):
-                            allowed |= {y}  # Another window came to the front in these 30 ms
-                            n["front changed at the press"] += 1
-                        if x is None:
-                            continue
-                        if x in due:
-                            n["during the close before"] += 1
-                        elif x in gone or y in gone - due:
-                            n["closed the one in front"] += 1
-                            due |= {x if x in gone else y}
-                        else:
-                            n["nothing closed"] += 1
-                            told.append(f"press {number} closed nothing, window {x} ({now_name(listed(), x)}) in front")
-                    wrong = gone - allowed | (set() if brought else gone & set(around.values()))
-                    if wrong:
-                        n["WRONG window closed"] += len(wrong)
-                        print(f"     WRONG {kind}, try {i}, {at}: closed {sorted(wrong)}, before {front(one['before'])} {front(two['before'])}, after {front(one['after'])} {front(two['after'])}, around {around}", flush=True)
-                        told.append(f"WRONG window closed: {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}")
-                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "told": told, "around": dict(around)})
-                    faults.append((f"{at}, " + ("" if kind == "twice" else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between: " + "; ".join(told) if told else None, None))
+                    when = f"{at}, " + ("" if kind == "twice" or kind.startswith("under") else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between"
+                    fault = f"{when}: closed {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}" if wrong else None
+                    if fault:
+                        print(f"     WRONG {kind}, try {i}: {fault}; around {around}", flush=True)
+                    other.append((fault, None))
+                    windows = listed()
+                    for number in (1, 2):
+                        x = next((x for k, x in nothing if k == number), None)
+                        idle[number].append((x and f"{when}: window {x} ({now_name(windows, x)}) was in front", None))
+                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "wrong": sorted(wrong), "nothing": nothing, "around": dict(around)})
                     if around.get("f") in gone or around.get("note") in gone:
                         raise RuntimeError("the note or the window kept on top is gone, so this kind ends here")
                     for name, ws in (("c", "3"), ("d", "4")):
@@ -701,7 +681,10 @@ class Lab:
                             around[name] = more(1, ws).pop()
                 counted[kind] = n
                 print(f"     {kind}: {n}", flush=True)
-                self.row(f"real browser, close {kind}", faults or [("no try worked", None)])
+                self.row(f"real browser, close {kind}: a window that was not in front closed", other or [("no try worked", None)])
+                for number, name in ((1, "first"), (2, "second")):
+                    self.row(f"real browser, close {kind}: the {name} press closed nothing", idle[number] or [("no try worked", None)])
+                (self.out / "browser.json").write_text(json.dumps({"counted": counted, "raw": raw}))  # Now, in case the run is ended
         finally:
             (self.out / "browser.json").write_text(json.dumps({"counted": counted, "raw": raw}))
             if process:

@@ -63,7 +63,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py && python3 -B lab/test_hosted.py
+      - run: python3 -B lab/test_analyse.py && python3 -B lab/test_gate.py && python3 -B lab/test_hosted.py && python3 -B lab/test_presses.py
       - id: plan
         env:
           BUILDS: ${{ inputs.builds }}
@@ -91,9 +91,24 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: app.zip
-          key: switch-lab-${{ matrix.build.sha }}-1
+          key: switch-lab-${{ matrix.build.sha }}-1${{ startsWith(matrix.build.name, 'v') && '-published' || '' }}
+      # A release is the app that people have, not one built again. Without such a ZIP (Apple silicon, from 3.0 on) it is built
+      - name: Published app
+        if: startsWith(matrix.build.name, 'v')
+        env:
+          TAG: ${{ matrix.build.name }}
+        run: |
+          [[ $TAG =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || exit 0
+          zip="WorkspaceMenu-${BASH_REMATCH[1]}-macOS15.4-arm64.zip" url="https://github.com/cliecy/WorkspaceMenu/releases/download/$TAG"
+          mkdir -p "$RUNNER_TEMP/published" && cd "$RUNNER_TEMP/published"
+          curl -fsSLO --retry 3 "$url/$zip" && curl -fsSLO --retry 3 "$url/$zip.sha256" || exit 0
+          shasum -a 256 -c "$zip.sha256"
+          ditto -x -k "$zip" .
+          codesign --verify --deep --strict WorkspaceMenu.app
+          ditto -c -k --keepParent WorkspaceMenu.app "$GITHUB_WORKSPACE/app.zip"
+          echo "PUBLISHED=true" >> "$GITHUB_ENV"
       - name: Build
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && env.PUBLISHED != 'true'
         run: |
           HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
           brew install swiftly

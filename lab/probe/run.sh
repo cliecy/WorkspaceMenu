@@ -1,6 +1,6 @@
 #!/bin/bash
-# Started by .github/workflows/switch-lab-probe.yml on a hosted Mac; with "all" everything, otherwise only what follows after an app hides or ends. What it asks changes; the older questions are in the history
-# of this file, run.py and run-endslide.py.
+# Started by .github/workflows/switch-lab-probe.yml on a hosted Mac, to ask macOS itself something, without WorkspaceMenu. With "all" everything,
+# otherwise only who is in front after an app hides, quits or ends. Older questions are in the history of this folder.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) work=/tmp/lab/probe
 mkdir -p $work

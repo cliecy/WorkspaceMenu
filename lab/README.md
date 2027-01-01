@@ -2,12 +2,12 @@
 
 Measures how switching workspaces really looks: the real app, real windows and a real window server, on GitHub's hosted Macs. It exists so that faults are found and compared between commits without anyone's own Mac.
 
-**Never run the lab on a Mac in use.** It replaces the installed window manager, writes the privacy databases and takes over the desktop. The scripts refuse to run outside a GitHub-hosted runner. Only `test_analyse.py`, `test_gate.py` and compiling are safe elsewhere.
+**Never run the lab on a Mac in use.** It replaces the installed window manager, writes the privacy databases and takes over the desktop. The scripts refuse to run outside a GitHub-hosted runner. Only the tests (`test_*.py`) and compiling are safe elsewhere.
 
 ## Start it
 
 - **By push:** write the commits or tags to compare into `run.json`, and push to a branch whose name starts with `claude/switch-lab`. `kinds` is optional and limits the run to some kinds of app; `blocks` goes through the builds several times in turn. A push that only changes `lab/local` or this file starts nothing.
-- **By hand:** Actions → Switch lab → Run workflow, once the workflow is on `main`. Commits that are only in a pull request work if their branch is in this repository.
+- **By hand:** Actions → Switch lab → Run workflow, once the workflow is on `main`. Commits that are only in a pull request work if their branch is in this repository. A release tag from `v3.0.0` on takes the published ZIP, everything else is built.
 
 Four builds with 20 arrivals took 2 h 20 min on macOS 26 and 27. One run at a time, at most 2 Mac jobs, so that pull request checks and releases always find a free machine. The table is in the job summary of `report`. The artifact `switch-lab-summary` has the same numbers as JSON; `measured-*` has every switch, every recorded change (`*.raw.json`) and a picture of the screen per scene.
 
@@ -66,7 +66,7 @@ Put `candidate`, `reference` and `bad` (builds known to be bad) into `run.json`,
 
 ## Limits
 
-One virtual display, 1024 × 768 at 1x and 60 Hz, on 3 shared virtual cores. Two displays, Retina, a real GPU and busy apps are not covered. Compare builds with each other; do not read the times as those of a real Mac. The test apps are AppKit windows with one colour. They repeat the behaviour that was observed in difficult apps, not the apps.
+One virtual display, 1024 × 768 at 1x and 60 Hz, on 3 shared virtual cores; only `features.py` adds a second and a third one. Retina, a real GPU, busy apps, a trackpad (no touches can be made there), sleep and unplugging are not covered. Compare builds with each other; do not read the times as those of a real Mac. The test apps are AppKit windows with one colour. They repeat the behaviour that was observed in difficult apps, not the apps.
 
 ## Another window manager
 
@@ -88,14 +88,26 @@ One virtual display, 1024 × 768 at 1x and 60 Hz, on 3 shared virtual cores. Two
 
 `run.json` chooses all of them, `plan.py` says what each key means. A push to `claude/switch-lab` that changes anything here except this file, `local/` and `probe/` starts a run. A push also starts the CI of the pull request, which needs a Mac; end that run if others wait.
 
-## Still to do (26 December 2026)
+## The cases of a wrong close
 
-Stopped before they ran. Put one line into `run.json` and push:
+`--parts browser dialogs chrome` of `features.py`. A try is two presses of the shortcut. For each press the window server says what was in front right before it and 30 ms later; `presses.py` judges by that, and its tests are in `test_presses.py`.
 
-1. The whole gate and all features on the release commit 3.0.0. The gate has not run through on any build after c3e444d (x24), and on macOS 27 not on that one either.
-   `{"builds": "c58a714a", "arrivals": 20, "candidate": "c58a714a", "gate": true, "gate_runners": ["xcode-27", "macos-26", "macos-15"], "gate_args": "--parts switch burst keys move daily life kill tab --tries 20", "measure": false, "features": true, "features_args": "--parts mouse close tab edge directions bystander clicks --tries 12", "starts": ""}`
-2. The repaired `close` (draft PR #140) against 3.0.0 and 2.1.3: Dock, double press, dialogs, Command-W and Tab. To compare: on 721a7519, of 400 presses each, 252 closed nothing after a click in the Dock (macOS 26 and 27), 88 and 103 after a double press; a window below the file dialog of a slow app was told to close in 5 and 8 of 99 tries.
-   `{"builds": "v2.1.3 5e3c8f35 8f6946b2", "arrivals": 20, "candidate": "8f6946b2", "reference": "v2.1.3 5e3c8f35", "bad": "", "gate": true, "gate_runners": ["xcode-27", "macos-26"], "gate_args": "--parts tab --styles slide --tries 50", "measure": false, "features": true, "features_runners": ["xcode-27", "macos-26"], "features_args": "--parts browser dialogs --kinds Dock twice --tries 50", "starts": ""}`
-3. 200 tries of `close` per kind on the state that has the repair. Command-Tab, the browser's own dialogs, a note and a window kept on top, and all of macOS 15 have never run with the new `close`, except 12 tries each with the old one.
-   `{"builds": "<commit>", "arrivals": 20, "candidate": "<commit>", "gate": false, "measure": false, "features": true, "features_runners": ["xcode-27", "macos-26", "macos-15"], "features_args": "--parts dialogs browser --tries 200", "starts": ""}`
-4. Command-H and a normal quit: who is in front then. `probe/front.py` has it; any change in `probe/` starts it.
+| Case | Where |
+|---|---|
+| two quick closes, 100 to 600 ms apart | `browser`, kind `twice`; real Chrome windows with three tabs |
+| a click in the Dock 30 to 600 ms before the close | `browser`, kind `Dock`: to an app in view, to one on a hidden workspace, and to Chrome |
+| Command-Tab 30 to 600 ms before the close | `browser`, kind `Cmd-Tab`, the same four ways |
+| a slow app with a file dialog in front | `dialogs`: Open, Save and a sheet, in an app that answers at once and in one that needs 100 ms |
+| real Chrome on another display | every kind of `browser` has one Chrome window in view on the other display and one on a hidden workspace; `chrome` has three around the steps after which a window was gone once |
+| more | `browser`, kinds `tab change`, `file dialog` (Chrome's own), `note` (a floating note and a window kept on top) |
+
+`--kinds twice Dock` takes only some kinds of `browser`. Three rows per kind: another window closed (must be 0), the first press closed nothing, the second press closed nothing. `browser.json` has every try with its time, `log/switches.log` what WorkspaceMenu did then.
+
+For a repair, next to the published app:
+`{"builds": "v3.0.0 <commit>", "arrivals": 20, "candidate": "<commit>", "reference": "v3.0.0", "gate": true, "gate_args": "--parts tab --styles slide --tries 50", "measure": false, "features": true, "features_args": "--parts browser dialogs chrome --tries 50", "starts": ""}`
+
+## Not run yet (1 January 2027)
+
+- **3.0.0 as published:** the whole gate and the cases of a wrong close are running on macOS 15, 26 and 27. No build after x24 (c3e444d) has gone through the whole gate so far, and macOS 27 not on that one either.
+- **The repaired `close`** (draft PR #140) has not been tried here at all.
+- The mouse, direction, shared-edge and tab parts of `features.py` last ran on 969e302, before 3.0.0; replacing the app and quitting during a close on aae183c, on macOS 15 and 26 only.
