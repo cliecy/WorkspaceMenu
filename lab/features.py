@@ -521,14 +521,16 @@ class Lab:
         self.displays("1280x800@right")
         c, a = self.app("c", "3"), self.app("a", "5")
         rows = []
-        for held in (0, 0.05):
+        for held, moved in ((0, False), (0.05, False), (0, True), (0.05, True)):  # Put there in one jump, or moved there at the end as by a hand
             for _ in range(min(self.tries, 8)):
                 self.cli("focus", "--window-id", c.ids[1])
                 self.cli("focus", "--window-id", a.ids[1])
                 time.sleep(1)
                 since = len(c.events)
-                self.hands.do("go 960 560")
-                time.sleep(0.2)  # macOS 26 loses a click right after the pointer was put somewhere
+                self.hands.do("go 940 560" if moved else "go 960 560")
+                if moved:
+                    self.hands.do("move 20 0 5 10")
+                time.sleep(0.2)
                 self.hands.do("down 0")
                 time.sleep(held)
                 self.hands.do("up 0")
@@ -537,7 +539,7 @@ class Lab:
                 at = self.focused()
                 fault = None if at == c.ids[1] else f"window {at} has the focus; the clicked app said {got}, its window is at {c.look()['frames']}, active {c.look()['active']}"
                 rows.append((fault, None))
-            self.row(f"a click alone on a window of the other display, held {held * 1000:.0f} ms", rows)
+            self.row(f"a click alone on a window of the other display, held {held * 1000:.0f} ms, the pointer {'moved' if moved else 'jumped'} there", rows)
             rows = []
         self.clear()
         self.away()
@@ -839,7 +841,6 @@ class Lab:
                 spared("a round that broke off", str(e))
                 end(*[x for x in self.apps if x not in others.values()])
         # A click on c, which is on the other display, while the window that was in front may still be closing; then no key, or one more
-        middle = "go 960 560"
         for wait in (0.03, 0.15, 0.4) if clicks else ():
             for gap in (None, 0.03, 0.1, 0.3, 1):
                 what = f"close, a click on a window of the other display {wait * 1000:.0f} ms later, " + ("no more keys" if gap is None else f"close again {gap * 1000:.0f} ms after it")
@@ -849,7 +850,8 @@ class Lab:
                         begin()
                         a = new("a", tabs=3, closing=300 if i % 2 else 0)
                         time.sleep(0.5)
-                        self.hands.do(middle)
+                        self.hands.do("go 940 560")
+                        self.hands.do("move 20 0 5 10")  # A jump alone moves nothing for macOS 26: clicks after it gave no focus
                         time.sleep(0.2)
                         at = stamp()
                         w()
