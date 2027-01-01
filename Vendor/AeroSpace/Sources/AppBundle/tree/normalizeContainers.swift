@@ -28,22 +28,18 @@ extension TilingContainer {
                 }
                 self.copyFrom(child)
             }
+            self.lifeStatus = .alive
             for child in children {
                 (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
             }
-            self.lifeStatus = .alive
         } else if let child = children.singleOrNil(), config.enableNormalizationFlattenContainers {
             child.unbindFromParent()
-            let mru = parent?.mostRecentChild
             let previousBinding = unbindFromParent() // Kill the current node
             child.bind(to: previousBinding.parent, adaptiveWeight: previousBinding.adaptiveWeight, index: previousBinding.index)
             (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
-            if mru != self {
-                mru?.markAsMostRecentChild()
-            } else {
-                child.markAsMostRecentChild()
-            }
         } else {
+            // WorkspaceMenu: the mark of an earlier pass must not refuse what flattening the children binds here
+            lifeStatus = .alive
             var inhabitedChildrenCount = 0
             for child in children {
                 (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()

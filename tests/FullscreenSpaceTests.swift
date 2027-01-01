@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor func testFullscreenSpaces() async throws {
-    let suite = "Spaces-\(UUID())"
+    let suite = testSuite("Spaces")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let config = ConfigService()
@@ -170,4 +170,36 @@ import AppKit
         case .onDemand: precondition(fake.applied.count == 2)
         }
     }
+}
+
+/// On an empty workspace no key does anything, above all not ⌘Q in our own menu. The window is never shown here.
+@MainActor func testEmptyDesktopWindow() {
+    let desktop = DesktopWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+    desktop.isReleasedWhenClosed = false
+    for (key, code) in [("q", 12), ("w", 13), ("h", 4), (",", 43)] as [(String, UInt16)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                     characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+        precondition(desktop.performKeyEquivalent(with: event))
+    }
+    precondition(desktop.canBecomeKey && desktop.canBecomeMain && !desktop.isVisible)
+    var count = 0
+    desktop.gotKeyboard = { count += 1 } // Also when AppKit picks it, because our settings have closed
+    desktop.becomeKey()
+    precondition(count == 1)
+    // The settings stay behind another app only if the invisible window is the main one before our app comes to the front
+    final class Noted: DesktopWindow {
+        var calls: [String] = []
+        override func makeMain() { calls.append("main") }
+        override func makeKey() { calls.append("key") }
+    }
+    let noted = Noted(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+    noted.takeKeys()
+    precondition(noted.calls == ["main", "key"])
+    // On a second desktop of Mission Control the window of the first one is no use (focus-8)
+    typealias Anchor = DesktopSpaceAnchor
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: false, isCovered: false) == .make)
+    precondition(Anchor.choose(isOnActiveSpace: [false, true], isReturning: false, isCovered: false) == .use(1))
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: true, isCovered: false) == .none)
+    precondition(Anchor.choose(isOnActiveSpace: [false], isReturning: false, isCovered: true) == .none)
+    precondition(!DesktopSpaceAnchor().hold(screen: 1) && !DesktopSpaceAnchor().hasKeyboard) // Nothing prepared yet
 }

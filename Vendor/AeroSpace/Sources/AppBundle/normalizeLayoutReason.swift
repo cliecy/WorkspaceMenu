@@ -1,59 +1,48 @@
 import Common
+import Darwin
 
-@MainActor func normalizeLayoutReason() async throws {
-    for workspace in Workspace.all {
-        let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(workspace: workspace, windows: windows)
-    }
-    try await _normalizeLayoutReason(workspace: globalFocus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
-    try await validateStillPopups()
-}
-
-@MainActor private func validateStillPopups() async throws {
-    for node in macosPopupWindowsContainer.children {
-        let popup = (node as! MacWindow)
-        let windowLevel = try await popup.getWindowLevel(.cancellable)
-        if try await popup.isWindowHeuristic(windowLevel, .cancellable) == .succ(true) {
-            if case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) {
-                await runOnWindowDetected(ifConventional: popup)
-            }
-        }
-    }
-}
-
-@MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
+/// WorkspaceMenu: only these windows. Nothing is new about the others. Popups are `RefreshOwner`'s. Returns the apps that didn't
+/// say enough about one.
+@MainActor func normalizeLayoutReason(of windows: [Window]) async throws -> Set<pid_t> {
+    let windows = LeftPlaces.inOrder(windows.filter { !($0.parent is MacosPopupWindowsContainer) })
     let cm = CancellationMode.cancellable
+    var unread: Set<pid_t> = []
     let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
-    for (window, state) in zip(windows, states) {
-        let isMacosFullscreen = state == .nativeFullscreen
-        let isMacosMinimized = state == .nativeMinimized
-        let isAppHidden = window.macAppUnsafe.nsApp.isHidden
-        // WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on
-        // (workspaceMenu/CloseHides.swift).
-        let keptHiddenByClose = CloseHides.shared.keepsHidden(pid: window.app.pid, isHidden: isAppHidden)
-        let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized && isAppHidden &&
-            (!config.automaticallyUnhideMacosHiddenApps || keptHiddenByClose)
+    for (window, state) in zip(windows, states) where window.isBound && window.lifeStatus != .dead {
+        if state == nil { unread.insert(window.app.pid) }
+        // A minimized window has none. Taken only now, because an empty one can go while the apps answer
+        let workspace = window.nodeWorkspace ?? globalFocus.workspace
+        // If its app doesn't say, it is as before. On a locked screen no app does
+        let isMacosFullscreen = state.map { $0 == .nativeFullscreen } ?? window.inNativeSpace
+        let isMacosMinimized = state.map { $0 == .nativeMinimized } ?? (window.parent is MacosMinimizedWindowsContainer)
         switch window.layoutReason {
             case .standard:
-                guard let parent = window.windowParentCases else { continue }
                 switch true {
                     case isMacosFullscreen:
                         window.enterNativeSpace(on: workspace)
                     case isMacosMinimized:
-                        window.layoutReason = .macos(prevParentKind: parent.kind)
-                        window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
-                    case isMacosWindowOfHiddenApp:
-                        window.layoutReason = .macos(prevParentKind: parent.kind)
-                        window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+                        LeftPlaces.leave(window, from: workspace, to: macosMinimizedWindowsContainer)
+                    // The app has made it so small. One in a stack of others can get that small from us, but then we asked for it
+                    case SwitchDriver.shared.hasShrunk(window):
+                        window.bind(to: macosPopupWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
                     default: break
                 }
             case .macos(let prevParentKind):
                 if isMacosFullscreen && !window.inNativeSpace {
                     window.enterNativeSpace(on: workspace)
-                } else if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
+                } else if !isMacosFullscreen && !isMacosMinimized && !window.isOfHiddenApp {
                     try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: workspace, .cancellable)
                 }
         }
+    }
+    return unread
+}
+
+extension Window {
+    /// WorkspaceMenu: an app that hid itself on `close` stays hidden even with automatic unhide on (workspaceMenu/CloseHides.swift).
+    @MainActor var isOfHiddenApp: Bool {
+        let isKept = CloseHides.shared.keepsHidden(pid: app.pid, isHidden: app.isHidden)
+        return app.isHidden && (!config.automaticallyUnhideMacosHiddenApps || isKept)
     }
 }
 
@@ -63,19 +52,18 @@ import Common
     workspace: Workspace,
     _ cm: CancellationMode,
 ) async throws {
-    window.layoutReason = .standard
-    var relayoutResult: ResOrTimeout<Void> = .succ(())
-    switch prevParentKind {
-        case .floatingWindowsContainer:
-            window.bindAsFloatingWindow(to: workspace)
-        case .tilingContainer:
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
-        case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
-        case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
-            relayoutResult = try await window.relayoutWindow(on: workspace, cm)
-    }
-    if case .timeout = relayoutResult {
-        window.layoutReason = .macos(prevParentKind: prevParentKind)
+    try await LeftPlaces.comeBack(window, to: workspace) { // WorkspaceMenu
+        var relayoutResult: ResOrTimeout<Void> = .succ(())
+        switch prevParentKind {
+            case .floatingWindowsContainer:
+                window.bindAsFloatingWindow(to: workspace)
+            case .tilingContainer:
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
+            case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+            case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
+                relayoutResult = try await window.relayoutWindow(on: workspace, cm)
+        }
+        return if case .succ = relayoutResult { true } else { false } // Not if a command cut it short
     }
 }

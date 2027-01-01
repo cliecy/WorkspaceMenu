@@ -102,14 +102,14 @@ struct WindowModeGapTest {
 
         // Control: the same tree in an automatic workspace is laid out, so a zero count below means "skipped".
         setModes([:])
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         assertTrue(w1.frames.count > 0)
         assertTrue(w2.frames.count > 0)
         w1.frames.removeAll()
         w2.frames.removeAll()
 
         setModes([ws.name: .native])
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         assertEquals(w1.frames.count, 0)
         assertEquals(w2.frames.count, 0)
     }

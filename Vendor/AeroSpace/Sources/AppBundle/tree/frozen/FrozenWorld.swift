@@ -1,8 +1,8 @@
 import Common
 
 struct FrozenWorld {
-    let monitors: [FrozenMonitor]
-    let windowIds: Set<OpaqueWindowId>
+    let workspaces: [FrozenWorkspace]
+    var windowIds: Set<OpaqueWindowId>
 }
 
 func collectAllWindowIdsRecursive(_ node: TreeNode) -> [OpaqueWindowId] {

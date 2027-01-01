@@ -19,6 +19,7 @@ final class SystemStageManager: StageManagerSwitch {
     }
 
     func set(_ on: Bool) {
+        if RealMac.isLeftAlone { return }
         CFPreferencesSetAppValue(key, on as CFBoolean, domain)
         CFPreferencesAppSynchronize(domain)
     }

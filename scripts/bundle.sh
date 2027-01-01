@@ -4,18 +4,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 input=${1:?Expected a directory of linked executables}
 swift=${2:-$(command -v swift)}
+source_version=$(plutil -extract CFBundleShortVersionString raw WorkspaceMenu/Info.plist)
+version=${3:-$source_version}
 stage=$(mktemp -d "$PWD/build/bundle.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/WorkspaceMenu.app"
 contents="$app/Contents"
 res="$contents/Resources"
-mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res/AeroSpace"
-cp WorkspaceMenu/Info.plist "$contents/"
+mkdir -p "$contents"/{MacOS,Helpers,Frameworks} "$res"/{AeroSpace,Defi}
+# Only a test version differs from Info.plist, and only in this line. scripts/sign-package.sh checks that.
+sed "s|<string>$source_version</string>|<string>$version</string>|" WorkspaceMenu/Info.plist > "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
+[[ $(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist") == "$version" ]]
 cp LICENSE "$res/"
 cp WorkspaceMenu/default-config.toml "$res/"
 cp Vendor/AeroSpace/{LICENSE.txt,UPSTREAM.md} "$res/AeroSpace/"
 cp -R Vendor/AeroSpace/legal "$res/AeroSpace/"
+cp Vendor/Defi/{LICENSE,UPSTREAM.md} "$res/Defi/"
 xcrun swift -module-cache-path "$PWD/build/modules" scripts/Icon.swift \
     assets/WorkspaceMenu.png "$res/WorkspaceMenu.icns"
 # Sign with the local identity from scripts/local-signing.sh when it exists, so privacy permissions

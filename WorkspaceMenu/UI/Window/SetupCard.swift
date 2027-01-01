@@ -103,10 +103,12 @@ struct SetupCard: View {
                 step(.accessibility, done: progress.accessibility, title: tr("Allow \(L.permission)", "允许\(L.permission)"),
                      caption: model.integrated ? nil : tr("Not needed with the separate AeroSpace app", "使用独立 AeroSpace 应用时不需要")) {
                     if model.integrated && !model.axTrusted {
-                        Text(tr("Add WorkspaceMenu in System Settings to switch workspaces.",
-                                "在系统设置里添加 WorkspaceMenu，就能切换工作区。"))
+                        Text(model.accessProblem == .notAllowed
+                             ? tr("Add WorkspaceMenu in System Settings to switch workspaces.",
+                                  "在系统设置里添加 WorkspaceMenu，就能切换工作区。")
+                             : L.accessSentence(model.accessProblem))
                             .dsCaption().fixedSize(horizontal: false, vertical: true)
-                        DSButton(L.openAccessibilitySettings, kind: .primary) { model.perform(.openAccessibilitySettings) }
+                        DSButton(model.accessFix.title, kind: .primary) { model.perform(model.accessFix.action) }
                     }
                 }
                 step(.switching, done: progress.triedSwitching,
@@ -142,6 +144,11 @@ struct SetupCard: View {
                         Text(tr("You can try switching when a second workspace is available.",
                                 "有第二个工作区后，就可以练习切换。")).dsCaption()
                     }
+                }
+                if model.wallpaperClick.isOn {
+                    DSToggleRow(title: L.wallpaperClick, caption: L.wallpaperClickCaption,
+                                isOn: Binding(get: { model.wallpaperClick.isOn }, set: model.setWallpaperClick))
+                        .frame(maxWidth: 420)
                 }
                 DSDivider()
                 if !progress.complete {

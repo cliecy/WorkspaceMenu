@@ -94,7 +94,7 @@ struct InspectorView: View {
             DSButton(L.go, kind: .primary, shortcut: "↩") { model.perform(.select(workspace)) }
                 .help(L.goToWorkspace(workspace))
             DSIconButton(symbol: "xmark", help: tr("Close inspector", "关闭检查器")) {
-                withDSAnimation(DS.Motion.reveal) { model.selection = nil }
+                withDSAnimation(DS.Motion.reveal) { model.inspectorVisible = false }
             }
         }
         .padding(.horizontal, DS.Space.l)

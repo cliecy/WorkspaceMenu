@@ -4,6 +4,7 @@ import ServiceManagement
 
 @MainActor
 func syncStartAtLogin() {
+    if isUnitTest { return } // WorkspaceMenu
     let service = SMAppService.mainApp
     switch true {
         case !config.startAtLogin: _ = try? service.unregister()

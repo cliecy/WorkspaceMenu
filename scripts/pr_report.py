@@ -3,7 +3,8 @@
 
   pr_report.py GATE_JSON [--owner-approved] --body OUT.md
 
-Prints the verdict (ready, changes, owner or blocked) and writes the comment body.
+Prints the verdict (ready, next, changes, owner or blocked) and writes the comment body. "next" is "ready" for a
+pull request into the 3.0 line, with its own label, so nothing that looks for ready-to-merge picks it up.
 The owner-approved label turns "owner" into "ready". It never overrides "changes" or "blocked".
 """
 import argparse
@@ -13,6 +14,8 @@ import sys
 MARKER = "<!-- workspacemenu-merge-checks -->"
 TITLES = {
     "ready": "✅ The merge checks pass. Claude reviews the code on its next scheduled run.",
+    "next": "✅ The merge checks pass. The integrator merges this into the 3.0 line with a real merge commit, "
+            "never a squash. The hourly maintainer leaves it alone.",
     "changes": "✏️ A few changes are needed before this can be merged.",
     "owner": "🙋 The owner needs to decide on this PR.",
     "blocked": "⛔ This PR touches files that external PRs must not change.",
@@ -20,14 +23,15 @@ TITLES = {
 
 
 def final_verdict(gate, owner_approved=False):
-    if gate["verdict"] == "owner" and owner_approved:
-        return "ready"
-    return gate["verdict"]
+    final = gate["verdict"]
+    if final == "owner" and owner_approved:
+        final = "ready"
+    return "next" if final == "ready" and gate.get("line") == "next" else final
 
 
 def body(final, reasons, owner_approved=False):
     lines = [MARKER, "## Merge checks (AGENTS.md)", "", TITLES[final], ""]
-    if owner_approved and final == "ready" and reasons:
+    if owner_approved and final in ("ready", "next") and reasons:
         lines += ["The owner accepted the points below with the `owner-approved` label.", ""]
     lines += [f"- {r}" for r in reasons]
     if reasons:

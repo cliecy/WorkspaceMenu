@@ -36,7 +36,7 @@ private let debounceDelay: Duration = .milliseconds(200)
         debounceTask = Task.startUnstructured {
             try await Task.sleep(for: debounceDelay)
             if let token: RunSessionGuard = .isServerEnabled {
-                try await runLightSession(.configAutoReload, token) {
+                try await runCommandSession(.configAutoReload, token) {
                     _ = await reloadConfig_nonCancellable()
                 }
             }

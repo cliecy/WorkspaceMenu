@@ -21,7 +21,7 @@ private func followWindows() -> [LayoutWindow] {
 @MainActor
 private func withFollowController(_ stored: String? = nil,
                                   _ body: (WindowModeController, FakeEngine, UserDefaults) async -> Void) async {
-    let suite = "WorkspaceMenu.follow.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.follow")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     if let stored { defaults.set(Data(stored.utf8), forKey: WindowModeSettings.key) }

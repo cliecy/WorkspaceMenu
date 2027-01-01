@@ -40,6 +40,7 @@ public func bugPrompt(_ __message: String = "", isDie: Bool = false, fileId: MyF
         die: \(isDie)
         Monitor count: \(NSScreen.screens.count)
         Displays have separate spaces: \(NSScreen.screensHaveSeparateSpaces)
+        experimentalNativeTabs: \(experimentalNativeTabs)
 
         Stacktrace:
         \(getStringStacktrace())
@@ -163,6 +164,7 @@ extension Bool {
 
 extension URL {
     public func open(with url: URL) {
+        if isUnitTest { return } // WorkspaceMenu
         NSWorkspace.shared.open([self], withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }

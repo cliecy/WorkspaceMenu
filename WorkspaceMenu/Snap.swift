@@ -344,7 +344,7 @@ enum SnapMath {
         )
     }
 
-    private static func approximatelySame(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func approximatelySame(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 12 && abs(a.minY - b.minY) <= 12
             && abs(a.width - b.width) <= 24 && abs(a.height - b.height) <= 24
     }

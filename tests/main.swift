@@ -142,7 +142,7 @@ private func testCycle(_ spaces: [Workspace]) {
 // The Strip as the app builds it from parsed workspaces: one group per display, short names and the chosen icon count.
 @MainActor
 private func testStrip(_ spaces: [Workspace]) {
-    let suite = "MainTests.strip.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.strip")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
@@ -256,7 +256,7 @@ private func testAppModel(_ spaces: [Workspace]) {
         check(EngineMode.resolve(preference: preference, externalRunning: false) == preference,
               "Honor a saved choice on the next launch")
     }
-    let suite = "MainTests.model.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.model")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: FeedbackCenter(), defaults: defaults)
@@ -294,7 +294,7 @@ private func testModelEdits() async throws {
     defer { try? files.removeItem(at: home) }
     let template = home.appendingPathComponent("default-config.toml")
     try Data("# defaults\n".utf8).write(to: template)
-    let suite = "MainTests.edits.\(UUID().uuidString)"
+    let suite = testSuite("MainTests.edits")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -459,7 +459,7 @@ private func testMouseSideButtons() {
           "Custom bindings keep the ⌘ and paused pass-through")
     // A button left on Normal click inside Custom, and the middle button in every preset, keep their click.
     let sideOnly = MouseButtonBindings(back: .shortcut("panel"), forward: .nextWorkspace)
-    check(sideOnly.mode == .custom && sideOnly.middle == .passThrough
+    check(sideOnly.mode == .custom && sideOnly[.middle] == .passThrough
           && MouseSideButtons.action(buttonNumber: 2, bindings: sideOnly, modifiers: [], enabled: true) == nil
           && MouseSideButtons.action(buttonNumber: 3, bindings: sideOnly, modifiers: [], enabled: true) == .shortcut("panel"),
           "A button on Normal click passes through while the others act")
@@ -478,8 +478,8 @@ private func testMouseSideButtons() {
           "Unknown or missing buttons keep their normal click")
     check(MouseButtonAction(rawValue: "key:next") == .shortcut("next") && MouseButtonAction(rawValue: "next") == .nextWorkspace
           && MouseButtonAction(rawValue: "key:") == nil, "Workspace steps and shortcut keys stay distinct")
-    check(MouseButtonAction.choices(integrated: false).count == 6
-          && MouseButtonAction.choices(integrated: true).contains(.shortcut(ModeAction.undoLayout.key)),
+    check(!MouseButtonAction.shortcut(ModeAction.undoLayout.key).isAvailable(integrated: false)
+          && MouseButtonAction.shortcut(ModeAction.undoLayout.key).isAvailable(integrated: true),
           "Window behaviour actions need built-in tiling")
     check((try? JSONDecoder().decode(MouseButtonBindings.self, from: Data(#"{"middle":"key:bogus","back":"key:panel"}"#.utf8)))
           == MouseButtonBindings(back: .shortcut("panel")),
@@ -492,7 +492,8 @@ private func testMouseSideButtons() {
 }
 
 do {
-    if CommandLine.arguments.count > 1 {
+    // `-AppleLanguages (en)` chooses the language of the interface, see scripts/test.sh
+    if CommandLine.arguments.count > 1, CommandLine.arguments[1] != "-AppleLanguages" {
         try mockCLI(Array(CommandLine.arguments.dropFirst()))
     } else {
         // The unified window mode is on by default. Most tests cover the three behaviours, which stay available
@@ -508,9 +509,11 @@ do {
             testStrip(spaces)
             testAppModel(spaces)
             testPanelCapturesOnlyWhileOpen()
+            testEmptyDesktopWindow()
         }
         testEvents()
         testMouseSideButtons()
+        MainActor.assumeIsolated { testMouseShortcuts() }
         testArrangement()
         try testConfigEditor()
         print("PASS: CLI, workspace parsing, monitor cycling, the Strip, the app model, subscription events, built-in mouse buttons, monitor arrangement and config editing")
@@ -542,6 +545,7 @@ do {
                 try await testReviewFixes()
                 try await testUsabilityFixes()
                 try await testConfigReadOffMain()
+                try await testKeyMapping()
             } catch {
                 fail("Unexpected test error: \(error)")
             }
@@ -551,8 +555,14 @@ do {
             testSettingsPages()
             testHoldShortcuts()
             testCommandNames()
+            await testMouseGestures()
+            testTrackpadSwipes()
+            testTrackpadChance()
+            await testTrackpadGestures()
+            testTrackpadSettings()
             testMainWindow()
             await testSnapAndFixes()
+            await testMoveBetweenSlots()
             await testWindowPlaces()
             print("PASS: window modes, layout math, custom layouts, shortcuts, hotkeys, Stage Manager, edge cases, undo, pinning, drag-snap and the UI 2.0 surfaces")
             exit(0)

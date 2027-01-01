@@ -75,7 +75,11 @@ struct Main {
             case .customError(let msg):
                 exit(failExitCode, err: msg)
             case .nwError(let e):
-                exit(failExitCode, err: "Can't connect to AeroSpace server. Is AeroSpace.app running?\n\(e.localizedDescription)")
+                // WorkspaceMenu: it takes commands only once macOS lets it move windows
+                let hint = socketPath == workspaceMenuSocketPath
+                    ? "Can't connect to WorkspaceMenu. Is it running, and does macOS let it move windows?"
+                    : "Can't connect to AeroSpace server. Is AeroSpace.app running?"
+                exit(failExitCode, err: "\(hint)\n\(e.localizedDescription)")
         }
 
         var stdin = ""

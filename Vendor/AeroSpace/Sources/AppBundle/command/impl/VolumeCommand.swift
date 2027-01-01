@@ -7,6 +7,7 @@ struct VolumeCommand: Command {
     /*conforms*/ let shouldResetClosedWindowsCache = false
 
     func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
+        if isUnitTest { return .succ } // WorkspaceMenu: a test leaves the sound of this Mac alone
         switch args.action.val {
             case .up:
                 Sound.output.increaseVolume(by: 0.0625, autoMuteUnmute: true)

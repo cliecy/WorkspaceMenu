@@ -8,6 +8,7 @@ public struct SwapCmdArgs: CmdArgs {
             "--swap-focus": trueBoolFlag(\.swapFocus),
             "--wrap-around": trueBoolFlag(\.wrapAround),
             "--window-id": windowIdSubArgParser(),
+            "--boundaries": ArgParser(\.boundaries, parseMoveBoundaries), // WorkspaceMenu
         ],
         posArgs: [newMandatoryPosArgParser(\.target, parseCardinalOrDfsDirection, placeholder: CardinalOrDfsDirection.unionLiteral)],
     )
@@ -15,6 +16,8 @@ public struct SwapCmdArgs: CmdArgs {
     public var target: Lateinit<CardinalOrDfsDirection> = .uninitialized
     public var swapFocus: Bool = false
     public var wrapAround: Bool = false
+    /// WorkspaceMenu: as for `move`. With `--wrap-around`, it wraps around where there is no further display.
+    public var boundaries: MoveCmdArgs.Boundaries = .workspace
 }
 
 func parseSwapCmdArgs(_ args: StrArrSlice) -> ParsedCmd<SwapCmdArgs> {

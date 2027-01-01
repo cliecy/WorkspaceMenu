@@ -797,6 +797,8 @@ struct WorkspaceConfig: Equatable {
     var outerGap: Int? = 0
     /// [[on-window-detected]] rules in file order.
     var rules: [WindowRule] = []
+    /// Which key each name in a binding stands for: `[key-mapping]`.
+    var keys = KeyNotation()
     /// Main-mode key bindings, such as alt-1 → ["workspace 1"]. Values that are not strings are left out.
     var bindings: [String: [String]] = [:]
     /// The bindings of the other key modes, such as service → esc → ["reload-config", "mode main"]. Read only.
@@ -827,19 +829,28 @@ struct WorkspaceConfig: Equatable {
         innerGap = uniform(Self.innerKeys)
         outerGap = uniform(Self.outerKeys)
         rules = WindowRule.parse(document)
+        keys = KeyNotation(document)
         for (key, value) in document.children(of: Self.bindingTable) {
             if let commands = value.commands { bindings[key] = commands }
         }
         for entry in document.entries where !entry.inArrayTable && entry.path.count == 4 {
             let path = entry.path
             guard path[0] == "mode", path[2] == "binding", let commands = entry.value.commands else { continue }
-            if commands.contains(where: CommandName.isCustom), let note = document.note(for: entry) {
+            if commands.contains(where: CommandName.isCustom), let note = document.note(for: entry, keys: keys) {
                 notes[path[1], default: [:]][path[3]] = note
             }
             guard path[1] != "main" else { continue }
             otherModes[path[1], default: [:]][path[3]] = commands
         }
     }
+
+    /// The keys of the main mode as the engine binds them. They change with the bindings and with `[key-mapping]`.
+    struct BoundKeys: Equatable {
+        let bindings: [String: [String]]
+        let keys: KeyNotation
+    }
+
+    var boundKeys: BoundKeys { BoundKeys(bindings: bindings, keys: keys) }
 
     /// Applies only what differs between two snapshots, leaving everything else in the file alone.
     static func apply(from old: WorkspaceConfig, to new: WorkspaceConfig, in document: inout TOMLDocument) throws {
@@ -1300,8 +1311,72 @@ extension WorkspaceConfig {
 
 // MARK: - AeroSpace key notation
 
+/// Which physical key a name in a binding stands for. `[key-mapping]` in the config changes it: a preset for Dvorak or
+/// Colemak, and names of the user's own. It follows the engine's `KeyMapping`, so what the app shows and compares is what
+/// the engine binds.
+struct KeyNotation: Equatable, Sendable {
+    /// Name to virtual key code.
+    private(set) var codes = Shortcut.aerospaceKeys
+
+    init() {}
+
+    init(_ document: TOMLDocument) {
+        let table = "key-mapping"
+        self.init(preset: document.value([table, "preset"])?.string,
+                  custom: document.children(of: [table, "key-notation-to-key-code"]).reduce(into: [:]) { $0[$1.key] = $1.value.string })
+    }
+
+    /// What the engine refuses (an unknown preset or key) changes nothing here.
+    init(preset: String?, custom: [String: String] = [:]) {
+        let standard = Shortcut.aerospaceKeys
+        for (name, place) in Self.presets[preset ?? ""] ?? [:] { codes[name] = standard[place] }
+        for (name, key) in custom {
+            if let code = standard[key] { codes[name] = code }
+        }
+    }
+
+    func code(_ name: String) -> Int? {
+        codes[name] ?? codes.first { $0.key.lowercased() == name.lowercased() }?.value
+    }
+
+    /// The name of a key, the usual one before the user's own.
+    func name(_ code: Int) -> String? {
+        let names = codes.filter { $0.value == code }.map(\.key)
+        return names.filter { Shortcut.aerospaceKeys[$0] != nil }.min() ?? names.min()
+    }
+
+    /// The names of a layout's keys, row by row, and the QWERTY names of the same places.
+    private static let presets: [String: [String: String]] = {
+        let places = """
+        minus equal q w e r t y u i o p leftSquareBracket rightSquareBracket backslash
+        a s d f g h j k l semicolon quote z x c v b n m comma period slash
+        """
+        let layouts = [
+            "dvorak": """
+            leftSquareBracket rightSquareBracket quote comma period p y f g c r l slash equal backslash
+            a o e u i d h t n s minus semicolon q j k x b m w v z
+            """,
+            "colemak": """
+            minus equal q w f p g j l u y semicolon leftSquareBracket rightSquareBracket backslash
+            a r s t d h n e i o quote z x c v b k m comma period slash
+            """,
+        ]
+        func names(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
+        return layouts.mapValues { Dictionary(uniqueKeysWithValues: zip(names($0), names(places))) }
+    }()
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var inUse = KeyNotation()
+
+    /// The one of the config in use. `ConfigService` sets it before anyone hears of a new config; any thread may read it.
+    static var current: KeyNotation {
+        get { lock.withLock { inUse } }
+        set { lock.withLock { inUse = newValue } }
+    }
+}
+
 extension Shortcut {
-    /// Key names as AeroSpace writes them in bindings, mapped to ANSI virtual key codes.
+    /// Key names as AeroSpace writes them in bindings, mapped to ANSI virtual key codes, without `[key-mapping]`.
     static let aerospaceKeys: [String: Int] = {
         var keys: [String: Int] = [
             "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
@@ -1342,7 +1417,9 @@ extension Shortcut {
     }
 
     /// Parses AeroSpace binding notation such as "alt-shift-1" or "cmd-ctrl-leftSquareBracket".
-    init?(aerospace notation: String) {
+    init?(aerospace notation: String) { self.init(aerospace: notation, keys: .current) }
+
+    init?(aerospace notation: String, keys: KeyNotation) {
         let parts = notation.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
         guard let key = parts.last, !key.isEmpty else { return nil }
         var flags: NSEvent.ModifierFlags = []
@@ -1350,15 +1427,13 @@ extension Shortcut {
             guard let flag = Self.aerospaceModifiers[part] else { return nil }
             flags.insert(flag)
         }
-        guard let code = Self.aerospaceKeys[key] ?? Self.aerospaceKeys.first(where: { $0.key.lowercased() == key.lowercased() })?.value
-        else { return nil }
+        guard let code = keys.code(key) else { return nil }
         self.init(keyCode: UInt32(code), modifiers: flags)
     }
 
     /// The binding notation AeroSpace understands, in its own modifier order, such as "alt-shift-1".
     var aerospace: String? {
-        let names = Self.aerospaceKeys.filter { $0.value == Int(keyCode) }.map(\.key)
-        guard let key = names.min() else { return nil }
+        guard let key = KeyNotation.current.name(Int(keyCode)) else { return nil }
         var parts: [String] = []
         if flags.contains(.option) { parts.append("alt") }
         if flags.contains(.control) { parts.append("ctrl") }

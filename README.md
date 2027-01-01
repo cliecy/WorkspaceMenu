@@ -3,14 +3,14 @@
 <p align="center">
   <a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/try-en.png" height="60" alt="Play with it live"></a>
   &nbsp;
-  <a href="https://github.com/cliecy/WorkspaceMenu/releases/latest"><img src="docs/images/get-en.png" height="60" alt="Download for Mac"></a>
+  <a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v3"><img src="docs/images/get-en.png" height="60" alt="Download for Mac"></a>
 </p>
 
-<p align="center">Free and open source. macOS 14 or later, Apple silicon and Intel. <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">Free and open source. macOS 15.4 or later, Apple silicon. For an older macOS or an Intel Mac, <a href="https://github.com/cliecy/WorkspaceMenu/releases?q=v2">version 2</a> is the last version. <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/look-en.png" width="100%" alt="Look up. It’s all there. The menu bar shows every workspace and its apps."></a></p>
 
-<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/shapes-en.gif" width="100%" alt="Pick a shape. It holds. Five layouts re-form as windows open and close."></a></p>
+<p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/shapes-en.gif" width="100%" alt="Pick a shape. It holds. Six layouts re-form as windows open and close."></a></p>
 
 <p align="center"><a href="https://cliecy.github.io/WorkspaceMenu/"><img src="docs/images/unplug-en.gif" width="100%" alt="Unplug. Keep working. A display is unplugged and its workspaces move to the laptop, then back."></a></p>
 
@@ -22,7 +22,7 @@
 brew install --cask cliecy/tap/workspacemenu
 ```
 
-Or [download the ZIP](https://github.com/cliecy/WorkspaceMenu/releases/latest). The app isn’t notarized by Apple, so macOS stops the first launch. [Here’s how to let it through.](docs/install.md#first-launch)
+Or [download the ZIP](https://github.com/cliecy/WorkspaceMenu/releases?q=v3). The app isn’t notarized by Apple, so macOS stops the first launch. [Here’s how to let it through.](docs/install.md#first-launch)
 
 [Getting started](docs/getting-started.md) · [Manual](docs/manual.md) · [Layouts](docs/window-modes.md) · [Install and remove](docs/install.md) · [What’s new](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 

@@ -47,3 +47,21 @@ final class ScreenLockWatcher: NSObject {
     @objc private func locked() { changed(true) }
     @objc private func unlocked() { changed(false) }
 }
+
+/// Reports that the user logs out, restarts the Mac or shuts it down, before any app quits, and that it was cancelled.
+@MainActor
+final class LogoutWatcher: NSObject {
+    private let changed: (_ goesOn: Bool) -> Void
+
+    init(changed: @escaping (_ goesOn: Bool) -> Void) {
+        self.changed = changed
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(began), name: NSWorkspace.willPowerOffNotification, object: nil)
+        // Not documented
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(cancelled), name: .init("com.apple.logoutCancelled"),
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func began() { changed(true) }
+    @objc private func cancelled() { changed(false) }
+}

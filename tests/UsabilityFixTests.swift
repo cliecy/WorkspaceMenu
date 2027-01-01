@@ -53,7 +53,7 @@ private func testUnpluggedAttribution(english: Bool) async throws {
         5 = ['main']
 
         """.utf8).write(to: folder.appendingPathComponent("aerospace.toml"))
-    let suite = "UsabilityFixTests.\(UUID().uuidString)"
+    let suite = testSuite("UsabilityFixTests")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let config = ConfigService()

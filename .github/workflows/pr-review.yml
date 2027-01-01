@@ -2,7 +2,8 @@ name: PR checks
 
 # Checks every pull request against the parts of AGENTS.md that can be read from file names
 # and CHANGELOG lines (scripts/pr_gate.py), then sets one label and one comment. The "Merge checks"
-# job fails unless the result is ready-to-merge, so branch protection can require it.
+# job fails unless the result is ready-to-merge, so branch protection can require it. Pull requests into
+# the 3.0 line (next) have a few rules of their own and get ready-for-next instead.
 # The code review itself is done by the owner's scheduled Claude Code task, not here.
 #
 # Uses pull_request: GitHub blocks pull_request_target on public repositories by default. The
@@ -12,7 +13,8 @@ name: PR checks
 on:
   pull_request:
     # labeled/unlabeled: adding or removing no-changelog or owner-approved re-runs the checks.
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    # edited: the rules depend on the base branch, so changing it re-runs them.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
 
 permissions: {}
 
@@ -36,6 +38,7 @@ jobs:
       AUTHOR: ${{ github.event.pull_request.user.login }}
       HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      OLD_BASE: ${{ github.event.changes.base.ref.from }}
       ACTION: ${{ github.event.action }}
       ATTEMPT: ${{ github.run_attempt }}
     steps:
@@ -48,11 +51,13 @@ jobs:
       - name: Check the merge bar, label and comment
         run: |
           set -euo pipefail
-          if [ "$ACTION" = synchronize ] && [ "$ATTEMPT" = 1 ]; then
-            # New commits need a new owner decision. A re-run keeps the label the owner added.
+          if { [ "$ACTION" = synchronize ] || [ -n "$OLD_BASE" ]; } && [ "$ATTEMPT" = 1 ]; then
+            # New commits or another base branch need a new owner decision. A re-run keeps the label the owner added.
             gh api -X DELETE "repos/$REPO/issues/$PR/labels/owner-approved" >/dev/null 2>&1 || true
           fi
           gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/files.json"
+          # pr_gate.py reads the branch names from the environment: a pull request runs its base branch's copy of
+          # this file, which can be older than the scripts from main, so new flags would break it.
           flags=()
           if [ "$HEAD_REPO" = "$REPO" ] && [[ $HEAD_REF =~ ^claude/release-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             flags+=(--release-pr)
@@ -74,8 +79,8 @@ jobs:
           echo "Verdict: $final"
 
           {
-            declare -A label=([ready]=ready-to-merge [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
-            declare -A color=([ready]=0e8a16 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
+            declare -A label=([ready]=ready-to-merge [next]=ready-for-next [changes]=needs-changes [owner]=needs-owner [blocked]=blocked)
+            declare -A color=([ready]=0e8a16 [next]=c2e0c6 [changes]=fbca04 [owner]=1d76db [blocked]=b60205)
             for v in "${!label[@]}"; do
               gh label create "${label[$v]}" --repo "$REPO" --color "${color[$v]}" --force >/dev/null
               if [ "$v" != "$final" ]; then
@@ -97,4 +102,4 @@ jobs:
               gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
             fi
           } || echo "::warning::Could not set the label or comment (fork PRs get a read-only token)."
-          [ "$final" = ready ]
+          [ "$final" = ready ] || [ "$final" = next ]

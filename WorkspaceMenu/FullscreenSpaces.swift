@@ -61,17 +61,37 @@ struct WindowKey: Hashable {
     }
 }
 
-private final class DesktopWindow: NSWindow {
+class DesktopWindow: NSWindow {
+    var gotKeyboard: () -> Void = {}
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    /// When our app comes to the front, AppKit brings its main window along. That would be the settings if they were used before, and they
+    /// would come out from behind another app. So this one is the main window by then.
+    func takeKeys() {
+        makeMain()
+        makeKey()
+    }
+    override func becomeKey() {
+        super.becomeKey()
+        gotKeyboard()
+    }
+    /// On an empty workspace the keyboard belongs to no window. ⌘Q, ⌘W and ⌘H would otherwise reach our own menu.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
+    override func keyDown(with event: NSEvent) {} // No beep
 }
 
 /// An anchor belongs to a desktop before the slide starts. Creating one during
 /// the slide could attach it to the very Space we are trying to leave.
 @MainActor final class DesktopSpaceAnchor {
     private var windows: [CGDirectDisplayID: DesktopWindow] = [:]
+    /// Those of the other desktops of Mission Control. A window stays on the one where it was made.
+    private var others: [CGDirectDisplayID: [DesktopWindow]] = [:]
+    /// The displays that showed a fullscreen Space when they were last looked at.
+    private var covered: Set<Int> = []
     private var pending: Task<Void, Never>?
     private var active: DesktopWindow?
     var failed: () -> Void = {}
+    var gotKeyboard: () -> Void = {}
 
     private func display(_ screen: NSScreen) -> CGDirectDisplayID? {
         screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
@@ -86,8 +106,9 @@ private final class DesktopWindow: NSWindow {
 
     func reset() {
         cancel()
-        windows.values.forEach { $0.orderOut(nil) }
+        (Array(windows.values) + others.values.joined()).forEach { $0.orderOut(nil) }
         windows.removeAll()
+        others.removeAll()
     }
 
     func prepare(covered: Set<Int>) {
@@ -95,21 +116,58 @@ private final class DesktopWindow: NSWindow {
         let connected = Set(screens.compactMap(display))
         for id in windows.keys where !connected.contains(id) {
             windows.removeValue(forKey: id)?.orderOut(nil)
+            others.removeValue(forKey: id)?.forEach { $0.orderOut(nil) }
         }
+        self.covered = covered
         for (index, screen) in screens.enumerated() {
             guard !covered.contains(index + 1), let id = display(screen), windows[id] == nil else { continue }
-            let rect = NSRect(x: screen.frame.midX, y: screen.frame.midY, width: 1, height: 1)
-            let window = DesktopWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-            window.alphaValue = 0
-            window.level = .normal
-            window.ignoresMouseEvents = true
-            window.collectionBehavior = []
-            window.isExcludedFromWindowsMenu = true
-            window.isReleasedWhenClosed = false
-            window.orderBack(nil)
-            windows[id] = window
+            windows[id] = makeWindow(on: screen)
         }
     }
+
+    private func makeWindow(on screen: NSScreen) -> DesktopWindow {
+        let rect = NSRect(x: screen.frame.midX, y: screen.frame.midY, width: 1, height: 1)
+        let window = DesktopWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.level = .normal
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = []
+        window.isExcludedFromWindowsMenu = true
+        window.isReleasedWhenClosed = false
+        window.gotKeyboard = { [weak self] in self?.gotKeyboard() }
+        window.orderBack(nil)
+        return window
+    }
+
+    /// Gives the keyboard to no window, on an empty workspace. The engine brings our app to the front.
+    func hold(screen: Int) -> Bool {
+        let screens = NSScreen.screens
+        guard screens.indices.contains(screen - 1), let id = display(screens[screen - 1]), let window = windows[id] else { return false }
+        if active === window { return true } // On its way back from a fullscreen Space
+        // One of another desktop would make macOS switch to that
+        let all = [window] + others[id, default: []]
+        let choice = Self.choose(isOnActiveSpace: all.map(\.isOnActiveSpace), isReturning: active != nil, isCovered: covered.contains(screen))
+        let held: DesktopWindow
+        switch choice {
+            case .none: return false
+            case .use(let index): held = all[index]
+            case .make: held = makeWindow(on: screens[screen - 1])
+        }
+        windows[id] = held
+        others[id] = all.filter { $0 !== held }
+        held.takeKeys()
+        return true
+    }
+
+    enum Choice: Equatable { case none, use(Int), make }
+
+    /// Which window of a display takes the keyboard. While a fullscreen Space shows or slides away, a new one could end up on that.
+    static func choose(isOnActiveSpace: [Bool], isReturning: Bool, isCovered: Bool) -> Choice {
+        if let index = isOnActiveSpace.firstIndex(of: true) { return .use(index) }
+        return isReturning || isCovered ? .none : .make
+    }
+
+    var hasKeyboard: Bool { NSApp.isActive && (windows.values.contains(where: \.isKeyWindow) || others.values.joined().contains(where: \.isKeyWindow)) }
 
     func returnToDesktop(screen: Int, leaving: Set<WindowKey>) {
         cancel()
@@ -118,8 +176,12 @@ private final class DesktopWindow: NSWindow {
         guard screens.indices.contains(screen - 1), let id = display(screens[screen - 1]),
               let window = windows[id], window.screen.flatMap(display) == id else { failed(); return }
         active = window
-        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        #if INTEGRATED
+        OwnFront.come()
+        #else
+        NSApp.activate()
+        #endif
         pending = Task { @MainActor [weak self] in
             defer {
                 if !Task.isCancelled {
@@ -164,6 +226,9 @@ private final class DesktopWindow: NSWindow {
             self?.cancel()
             if let screen { self?.emptyDesktop(screen) }
         }
+        workspaceMenuHoldDesktop = { [weak self] in self?.anchor.hold(screen: $0) ?? false }
+        workspaceMenuDesktopHasKeyboard = { [weak self] in self?.anchor.hasKeyboard ?? false }
+        anchor.gotKeyboard = { workspaceMenuDesktopGotKeyboard() }
         #endif
     }
 
@@ -205,7 +270,7 @@ private final class DesktopWindow: NSWindow {
         let windows = native.isEmpty || own ? native : candidates()
         let frames = windows.isEmpty ? [:] : WindowKey.onScreen()
         latest = resolve(windows, frames: frames ?? [:], focus: front == current ? focus : nil,
-                         panel: current == ProcessInfo.processInfo.processIdentifier)
+                         panel: current == ProcessInfo.processInfo.processIdentifier && !anchor.hasKeyboard)
         previous = latest.first(where: \.focused)?.windowId
         if frames != nil && !windows.contains(where: { $0.nativeWindowId == nil }) {
             anchor.prepare(covered: Set(latest.filter(\.visible).map(\.screen)))
@@ -236,7 +301,8 @@ private final class DesktopWindow: NSWindow {
         #if INTEGRATED
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         switching = Task { @MainActor in
-            for _ in 0..<2 {
+            for attempt in 0..<2 {
+                if attempt > 0 && !workspaceMenuIsStillWanted(space.windowId) { return } // The user has gone on
                 guard !Task.isCancelled, workspaceMenuRaiseSpace(space.windowId, pid: space.pid,
                                                                   nativeID: space.nativeWindowId) else { break }
                 do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }

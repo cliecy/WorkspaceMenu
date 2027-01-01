@@ -44,6 +44,7 @@ struct WorkspaceStates: Codable, Equatable, Sendable {
     /// following Even split, so older versions read a layout they know.
     var newWorkspaceLayout: String
     var newWorkspaceFollowsDisplay: Bool? = nil
+    var newWorkspaceScrolls: Bool? = nil
 }
 
 /// What "Restore previous" puts back: the states before the first of consecutive "all" actions, and the states
@@ -124,9 +125,10 @@ extension WindowModeSettings {
     }
 
     /// The workspace's layout in the unified list: a layout id, `LayoutSpec.followScreen`,
-    /// `LayoutFamily.evenSplit` or `freeLayout`.
+    /// `LayoutFamily.evenSplit`, `freeLayout` or `scrollingLayout`.
     func unifiedLayout(for workspace: String) -> String {
         let preference = workspaces[workspace]
+        if preference?.scrolling == true { return Self.scrollingLayout }
         if preference?.freeTiling == true { return Self.freeLayout }
         guard let own = preference?.layout else { return newWorkspaceChoice }
         return Self.choiceId(own, follows: preference?.followsDisplay)
@@ -151,8 +153,13 @@ extension WindowModeSettings {
 
     /// The layout a workspace without its own starts with, in the unified list's ids.
     var newWorkspaceChoice: String {
-        get { Self.choiceId(newWorkspaceLayout ?? LayoutSpec.followScreen, follows: newWorkspaceFollowsDisplay) }
+        get {
+            if newWorkspaceScrolls == true { return Self.scrollingLayout }
+            return Self.choiceId(newWorkspaceLayout ?? LayoutSpec.followScreen, follows: newWorkspaceFollowsDisplay)
+        }
         set {
+            newWorkspaceScrolls = newValue == Self.scrollingLayout ? true : nil
+            if newWorkspaceScrolls == true { return } // The rest stays for older versions
             newWorkspaceLayout = Self.storedLayout(newValue, portrait: false)
             newWorkspaceFollowsDisplay = newValue == LayoutFamily.evenSplit ? true : nil
         }
@@ -178,6 +185,8 @@ extension WindowModeSettings {
     mutating func setUnifiedLayout(_ id: String, for workspace: String, portrait: Bool = false) {
         update(workspace) { preference in
             preference.ratios = nil
+            preference.scrolling = id == Self.scrollingLayout ? true : nil
+            if id == Self.scrollingLayout { return }
             if id == Self.freeLayout {
                 preference.freeTiling = true
                 preference.tiling = nil // 1.3.3 then tiles with its default root layout, as a free tree does
@@ -194,7 +203,9 @@ extension WindowModeSettings {
     /// Chooses a layout and its direction at once: Grid and Centered main store `stacked` (nil follows the display);
     /// the other layouts carry it in their id.
     mutating func setLayoutChoice(_ choice: LayoutChoice, for workspace: String, portrait: Bool = false) {
-        update(workspace) { $0.layoutStacked = LayoutSpec.directionIsStoredApart(choice.id) ? choice.stacked : nil }
+        if choice.id != Self.scrollingLayout {
+            update(workspace) { $0.layoutStacked = LayoutSpec.directionIsStoredApart(choice.id) ? choice.stacked : nil }
+        }
         setUnifiedLayout(choice.id, for: workspace, portrait: portrait)
     }
 
@@ -204,13 +215,14 @@ extension WindowModeSettings {
         get {
             WorkspaceStates(workspaces: workspaces, newWorkspaceKeepLayout: newWorkspaceKeepLayout ?? true,
                             newWorkspaceLayout: newWorkspaceLayout ?? LayoutSpec.followScreen,
-                            newWorkspaceFollowsDisplay: newWorkspaceFollowsDisplay)
+                            newWorkspaceFollowsDisplay: newWorkspaceFollowsDisplay, newWorkspaceScrolls: newWorkspaceScrolls)
         }
         set {
             workspaces = newValue.workspaces
             newWorkspaceKeepLayout = newValue.newWorkspaceKeepLayout
             newWorkspaceLayout = newValue.newWorkspaceLayout
             newWorkspaceFollowsDisplay = newValue.newWorkspaceFollowsDisplay
+            newWorkspaceScrolls = newValue.newWorkspaceScrolls
             writeOlderVersionDefaults()
         }
     }
@@ -322,6 +334,7 @@ extension WindowModeSettings {
             case .automatic?:
                 preference.keepLayout = true
                 preference.freeTiling = true
+                preference.scrolling = nil
             case .onDemand?, .native?:
                 preference.keepLayout = false
             case nil:
@@ -347,8 +360,9 @@ extension WindowModeSettings {
 
     /// After a version 2 Arrange-by-layout pick, the workspace's layout in the unified list is that layout.
     mutating func followVersion2Layout(of workspace: String) {
-        guard isUnified, mode(for: workspace) != .automatic, workspaces[workspace]?.freeTiling == true else { return }
-        update(workspace) { $0.freeTiling = false }
+        guard isUnified, mode(for: workspace) != .automatic,
+              workspaces[workspace]?.freeTiling == true || workspaces[workspace]?.scrolling == true else { return }
+        update(workspace) { $0.freeTiling = false; $0.scrolling = nil }
     }
 
     mutating func setRatios(_ ratios: [Double]?, for workspace: String) {

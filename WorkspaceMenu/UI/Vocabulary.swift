@@ -286,7 +286,8 @@ enum L {
     }
 
     /// The one-line status sentence for the Panel header, the logo tooltip and Health.
-    static func status(_ connection: AppModel.Connection, engine: EngineMode, problem: Problem) -> String {
+    static func status(_ connection: AppModel.Connection, engine: EngineMode, problem: Problem,
+                       access: AccessProblem = .notAllowed) -> String {
         switch connection {
         case .online:
             return engine == .integrated ? tr("WorkspaceMenu is on", "WorkspaceMenu 已开启") : tr("AeroSpace is on", "AeroSpace 已开启")
@@ -295,9 +296,9 @@ enum L {
                 ? tr("Tiling is paused. Windows stay where they are.", "平铺已暂停，窗口保持原位。")
                 : tr("AeroSpace is paused. Windows stay where they are.", "AeroSpace 已暂停，窗口保持原位。")
         case .connecting:
-            return problem == .none ? connecting : problemSentence(problem)
+            return problem == .none ? connecting : problemSentence(problem, access: access)
         case .offline:
-            return problem == .none ? problemSentence(.unreadable) : problemSentence(problem)
+            return problem == .none ? problemSentence(.unreadable) : problemSentence(problem, access: access)
         }
     }
 
@@ -318,11 +319,10 @@ enum L {
         return stageManagerOff ? line + tr(" · Stage Manager off", " · 台前调度已关闭") : line
     }
 
-    static func problemSentence(_ problem: Problem) -> String {
+    static func problemSentence(_ problem: Problem, access: AccessProblem = .notAllowed) -> String {
         switch problem {
         case .none: return ""
-        case .accessibility:
-            return tr("WorkspaceMenu needs \(permission) permission to move windows.", "WorkspaceMenu 需要\(permission)权限才能移动窗口。")
+        case .accessibility: return accessSentence(access)
         case .aeroSpaceNotRunning: return tr("AeroSpace isn't running.", "AeroSpace 未运行。")
         case .aeroSpaceNotInstalled: return tr("AeroSpace isn't installed.", "未安装 AeroSpace。")
         case .cliMissing:
@@ -332,6 +332,19 @@ enum L {
             return tr("The aerospace command-line tool couldn't start. Check its path and permissions.",
                       "aerospace 命令行工具无法启动，请检查路径和权限。")
         case .unreadable: return tr("Can't read workspaces right now.", "暂时无法读取工作区。")
+        }
+    }
+
+    /// Why WorkspaceMenu can't move windows, wherever one sentence has to say it.
+    static func accessSentence(_ problem: AccessProblem) -> String {
+        switch problem {
+        case .notAllowed:
+            return tr("WorkspaceMenu needs \(permission) permission to move windows.", "WorkspaceMenu 需要\(permission)权限才能移动窗口。")
+        case .chosenApps:
+            return tr("Only the apps you chose are allowed. Tiling needs all of them.", "只允许了你选取的 App。平铺需要控制所有 App。")
+        case .replaced:
+            return tr("WorkspaceMenu was updated while it was running. Restart it to go on tiling.",
+                      "WorkspaceMenu 在运行时被更新了。重新启动后，平铺会继续。")
         }
     }
 
@@ -392,6 +405,17 @@ enum L {
     static var shortcutsEllipsis: String { tr("Shortcuts…", "快捷键…") }
     static var setShortcut: String { tr("Set shortcut…", "设置快捷键…") }
     static var openWorkspaceMenu: String { tr("Open WorkspaceMenu", "打开 WorkspaceMenu") }
+    static var pointerStays: String { tr("Leave the pointer where it is when switching workspaces", "切换工作区时鼠标留在原处") }
+    static var pointerStaysCaption: String {
+        tr("Your configuration moves the pointer to the window that gets the focus (move-mouse in on-focus-changed). It still follows to another display and between windows.",
+           "你的配置会让鼠标跟到获得焦点的窗口上（on-focus-changed 里的 move-mouse）。换到另一台显示器，或在窗口之间移动焦点时，鼠标仍会跟过去。")
+    }
+    static var wallpaperClick: String { tr("Click the wallpaper to show the desktop", "点按墙纸时显示桌面") }
+    static var wallpaperClickCaption: String {
+        tr("A setting of macOS. While it is on, one click on an empty workspace moves the windows on every display aside.",
+           "这是 macOS 的设置。打开时，在空的工作区里点一下，所有显示器上的窗口都会被移开。")
+    }
+
     static var quitWorkspaceMenu: String { tr("Quit WorkspaceMenu", "退出 WorkspaceMenu") }
     static var quit: String { tr("Quit", "退出") }
     static var aboutWorkspaceMenu: String { tr("About WorkspaceMenu", "关于 WorkspaceMenu") }
@@ -417,13 +441,11 @@ enum L {
     static var quitAeroSpace: String { tr("Quit AeroSpace", "退出 AeroSpace") }
     static var quitAeroSpaceEllipsis: String { tr("Quit AeroSpace…", "退出 AeroSpace…") }
     static var quitAeroSpaceExplanation: String { tr("Tiling stops; WorkspaceMenu stays open.", "平铺将停止，WorkspaceMenu 继续运行。") }
-    /// What System Settings calls the permission: System & App Protection Override from macOS 27.3, Accessibility before.
-    static var permission: String {
-        Permission.protectionOverride ? tr("System & App Protection Override", "系统与App保护覆盖") : tr("Accessibility", "辅助功能")
-    }
+    /// What System Settings calls the permission on this macOS.
+    static var permission: String { Permission.Pane.current.name }
     static var permissionTitle: String { tr("\(permission) permission", "\(permission)权限") }
     static var openAccessibilitySettings: String {
-        Permission.protectionOverride ? tr("Open Privacy Settings", "打开隐私设置") : tr("Open Accessibility Settings", "打开辅助功能设置")
+        Permission.Pane.current == .accessibility ? tr("Open Accessibility Settings", "打开辅助功能设置") : tr("Open Privacy Settings", "打开隐私设置")
     }
     static var openDisplaysSettings: String { tr("Open Displays Settings", "打开显示器设置") }
 
@@ -462,9 +484,23 @@ enum L {
 
     // MARK: Panel and window states
 
-    static var allowToArrange: String { tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口") }
-    static var allowMessage: String {
-        tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+    static func accessTitle(_ problem: AccessProblem) -> String {
+        problem == .replaced ? tr("Restart WorkspaceMenu to arrange windows", "重新启动 WorkspaceMenu 才能排列窗口")
+            : tr("Allow WorkspaceMenu to arrange windows", "允许 WorkspaceMenu 排列窗口")
+    }
+    /// `offersRestart`: macOS has said no for a while, which can be an old answer.
+    static func accessMessage(_ problem: AccessProblem, offersRestart: Bool) -> String {
+        switch problem {
+        case .notAllowed:
+            return offersRestart
+                ? tr("macOS needs your permission first. If you have already allowed it, restart WorkspaceMenu.",
+                     "macOS 需要你先授权。如果已经授权，请重新启动 WorkspaceMenu。")
+                : tr("macOS needs your permission first. This updates by itself once you allow it.", "macOS 需要你先授权。授权后这里会自动更新。")
+        case .chosenApps: return accessSentence(.chosenApps)
+        case .replaced:
+            return tr("It was updated while it was running. Until it restarts, macOS doesn't let it move windows.",
+                      "它在运行时被更新了。重新启动之前，macOS 不让它移动窗口。")
+        }
     }
     static var waitingForPermission: String { tr("Waiting for permission…", "等待授权…") }
     static var openAeroSpace: String { tr("Open AeroSpace", "打开 AeroSpace") }
@@ -618,6 +654,13 @@ enum L {
         count == 1 ? tr("1 window is back in the layout", "已把 1 个窗口放回布局")
             : tr("\(count) windows are back in the layout", "已把 \(count) 个窗口放回布局")
     }
+    /// Windows of a scrolling workspace that are out of view.
+    static func windowsAside(_ aside: WindowsAside) -> String {
+        func more(_ count: Int) -> String { count == 1 ? "1 more window" : "\(count) more windows" }
+        if aside.right == 0 { return tr("\(more(aside.left)) on the left", "左边还有 \(aside.left) 个窗口") }
+        if aside.left == 0 { return tr("\(more(aside.right)) on the right", "右边还有 \(aside.right) 个窗口") }
+        return tr("\(more(aside.left)) on the left, \(aside.right) on the right", "左边还有 \(aside.left) 个窗口，右边还有 \(aside.right) 个")
+    }
     // A maximized window (`fullscreen`) that covers the others
     static func windowMaximized(_ app: String) -> String { tr("\(app) is maximized", "\(app) 已最大化") }
     static func maximizedCovers(_ app: String, _ count: Int) -> String {
@@ -631,6 +674,23 @@ enum L {
     static func noBundleForRule(_ app: String) -> String {
         tr("\(app) has no bundle ID, so no rule was made", "\(app) 没有 bundle ID，无法建立规则")
     }
+    static func dropMoves(to workspace: String) -> String { tr("Move this window to workspace \(workspace)", "把这个窗口移到工作区 \(workspace)") }
+    static func dropKeeps(_ workspace: String, on display: String) -> String {
+        tr("Keep workspace \(workspace) on \(display)", "把工作区 \(workspace) 固定到「\(display)」")
+    }
+    /// Beside a notch the strip can't show, whatever app is in front. Elsewhere it depends on that app's menus.
+    static func stripTooWide(_ width: Int, room: Int, besideNotch: [String], elsewhere: [String]) -> String {
+        func names(_ displays: [String]) -> String { tr(displays.joined(separator: ", "), displays.map { "「\($0)」" }.joined(separator: "、")) }
+        var text = tr("The strip is \(width) points wide.", "菜单栏条宽 \(width) 点。")
+        if !besideNotch.isEmpty {
+            text += tr(" The menu bar of \(names(besideNotch)) has room for \(room) at most beside the notch, so macOS hides it there.",
+                       "\(names(besideNotch))的刘海旁最多只放得下 \(room) 点，macOS 会在那里隐藏它。")
+        }
+        if !elsewhere.isEmpty {
+            text += tr(" On \(names(elsewhere)) it may not fit when the app in front has many menus.", "在\(names(elsewhere))上，最前面的应用菜单较多时可能放不下。")
+        }
+        return text + tr(" Show fewer app icons, or only the current workspace.", "可以减少应用图标，或只显示当前工作区。")
+    }
     static var stripPositionHint: String {
         tr("Try switching to Finder to free up space. When WorkspaceMenu appears, hold ⌘ Command and drag it to the right, near the clock.",
            "试试切到访达，给菜单栏腾出空间。看到 WorkspaceMenu 后，按住 ⌘ Command，把它向右拖到时钟旁。")
@@ -639,6 +699,7 @@ enum L {
     // "Previous" and "last" are easily confused, so the names say how each finds its workspace.
     static var previousWorkspace: String { tr("Previous workspace (by number)", "上一个工作区（按编号）") }
     static var nextWorkspace: String { tr("Next workspace (by number)", "下一个工作区（按编号）") }
+    static var mouseDirections: String { tr("Hold and move", "按住并移动") }
     static var lastWorkspace: String { tr("Last used workspace", "回到刚才的工作区") }
     static var stripSelectsTitle: String { tr("Clicking the menu bar selects", "点菜单栏时选中") }
     static var stripIconsTitle: String { tr("Menu bar app icons", "菜单栏应用图标") }
@@ -693,6 +754,20 @@ enum L {
     }
     static var connected: String { tr("Connected", "已连接") }
     static var permissionGranted: String { tr("Permission granted. Workspace switching is ready.", "已授权，可以切换工作区。") }
+    /// Quitting can't bring the windows of other workspaces back then. The next start with the permission does.
+    static func permissionLost(_ problem: AccessProblem) -> String {
+        switch problem {
+        case .notAllowed:
+            return tr("macOS no longer lets WorkspaceMenu move windows. Allow it again before you quit: the windows of other workspaces wait at the edge of the screen.",
+                      "macOS 不再允许 WorkspaceMenu 移动窗口。请先重新授权再退出：其他工作区的窗口还停在屏幕边缘。")
+        case .chosenApps:
+            return tr("Tiling needs all apps, not only those you chose. Allow them before you quit: the windows of other workspaces wait at the edge of the screen.",
+                      "平铺需要控制所有 App，而不只是你选取的。请先允许所有 App 再退出：其他工作区的窗口还停在屏幕边缘。")
+        case .replaced: return accessSentence(.replaced)
+        }
+    }
+    /// "Notes, Slack" / 「备忘录、Slack」.
+    static func names(_ names: [String]) -> String { names.joined(separator: tr(", ", "、")) }
     static var shortcutSaved: String { tr("Shortcut saved", "已保存快捷键") }
     static var shortcutRemoved: String { tr("Shortcut removed", "已移除快捷键") }
     static func shortcutsFilled(_ count: Int) -> String {

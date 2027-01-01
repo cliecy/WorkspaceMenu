@@ -21,6 +21,12 @@ struct MenuBarPage: View, SettingsPageInfo {
                 VStack(alignment: .leading, spacing: DS.Space.gutter) {
                     sample(dark: false)
                     sample(dark: true)
+                    if let tooWide = model.stripTooWide {
+                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                            StatusDot(.warn)
+                            Text(tooWide).dsCaption().fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Text(L.stripPositionHint).dsCaption().fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -100,7 +106,7 @@ private struct WindowPicturesCard: View {
                                 if on { model.perform(.allowWindowPictures) } else { pictures.setEnabled(false) }
                             }))
                 if pictures.status == .needsPermission {
-                    TextLink(tr("Open Screen Recording settings", "打开「录屏」设置")) { model.perform(.allowWindowPictures) }
+                    TextLink(L.openScreenRecording) { model.perform(.allowWindowPictures) }
                 }
             }
         }

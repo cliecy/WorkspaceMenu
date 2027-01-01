@@ -515,7 +515,7 @@ struct WindowModeEnforceTest {
         assertTrue(w.focusWindow())
         let result = await parseCommand("move-node-to-workspace \(a.name)").cmdOrDie.run(.defaultEnv, .emptyStdin)
         assertEquals(result.exitCode.rawValue, 0)
-        assertEquals(a.floatingWindows.map(\.windowId), [1]) // Moved as floating
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)])) // At once, so a direction key can put it at the edge
         cacheClosedWindowIfNeeded()
         try await enforceWorkspaceWindowModes()
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))

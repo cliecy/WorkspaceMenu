@@ -35,7 +35,15 @@ make test                      # scripts/test.sh
 5. Python tests. `python3 -B -m unittest discover -s tests` covers the cheatsheet, examples and position script.
 6. Karabiner lint of `examples/karabiner/workspace.json`, if `karabiner_cli` is installed.
 
-Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
+Every PR needs both `bash scripts/build.sh native` and `make test` to pass locally. Changes under `Vendor/AeroSpace` especially need both, because the host tests don't compile the engine. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make test` and `make package` on macOS for every push to `main`, every `v*` tag and every pull request, once per change (branch pushes alone do not run it, and a new push to a pull request cancels its older run). It also runs for pushes to `next` and `release/2.x`. For version 3 it runs the tests on macOS 15 as well, and checks there that the packaged app starts. A pull request that only changes docs, Markdown, `.github/` (except `ci.yml`) or the review and release scripts runs the Python tests on Linux instead; its `test-and-package` check still reports.
+
+## Version 3 and version 2
+
+`main` is version 3 since 3.0.0. Version 2 gets fixes only, on the branch `release/2.x`; "Two lines" under "Releases" says how both are released.
+
+- **Fixes go to `main` first**, then a pull request copies them to `release/2.x` if version 2 has the same fault.
+- **`next` and the `claude/3.0-*` branches built 3.0 and are done.** Open no new pull requests into them, and release nothing from them. The PR checks still know their rules: a pull request into `next` never gets `ready-to-merge`, and one from a `claude/3.0-*` branch into `main` needs the owner. The hourly maintainer leaves these branches and their pull requests alone.
+- `Vendor/Defi/LICENSE`, `scripts/release_plan.py`, `scripts/cask.py` and `scripts/tap.sh` are protected files too.
 
 ## Upstream sync (nikitabobko/AeroSpace)
 
@@ -43,10 +51,10 @@ Every PR needs both `bash scripts/build.sh native` and `make test` to pass local
 
 ### Check whether upstream moved
 
-The last reviewed upstream point is `1bca9751bc9ba24da7b7e068231ef4a54f89965f` (main, 2026-12-15). The latest upstream release at that point was `v0.22.2-Beta`, which is `fe2dc612e3`. When you review further, update this SHA here.
+The last reviewed upstream point is `fa7f7c087344477ddf13810760977c7b93fccb6b` (main, 2026-12-24). The latest upstream release at that point was `v0.23.0-Beta`, which is the same commit. When you review further, update this SHA here.
 
 ```sh
-gh api repos/nikitabobko/AeroSpace/compare/1bca9751bc9ba24da7b7e068231ef4a54f89965f...main \
+gh api repos/nikitabobko/AeroSpace/compare/fa7f7c087344477ddf13810760977c7b93fccb6b...main \
   --jq '.ahead_by, (.commits[] | .sha[0:10] + " " + (.commit.message | split("\n")[0]))'
 gh release list -R nikitabobko/AeroSpace --limit 3 --json tagName,publishedAt
 gh pr view 2411 -R nikitabobko/AeroSpace --json state,mergedAt   # our base carries this PR's two commits
@@ -66,13 +74,16 @@ Sort the new commits into bug fixes, macOS accessibility changes, features, refa
 
 ### Known pending work
 
-v0.22.2-Beta (`fe2dc612`, "Adopt to macOS 27.3 ax changes") changes how the engine checks the Accessibility permission on macOS 27.3. It passes `kAXTrustedCheckOptionTargetBundleIdentifier = kAXTrustedCheckTargetAllApplications`, and it shows its own prompt because 27.3 no longer shows one. Taking only the engine part fixes half the problem.
+The full sync to v0.23.0-Beta is still to be done, on `main`. Version 2 only takes single fixes; [UPSTREAM.md](Vendor/AeroSpace/UPSTREAM.md) lists them.
 
-- Done ahead of the sync: the host checks through `WorkspaceMenu/Permission.swift` with the same option and guides the user with a panel whose icon they drag into the app picker, and the engine's check already carries the option (see UPSTREAM.md).
-- Still to decide at the sync: drop upstream's own NSAlert prompt and menu text, because the host's guide covers it. If it is kept, it must say WorkspaceMenu, not `aeroSpaceAppName`, and must not compete with the host's onboarding.
-- In the trial merge, the only conflicts were `initAppBundle.swift` and `util/accessibility.swift`. Keep our removal of the `tccutil reset`.
+A trial merge had conflicts in ten files: `command/CmdEnv.swift`, `command/impl/WorkspaceCommand.swift`, `config/startAtLogin.swift`, `initAppBundle.swift`, `server.swift`, `tree/MacApp.swift`, `tree/MacWindow.swift`, `tree/Workspace.swift`, `util/accessibility.swift` and `util/appBundleUtil.swift`.
 
-Do this together with the next sync, either before the owner installs macOS 27.3 or when upstream has more changes worth taking, whichever comes first.
+These need work by hand, and git marks no conflict for the first three:
+
+- `initTerminationHandler` gets upstream's `willTerminate` observer and its SIGTERM and SIGINT handling. Remove both: the host restores the windows when it quits.
+- Several files in `workspaceMenu/` still use `.succ` and `.fail`, which upstream replaced with `.res`.
+- Leave out `tree/persisted/persistedWorld.swift`, its test and the calls to it.
+- Keep our removal of `tccutil reset`, and leave out upstream's own alert for macOS 27.3: the host's guide (`WorkspaceMenu/Permission.swift`) covers it.
 
 ### Talking to upstream
 
@@ -103,7 +114,7 @@ The menu bar is for what the owner uses every day and what they need to see at a
 ### Version and semver
 
 - The version lives in [WorkspaceMenu/Info.plist](WorkspaceMenu/Info.plist). Bump `CFBundleShortVersionString` (for example `1.2.0` → `1.2.1`) and increment `CFBundleVersion` by one.
-- The maintainers' scheduled Claude Code task picks the version, and a release goes out once its release PR is merged. Upstream syncs, bug fixes and small improvements get a patch release. New user-facing features get a minor release. Breaking changes to config, CLI or defaults get a major release, and their CHANGELOG lines say what users must change.
+- The maintainers' scheduled Claude Code task picks the version, and a release goes out once its release PR is merged. It picks patch and minor versions only: **a new major version is the owner's decision**, and the PR checks ask for `owner-approved` on a release PR that starts one. Upstream syncs, bug fixes and small improvements get a patch release. New user-facing features get a minor release. Breaking changes to config, CLI or defaults get a major release, and their CHANGELOG lines say what users must change.
 - Also update the version shown in `CONTRIBUTING.md` ("Build X locally"), `integrations/README.md` and `docs/design/ui-2.md`. The READMEs show no version. Find them with `git grep -n "<old version>" -- ':!CHANGELOG.md' ':!Vendor'`. Leave the fixed version numbers in `tests/UpdateTests.swift` alone.
 
 ### When to release
@@ -115,12 +126,33 @@ Release a small version as soon as merged changes are worth one, such as an upst
 Releases are "bump" style: merging the release PR publishes the release.
 
 1. Open a release PR from `claude/release-X.Y.Z`: `python3 scripts/prepare_release.py prepare --bump patch` (or `minor` or `major`) bumps the version, moves both `Unreleased` sections under the new version and updates the version shown in the docs. Merge it once CI and Merge checks are green. The maintainers' scheduled Claude Code task (see "Scheduled maintainer" below) does this step.
-2. When CI passes on `main` for the release commit (the last commit that changed `Info.plist`) and its version has no tag, the [Release workflow](.github/workflows/release.yml) runs on a macOS runner in the `release` environment. It downloads that CI run's `WorkspaceMenu-universal` artifact, imports the WorkspaceMenu Release Signing identity into a temporary keychain, runs `scripts/sign-package.sh release` (checks the CI checksum, signs with the pinned identity, packages a fresh ZIP and checksum), deletes the keychain, tags the release commit `vX.Y.Z`, creates the release as a draft with the signed ZIP, checksum and notes from `scripts/prepare_release.py notes`, downloads the files again and compares, publishes it, and opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap when `TAP_TOKEN` is set. PRs merged after the release PR wait for the next release. Because every passing CI run on `main` checks for an untagged release commit, a release that failed is retried by the next push to `main`, or at once with Actions → Release → Run workflow. Never publish the raw CI ZIP.
-3. If the workflow cannot run (for example the signing secrets are missing), a maintainer with the signing identity runs `bash scripts/release.sh vX.Y.Z` on their Mac instead. It tags the release commit, drafts the release, waits for the tag's CI, signs, uploads, asks before publishing and opens the tap PR. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
+2. When CI passes on `main` for the release commit (the last commit that changed `Info.plist`) and its version is not published yet, the [Release workflow](.github/workflows/release.yml) runs on a macOS runner in the `release` environment. It downloads that CI run's artifact, imports the WorkspaceMenu Release Signing identity into a temporary keychain, runs `scripts/sign-package.sh release` (checks the CI checksum, signs with the pinned identity, packages a fresh ZIP and checksum), deletes the keychain, creates the release as a draft with notes from `scripts/prepare_release.py notes`, tags the release commit `vX.Y.Z`, uploads the signed ZIP and checksum, downloads the files again and compares, publishes it, and opens the `Casks/workspacemenu.rb` PR in cliecy/homebrew-tap when `TAP_TOKEN` is set. It does the same for `release/2.x`; "Two lines" below says what differs for 3.x. PRs merged after the release PR wait for the next release. Because every passing CI run on `main` checks for a release commit that is not published, a release that failed at any step up to the publishing goes on with the next push to `main`, or at once with Actions → Release → Run workflow. If only the tap PR is missing, use **Re-run failed jobs** on that run, or `bash scripts/release.sh vX.Y.Z`. A tag without any release, not even a draft, counts as withdrawn and is only published again by hand. Never publish the raw CI ZIP.
+3. If the workflow cannot run (for example the signing secrets are missing), a maintainer with the signing identity runs `bash scripts/release.sh vX.Y.Z` on their Mac instead. It drafts the release, tags the release commit, takes the CI run of it, signs, uploads, asks before publishing and opens the tap PR. Run it again after a failure, its own or the workflow's: it goes on from there. A draft you leave unpublished goes out with the next push to the branch. Use `bash scripts/sign-package.sh local` only for the owner's separate local copy.
 
 The `release` environment holds `RELEASE_P12_BASE64`, `RELEASE_P12_PASSWORD` and the optional `TAP_TOKEN`, and only `main` may use it. Both maintainers hold the signing identity. If the key is missing, restore the original identity; never sign a release with another one. Changes that users notice in a release (defaults, removed settings, macOS caveats) belong in the CHANGELOG lines, because the published notes come from them.
 
-The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) compares stable version tags and expects exactly this ZIP name in the release. Don't rename the assets.
+The built-in update checker (`WorkspaceMenu/UpdateChecker.swift`) reads from the ZIP's name what a release needs, and offers nothing with another name. `package()` in `scripts/release_plan.py` is the one place that knows the names. Don't rename the assets.
+
+### Two lines
+
+Version 2 needs macOS 14 on either chip, version 3 needs macOS 15.4 and Apple silicon. `scripts/release_plan.py` holds the rules below and `tests/test_release_lines.py` checks them.
+
+| | Version 2 | Version 3 | Test version |
+|---|---|---|---|
+| Branch | `release/2.x` | `main` | `next` if it exists, otherwise `main` |
+| ZIP | `WorkspaceMenu-2.1.2-macOS-universal.zip` | `WorkspaceMenu-3.0.0-macOS15.4-arm64.zip` | `WorkspaceMenu-3.0.0-beta.1-macOS15.4-arm64.zip` |
+| Published by | the Release workflow | the Release workflow | a maintainer, on their Mac |
+| Marks | normal | pre-release until the owner promotes one, normal after that | always pre-release |
+| Homebrew PR | yes | from the promotion on | never |
+
+- **A version never goes out with the other line's build.** The release tools refuse 2.x built for macOS 15.4 and 3.x built for macOS 14.
+- **Test versions.** `bash scripts/release.sh vX.Y.Z-beta.1` tags the tip of `next` if that branch exists and of `main` otherwise, waits for that tag's CI, signs and publishes. The number exists only in the tag: `Info.plist` keeps a released version, because the commit that changes it is what the Release workflow publishes. The notes come from a `CHANGELOG-3.0.md` on that branch, which 3.0.0 removed. Put `--dry-run` first to see the plan without changing anything.
+- **`release/2.x`** is cut from the last commit of `main` before 3.0.0, in this order: `release/2.x` stands under `push: branches:` in that commit's `ci.yml` (without it no release there is ever built, and the Release workflow reports an error after 15 minutes); the branch has the same ruleset as `main`, because its commits are signed with the release key (the command is in #117); then push the branch.
+- **The tap needs the `livecheck` lines** from `scripts/cask.py` in its cask before `v3.0.0` is tagged: Homebrew's audit reads the version tags, and without those lines every tap PR fails from then on.
+- **Promoting.** 3.0.0 and its fixes come out as pre-releases, which only copies of 3.x are offered. `bash scripts/release.sh --promote v3.0.0` is the one switch: from then on updated copies of 2.x offer it on Macs that can run it, and it opens the Homebrew PR. Run it again if it fails half way. Later 3.x releases are normal ones. The owner decides when. A tag with a hyphen never counts as a promotion, whatever its mark says.
+- **Latest belongs to version 2.** Copies up to 2.1.0 offer whatever is Latest, on every Mac, also where it cannot run. So the newest 2.x always takes it when it is published, and 3.x never does. Only `bash scripts/release.sh --promote --latest vX.Y.Z` gives it to a 3.x. The next 2.x release takes it back and says so in its log; run that command again if Latest should stay on 3.x.
+- **Withdrawing a version.** For 2.x, mark the release as a pre-release and give Latest to the previous 2.x at once (`gh release edit vX.Y.Z --latest`), or GitHub may pick a 3.x. For 3.x that mark is not enough, because copies of 3.x ignore it: delete the release and keep its tag. Never turn a release back into a draft, because the next push would publish it again.
+- **2.x after 3.0.** Fix on `main` first, copy the fix to `release/2.x`, and open the release PR into `release/2.x`. Its files, notes and Homebrew entries are what they were. To publish by hand, use the `scripts/release.sh` from `main`: the copy on `release/2.x` only looks at `main`.
 
 ### Release notes
 
@@ -134,7 +166,7 @@ Write the notes in both English and Simplified Chinese, following the format of 
 
 ### CHANGELOG
 
-[CHANGELOG.md](CHANGELOG.md) has an English and a Simplified Chinese part. Each starts with an `Unreleased` section (`未发布` in the Chinese part). Every merged PR that users would notice adds one line to both `Unreleased` sections, in the PR itself. When you release, rename `Unreleased` to the version and start a new empty `Unreleased`.
+[CHANGELOG.md](CHANGELOG.md) has an English and a Simplified Chinese part. Each starts with an `Unreleased` section (`未发布` in the Chinese part). Every PR into `main` that users would notice adds one line to both `Unreleased` sections, in the PR itself. When you release, rename `Unreleased` to the version and start a new empty `Unreleased`.
 
 ## Website
 
@@ -167,11 +199,11 @@ An external PR can be merged when all of these hold:
 
 If a PR meets everything except a small fix, ask the author to make it. Don't push to their branch without asking.
 
-The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.py` from `main` on every PR: the rules above that can be read from file names and CHANGELOG lines. It needs no secrets and never runs scripts from the PR. Fork PRs get a read-only token, so they may have no label or comment, but the job result still counts. It sets one label (`ready-to-merge`, `needs-changes`, `needs-owner` or `blocked`) and one comment, and its **Merge checks** job fails unless the result is `ready-to-merge`. Two labels, which only people with triage access (the maintainers) can set, adjust it, and adding or removing either re-runs the job: `owner-approved` accepts a `needs-owner` result, and `no-changelog` records that users cannot notice the change, so the CHANGELOG rule is skipped while every other rule (UPSTREAM.md, protected files, menu bar, READMEs) still applies. Use `no-changelog` only for refactors, tests, docs for maintainers, CI, changes behind a hidden flag, and the intermediate steps of a staged migration that users cannot notice yet. The PR that makes a migration visible to users writes the CHANGELOG lines for the whole change. Anything users can notice needs its CHANGELOG lines.
+The [PR checks workflow](.github/workflows/pr-review.yml) runs `scripts/pr_gate.py` from `main` on every PR: the rules above that can be read from file names and CHANGELOG lines. It needs no secrets and never runs scripts from the PR. Fork PRs get a read-only token, so they may have no label or comment, but the job result still counts. It sets one label (`ready-to-merge`, `needs-changes`, `needs-owner` or `blocked`; `ready-for-next` instead of `ready-to-merge` for a pull request into `next`) and one comment, and its **Merge checks** job fails unless the result is one of the two ready labels. The rules depend on the base branch, so changing it re-runs them and removes `owner-approved`. Two labels, which only people with triage access (the maintainers) can set, adjust it, and adding or removing either re-runs the job: `owner-approved` accepts a `needs-owner` result, and `no-changelog` records that users cannot notice the change, so the CHANGELOG rule is skipped while every other rule (UPSTREAM.md, protected files, menu bar, READMEs) still applies. Use `no-changelog` only for refactors, tests, docs for maintainers, CI, changes behind a hidden flag, and the intermediate steps of a staged migration that users cannot notice yet. The PR that makes a migration visible to users writes the CHANGELOG lines for the whole change. Anything users can notice needs its CHANGELOG lines.
 
 ### Scheduled maintainer
 
-A Claude Code scheduled task owned by the owner runs every hour in a maintainer's Claude Code session that has GitHub access to this repository. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one COMMENT review whose body starts with `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, opens and merges release PRs (step 1 above), which publishes the release through step 2, follows up on a release that did not publish, merges the Homebrew tap PR, and ends with a summary for the maintainers. It never merges external PRs, never signs, and leaves anything this file says to ask the owner about to the maintainers.
+A Claude Code scheduled task owned by the owner runs every hour in a maintainer's Claude Code session that has GitHub access to this repository. Its stored prompt is the authority for what it may do; this section only describes it. Each run it reviews each open PR once per head commit (one COMMENT review whose body starts with `<!-- claude-review sha=<head sha> -->`), squash-merges the maintainers' PRs and release PRs when CI, Merge checks and its own review are clean, replies to issues where AGENTS.md says a reply is due, opens and merges release PRs (step 1 above), which publishes the release through step 2, follows up on a release that did not publish, merges the Homebrew tap PR, and ends with a summary for the maintainers. It never touches `next`, a `claude/3.0-*` branch or a pull request into one of them (see "Version 3 and version 2"), never merges external PRs, never signs, and leaves anything this file says to ask the owner about to the maintainers.
 
 For a PR that changes how the strip or the panel looks, the review checks the change against "Menu bar budget" by looking at the images, not only the code. The script renders only on macOS. When the task runs on a Mac, it renders the images itself from an up-to-date `main` checkout with `bash scripts/render-panel.sh --base origin/main --head <PR head ref>`, which uses main's harness on the PR's sources (never the app), looks at every changed pair, and compares them with any images in the description. This compiles and runs the PR's app code, so it renders only after reading the whole diff and finding nothing that starts processes, touches files outside the build folder or uses the network; otherwise, or if the script fails on the PR's sources, it leaves the renders to the maintainers. Elsewhere (the task usually runs on Linux) it relies on the images in the description, and if they are missing or don't cover the change it asks a maintainer to render them, without blocking the PR for that alone. A PR without before/after images in its description gets a review that asks for them and says what the task's own renders showed, if it made any. Its stored prompt needs the same rule.
 

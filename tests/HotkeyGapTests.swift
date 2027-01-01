@@ -49,7 +49,7 @@ private func gapOccupy(_ shortcut: Shortcut) -> EventHotKeyRef? {
 
 @MainActor
 private func withGapCenter(_ body: (HotkeyCenter) -> Void) {
-    let name = "WorkspaceMenuHotkeyGapTests.\(UUID().uuidString)"
+    let name = testSuite("WorkspaceMenuHotkeyGapTests")
     let defaults = UserDefaults(suiteName: name)!
     defaults.removePersistentDomain(forName: name)
     let center = HotkeyCenter(defaults: defaults)

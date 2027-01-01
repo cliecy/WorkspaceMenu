@@ -22,7 +22,7 @@ The workspace tiles with AeroSpace's tiling tree, and the engine keeps the tree 
 - **New windows** take their slot straight away, without appearing somewhere else first. In **Main and stack** and **Main on top** they join the end of the stack; the main window stays.
 - **Closing a window** lets the others fill the gap, and the shape stays.
 - **Resizing** a window (`⌥-` / `⌥=` or dragging its edge) moves its neighbours. The proportions you set, such as a wider main window, are kept when windows open or close. `balance-sizes` evens them out again.
-- **Moving.** `⌥⇧H/J/K/L` and dragging a window onto another swap windows between slots; the shape doesn't change.
+- **Moving.** `⌥⇧H/J/K/L` and dragging a window onto another swap windows between slots; the shape doesn't change. At the edge, `move --boundaries all-monitors-outer-frame …` goes on to the next display, with Keep layout on or off.
 - **Apps that move their own window**, for example to restore a saved position, are pulled back into their slot.
 - `arrange promote` makes the focused window the main one. It has no default shortcut; record one in **Settings → Shortcuts**.
 - `join-with` and `split` change the tree by hand, so in a shaped layout they switch the workspace to **Free tiling** and say so, with **Undo**.
@@ -40,16 +40,17 @@ A layout gives the same window positions in both states, apart from app minimum 
 
 ## Layouts
 
-One list serves both states, inside AeroSpace's gaps, and it is the same in the panel, the inspector and **Settings → Layouts**: five layouts and **More**.
+One list serves both states, inside AeroSpace's gaps, and it is the same in the panel, the inspector and **Settings → Layouts**: six layouts and **More**.
 
-**Free tiling** · **Main window** · **Even split** · **Grid** · **Centered main** · **More** (Maximize all · Cascade · your custom layouts)
+**Free tiling** · **Main window** · **Even split** · **Grid** · **Centered main** · **Scrolling** · **More** (Maximize all · Cascade · your custom layouts)
 
 - **Main window** is one large window with the others stacked beside it (*Main and stack*) or below it (*Main on top*). **Even split** gives every window the same size, side by side (*Columns*) or stacked (*Rows*). **Grid** puts windows in rows and columns. **Centered main** puts the main window in the middle and the others on both sides, or above and below.
 - **The direction follows the screen**: side by side on a landscape display, stacked on a portrait one. When such a workspace shows on a display of the other shape (a display unplugged, the lid closed, waking from sleep, or moving the workspace), it turns with it: at once with Keep layout on, at the next arrangement with it off. The line under the layouts says which way the workspace runs and whether it follows the screen.
 - **Change to stacked** or **Change to side by side** (the button on the direction line, like `⌥\` in the starter config) fixes the other direction, which then stays on every display. **Flipping back to the direction the screen gives follows the screen again**, so there is no separate setting: if the line says *fixed*, flip until it says *follows the screen*. A workspace upgraded from an earlier version keeps exactly what it had: a stored *Main and stack* stays side by side on a portrait display, and counts as a fixed direction until you flip it.
 - Commands that name a direction (`arrange columns`, `arrange main-top`, `layout h_tiles`, `layout vertical` and the like) fix that direction, as before. Toggles (the direction button, `arrange flip`, `layout horizontal vertical`) follow the rule above.
-- **More** opens in place under the five, with *Maximize all*, *Cascade*, your custom layouts and **Custom…**, which opens **Settings → Layouts**. When a workspace uses one of them, it shows in More's place, so you see it without opening More.
+- **More** opens in place under the six, with *Maximize all*, *Cascade*, your custom layouts and **Custom…**, which opens **Settings → Layouts**. When a workspace uses one of them, it shows in More's place, so you see it without opening More.
 - **Free tiling** is stock AeroSpace: the tree splits wherever windows open, and `join-with`, `split` and `default-root-container-layout` behave as configured. It needs Keep layout on, so it is dimmed while Keep layout is off. **Settings → Window behaviour → Free tiling options** sets the shape and direction of new Free tiling workspaces.
+- **Scrolling** lines the windows up in one long row. New windows open as a new column next to the focused one, half the screen wide on a landscape display. On a portrait one a column takes the full width, and a new window opens below the focused one if that is alone in its column, so you see two at a time. Nothing gets narrower because of a new window. The row moves sideways only as far as needed to show the window with the focus. A line in the panel says how many windows are out of view on the left and right. It needs Keep layout on, and has no direction to change. See [Scrolling workspaces](#scrolling-workspaces).
 - **Cascade** and custom layouts that can't be cut into tiles can only be arranged once. While Keep layout is on they are dimmed; **Settings → Layouts** marks each custom layout **Can be kept** or **This layout can only be arranged once**.
 - **Main and stack**, **Main on top** and **Centered main** put the focused window in the main slot when arranging once.
 - Dialogs and windows you left out of layouts are never moved.
@@ -91,11 +92,11 @@ Choices are stored by workspace name and restored when WorkspaceMenu starts, bef
 
 ## Shortcuts and command line
 
-With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or direction. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
+With built-in tiling and no existing config, the [starter bindings](../WorkspaceMenu/default-config.toml) work immediately. `⌥1–9` switches workspaces, `⌥⇧1–9` moves the window and follows it, and `⌥Tab` switches back. Use `⌥F` to maximize or restore, `⌥T` to float or exclude, `⌥H/J/K/L` to focus, `⌥⇧H/J/K/L` to move, `⌃⌥H/J/K/L` to join a window with the one beside it, `⌥-` / `⌥=` to resize, and `⌥/` / `⌥\` to change layout or direction. `⌥⇧;` enters service mode. Press `Esc` to reload and return. Existing configurations take priority. Check `⌘/` in the main window for your actual bindings.
 
 **Settings → Shortcuts** lists every action. Existing `aerospace.toml` bindings for `layout tiles`/`horizontal` (`⌥/` next layout, `⌥\` flip direction; previous layout, `arrange prev`, has no default key), `layout floating tiling` (`⌥T`) and `flatten-workspace-tree`/`balance-sizes` are reused directly; WorkspaceMenu never seeds duplicate shortcuts on top of them. Built-in defaults (`⌃⌥M` Keep layout on or off, `⌃⌥⇧M` the same for all workspaces, `⌃⌥\` Arrange now, `⌃⌥Z` Undo last arrangement, plus `⌃⌥]` only if your config has no next-layout key) are seeded once where not already covered, and **Restore defaults** re-applies them anytime. Shortcuts you recorded for the former behaviour actions keep working: they now turn Keep layout on or off. Press a combination with ⌘, ⌥ or ⌃, or a function key; Escape cancels and Delete removes the shortcut. A binding in your configuration always keeps its keys: a matching shortcut is refused and is not registered. This is checked again after `reload-config`. If another action already uses the keys, WorkspaceMenu asks before moving them.
 
-Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Switch workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To pick each button yourself, use the **Back button**, **Forward button** and **Middle button** menus (or choose **Custom**): each can go to the previous or next workspace by number on the pointer's display, go back to the last used workspace (on any display, like `⌥Tab`), open the panel, show your shortcuts while held, run Keep layout or any layout action, or keep its normal click. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required. Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too.
+Mouse switching is **off on a new install**. Upgrades keep your setting. Under **Settings → Shortcuts → Mouse buttons**, choose **Workspaces** for Back and Forward or **Forward only** to keep Back in your browser. To set a button yourself, click what it does now: a list with a search opens, with every key of your `aerospace.toml`, every action of WorkspaceMenu, **Last used workspace** and any other keys, such as `⌘C`. **Add a button…** takes any other button of your mouse, also with `⌃`, `⌥` or `⇧` held, and **Hold and move** gives a button four more actions. Under **Trackpad**, below it, swipes and taps with three or four fingers can do the same things. The [manual](manual.md#built-in-mouse-buttons-zero-external-tools) has the details. Grant Accessibility to WorkspaceMenu, even with a separate AeroSpace app. No Karabiner or helper script is required. Side buttons cycle only occupied numbered desktop workspaces on the pointer’s display. With fewer than two such workspaces, while paused or offline, or while holding `⌘`, clicks pass through to the app. Last used workspace isn't tied to the pointer's display; until you have switched workspaces once, its click passes through too.
 
 The bundled CLI adds two commands. **Restore previous** has no default shortcut; record one in **Settings → Shortcuts** or bind the command. You can bind them in your own configuration, for example `alt-shift-m = 'window-mode keep-layout'`.
 
@@ -113,9 +114,32 @@ The bundled CLI adds two commands. **Restore previous** has no default shortcut;
 | Use the workspace's layout now | `arrange apply` |
 | Undo last arrangement | `arrange undo` |
 | Free tiling | `arrange free` |
+| Scrolling | `arrange scrolling` |
 | Make the focused window the main one | `arrange promote` |
 
 The former commands still work: `window-mode automatic` turns Keep layout on, `window-mode on-demand` and `window-mode native` turn it off, and `window-mode toggle` and `window-mode cycle` switch it. Both commands act on the focused workspace, or on `--workspace <name>`; the ones for all workspaces act on every workspace. They work only while WorkspaceMenu runs its built-in engine. Stock AeroSpace does not know them. Their results show in the heads-up, and each change of Keep layout or layout has **Undo** (⌘Z), which restores exactly what was stored before.
+
+### Scrolling workspaces
+
+The usual shortcuts and commands work on the row:
+
+| Command | What it does in a scrolling workspace |
+| --- | --- |
+| `focus left` / `right` | Goes to the next column and scrolls to it |
+| `move left` / `right` | Moves the window or its column along the row; at the end of the row, on to the next display |
+| `join-with left` / `right` | Puts the window on top of or below those in the next column |
+| `resize` | Changes the width of the column, or the height of a window in a stack |
+| `fullscreen` | Full width and back |
+| `balance-sizes`, `flatten-workspace-tree`, `swap` | The same as elsewhere, on the columns |
+| `arrange width-next` | The next column width |
+| `arrange center-column` | Puts the column in the middle of the screen |
+| `arrange first-column`, `arrange last-column` | Goes to the first or last column |
+
+The keys go on to another display with `--boundaries all-monitors-outer-frame`; the manual says [which one](manual.md#direction-keys-and-several-displays).
+
+At the edge of the screen a column that doesn't fit completely shows the part that does. Beside another display it does so only if more than half of it is on this one, and only with **Displays have separate Spaces** on in System Settings → Desktop & Dock, the macOS default. Otherwise it stays out of view until you go there, so that it never shows on the other display. The row then stops where its columns fill the display best, with all of the focused one in view. Where macOS can't draw the next column beside the other display, a picture of it stands in its place; click it to go there. That needs Screen Recording and Slide or Soft; the picture stays in memory. Without it, and with no other column to see, the focused one stands in the middle.
+
+`split`, directions such as `layout vertical`, and `join-with up` / `down` have no meaning there. They change nothing and say why. With the mouse, dragging the edge of a window changes its column only, and a window dropped on another one takes its place. Widths, stacks and the position of the row are kept through a restart. After the Mac itself restarts, windows come back one by one, so the row may stand at another position, with the focused window in view.
 
 ## Upgrading from the three window behaviours
 
@@ -192,7 +216,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **The separate AeroSpace app** has no Keep layout or layouts. It tiles new windows before an outside client can react, and its `layout floating` command resizes windows to an older size. There is no command to read or set a floating window's frame. Use built-in tiling for them; the panel and the settings pages show **Switch…** where they need it. Display pins, spacing, App rules and workspace shortcuts still work.
 - **Keep layout off is native within a workspace.** AeroSpace implements desktop workspaces by moving ordinary windows of hidden workspaces to a screen corner and moving them back later. Positions come back proportionally and are clamped to the screen. A floating window that ends up on another display's visible desktop workspace is moved back to its own workspace's display. Dragging a window to another display moves it to that display's workspace. When a window closes, focus moves to the workspace's most recent window.
 - **Navigation & window commands with Keep layout off.** `focus left/right/up/down` uses true 2D spatial navigation across floating windows (crossing monitor boundaries when configured), `fullscreen` cleanly toggles maximize/restore, `resize` resizes floating windows directly within monitor bounds, `move` / `swap` move or swap the focused window across adjacent layout slots (undoable), and `flatten-workspace-tree` / `balance-sizes` re-apply the workspace layout. `focus dfs-next/dfs-prev` remains tiling-tree-based.
-- **Restarts.** AeroSpace does not remember which workspace a window was on. After WorkspaceMenu starts, existing windows join each display's visible desktop workspace, which then uses its saved setting.
+- **Restarts.** Built-in tiling puts every window back in its workspace after WorkspaceMenu restarts. After the Mac itself restarts it recognizes windows by app, title and size, for up to three minutes, so two windows that look the same may swap places; see [After a restart, an update or a crash](manual.md#after-a-restart-an-update-or-a-crash). The separate AeroSpace app doesn't remember which workspace a window was on: its windows join the workspace each display shows.
 - **Configuration rules.** `on-window-detected` rules that run `layout tiling` fail in workspaces with Keep layout off. The window keeps floating.
 - **Names.** Settings follow workspace names. A different workspace with the same name gets the same settings.
 
@@ -220,7 +244,7 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **新窗口**直接出现在自己的槽位，不会先出现在别处再跳过去。在**主窗口与堆叠**和**主窗口在上**中，新窗口加到堆叠末尾，主窗口不变。
 - **关闭窗口**后其余窗口补位，形状不变。
 - **调整大小**（`⌥-` / `⌥=` 或拖动窗口边缘）时邻居跟着变。你调好的比例（例如更宽的主窗口）在开关窗口后保持不变。`balance-sizes` 重新均分。
-- **移动：** `⌥⇧H/J/K/L` 或把窗口拖到另一个窗口上，会在槽位之间交换窗口，形状不变。
+- **移动：** `⌥⇧H/J/K/L` 或把窗口拖到另一个窗口上，会在槽位之间交换窗口，形状不变。到了边缘，`move --boundaries all-monitors-outer-frame …` 会继续去相邻的显示器，保持布局开着或关着都一样。
 - **App 自己挪动窗口**（例如恢复上次的位置）时，会被拉回槽位。
 - `arrange promote` 把当前窗口设为主窗口。它没有默认快捷键，可以在**设置 → 快捷键**中录制。
 - `join-with` 和 `split` 会手动改树，所以在有形状的布局里执行时，会把工作区切到**自由平铺**并给出提示，可**撤销**。
@@ -238,16 +262,17 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 布局
 
-开关两种状态共用一份布局列表，都在 AeroSpace 间距内排列；面板、检查器和**设置 → 布局**里都是同一份：五种布局加**更多**。
+开关两种状态共用一份布局列表，都在 AeroSpace 间距内排列；面板、检查器和**设置 → 布局**里都是同一份：六种布局加**更多**。
 
-**自由平铺** · **主窗口** · **平分** · **网格** · **居中主窗口** · **更多**（全部最大化 · 层叠 · 你的自定义布局）
+**自由平铺** · **主窗口** · **平分** · **网格** · **居中主窗口** · **卷轴** · **更多**（全部最大化 · 层叠 · 你的自定义布局）
 
 - **主窗口**是一个大窗口，其余窗口叠在旁边（主窗口与堆叠）或下面（主窗口在上）。**平分**让每个窗口一样大，左右并排（等宽分列）或上下排列（等高分行）。**网格**把窗口排成行和列。**居中主窗口**把主窗口放在中间，其余窗口在左右两边或上下。
 - **方向跟随屏幕**：横屏左右排，竖屏上下排。这样的工作区在形状不同的屏幕上显示时（拔掉显示器、合盖、睡眠唤醒或移动工作区），方向跟着变：保持布局开时立即变，关时在下次排列时生效。布局下面的一行会写出工作区现在是左右排还是上下排，以及是否跟随屏幕。
 - **改成上下排**或**改成左右排**（方向那一行的按钮，和初始配置的 `⌥\` 一样）会固定成另一个方向，之后在任何屏幕上都不变。**翻回屏幕本来的方向，就重新跟随屏幕**，所以不需要单独的设置：那一行写着“固定”时，翻到它写“跟随屏幕”为止。从旧版本升级的工作区保持原样：存着的“主窗口与堆叠”在竖屏上仍然左右排，算作固定方向，直到你翻转它。
 - 指明方向的命令（`arrange columns`、`arrange main-top`、`layout h_tiles`、`layout vertical` 等）照旧固定那个方向。切换类的操作（方向按钮、`arrange flip`、`layout horizontal vertical`）遵循上面的规则。
-- **更多**在五种布局下方原地展开，里面是全部最大化、层叠、你的自定义布局和**自定义…**（打开**设置 → 布局**）。工作区用着其中一个时，它会显示在“更多”的位置上，不用展开也能看到。
+- **更多**在六种布局下方原地展开，里面是全部最大化、层叠、你的自定义布局和**自定义…**（打开**设置 → 布局**）。工作区用着其中一个时，它会显示在“更多”的位置上，不用展开也能看到。
 - **自由平铺**就是原版 AeroSpace：窗口在哪里打开就在哪里分割，`join-with`、`split` 和 `default-root-container-layout` 按配置工作。它需要打开保持布局，关时显示为灰色。**设置 → 窗口行为 → 自由平铺选项**设置新的自由平铺工作区的形状和方向。
+- **卷轴**把窗口排成一长条。新窗口在当前窗口旁边单独成一列，横屏上占半个屏幕宽。竖屏上一列占满宽度，当前窗口独占一列时，新窗口就开在它下面，一次能看到两个。其他窗口不会因为新窗口变窄。只在需要露出当前窗口时才横向滚动，而且只滚动刚好够的距离。面板里有一行写着左边和右边还有几个窗口没露出来。它需要打开保持布局，也没有方向可改。用法见[卷轴工作区](#卷轴工作区)。
 - **层叠**和不能切分成平铺的自定义布局只能排一次。保持布局开时它们显示为灰色；**设置 → 布局**为每个自定义布局标出**可以保持**或**这个布局只能排一次**。
 - 排一次时，“主窗口与堆叠”“主窗口在上”和“居中主窗口”会把当前窗口放在主位置。
 - 对话框和不参与布局的窗口不会被移动。
@@ -278,15 +303,25 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 
 ### 快捷键与命令行
 
-使用内置平铺且没有现有配置时，[初始快捷键](../WorkspaceMenu/default-config.toml)可直接使用。`⌥1–9` 切换工作区，`⌥⇧1–9` 移动窗口并跟随，`⌥Tab` 回到刚才的工作区。`⌥F` 最大化或还原，`⌥T` 让窗口浮动或放回布局，`⌥H/J/K/L` 聚焦，`⌥⇧H/J/K/L` 移动，`⌥-` / `⌥=` 调整大小，`⌥/` / `⌥\` 切换布局或方向。`⌥⇧;` 进入服务模式，按 `Esc` 重载配置并返回。已有配置优先，在主窗口按 `⌘/` 查看实际生效的按键。
+使用内置平铺且没有现有配置时，[初始快捷键](../WorkspaceMenu/default-config.toml)可直接使用。`⌥1–9` 切换工作区，`⌥⇧1–9` 移动窗口并跟随，`⌥Tab` 回到刚才的工作区。`⌥F` 最大化或还原，`⌥T` 让窗口浮动或放回布局，`⌥H/J/K/L` 聚焦，`⌥⇧H/J/K/L` 移动，`⌃⌥H/J/K/L` 与旁边的窗口合并，`⌥-` / `⌥=` 调整大小，`⌥/` / `⌥\` 切换布局或方向。`⌥⇧;` 进入服务模式，按 `Esc` 重载配置并返回。已有配置优先，在主窗口按 `⌘/` 查看实际生效的按键。
 
 **设置 → 快捷键**列出所有操作。`aerospace.toml` 中已有的 `layout tiles`/`horizontal`（`⌥/` 下一个布局、`⌥\` 翻转方向；上一个布局 `arrange prev` 没有默认键）、`layout floating tiling`（`⌥T`）与 `flatten-workspace-tree`/`balance-sizes` 会直接复用，绝不重复预置第二套快捷键。内置默认键仅补齐配置文件未覆盖的操作：`⌃⌥M`（开关保持布局）、`⌃⌥⇧M`（所有工作区开关保持布局）、`⌃⌥\`（立即排列）、`⌃⌥Z`（撤销上次排列）；仅当配置文件没有「下一个布局」键时才补充 `⌃⌥]`。随时可点击**恢复默认**。你为原来的窗口行为操作录制的快捷键仍然可用，现在用来开关保持布局。按下包含 ⌘、⌥ 或 ⌃ 的组合键或功能键；按 Esc 取消，按 Delete 清除。配置中的绑定始终优先：相同组合键会被拒绝注册；`reload-config` 后会重新检查。如果组合键已被其他操作使用，WorkspaceMenu 会先询问再移过来。
 
-全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标按键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。想逐个设置时，用**侧后键**、**侧前键**和**中键**三个菜单（或选**自定义**）：每个键可以按编号切到指针所在屏幕的上一个或下一个工作区、回到刚才的工作区（不限屏幕，和 `⌥Tab` 一样）、打开面板、按住时显示快捷键、开关保持布局或执行任意布局操作，或保持原功能。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。侧键只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。“回到刚才的工作区”不看指针在哪个屏幕；还没切换过工作区时，点击也交给原应用。
+全新安装时鼠标侧键切换**默认关闭**，升级保留原设置。在**设置 → 快捷键 → 鼠标按键**选择**切换工作区**，后退和前进键就能切换工作区。选**仅前进键**可保留浏览器的后退功能。想自己设置某个键，点一下它现在的功能，会打开一个可以搜索的列表：`aerospace.toml` 里的每个按键、WorkspaceMenu 的每个操作、**回到刚才的工作区**，以及 `⌘C` 这样的任意按键。**添加按键…**可以加上鼠标的其他按键，也可以是按住 `⌃`、`⌥` 或 `⇧` 时的按键；**按住并移动**让一个键多出四个操作。下面的**触控板**里，三指或四指的轻扫和轻点也能做同样的事。详见[用户手册](manual.zh-CN.md#内置鼠标按键零外部软件)。即使使用独立 AeroSpace，也要为 WorkspaceMenu 授予辅助功能权限。无需 Karabiner 或辅助脚本。侧键只循环切换指针所在屏幕上有桌面窗口的数字工作区。这样的工作区不足两个、暂停、离线或按住 `⌘` 时，侧键交给原应用处理。“回到刚才的工作区”不看指针在哪个屏幕；还没切换过工作区时，点击也交给原应用。
 
 内置命令行工具新增 `window-mode` 和 `arrange` 两条命令，用法见上文英文表格，也可以写进你自己的配置，例如 `alt-shift-m = 'window-mode keep-layout'`：`window-mode keep-layout` 开关保持布局，`keep-layout-on` / `keep-layout-off` 打开或关闭，`toggle-floating` 让当前窗口浮动或放回布局；`arrange <布局 id>` 使用该布局（保持布局开时一直保持，关时排一次；`follow-screen`（主窗口）和 `even-split`（平分）跟随屏幕，`main-left`、`main-top`、`columns`、`rows` 固定方向），`next` / `prev` 下一个 / 上一个布局，`flip` 翻转方向，`apply` 立即使用工作区的布局，`undo` 撤销上次排列，`free` 自由平铺，`promote` 设为主窗口。作用于所有工作区的有：`window-mode keep-layout-all` / `keep-layout-none` 在所有工作区打开 / 关闭保持布局，`keep-layout-all-toggle` 在两者之间切换，`restore-previous` 恢复上次修改全部之前的状态，`arrange all:<布局 id>`（例如 `arrange all:columns` 或 `arrange all:free`）让所有工作区使用该布局。**恢复之前**没有默认快捷键，可以在**设置 → 快捷键**中录制，或绑定这条命令。
 
 旧命令仍然可用：`window-mode automatic` 打开保持布局，`window-mode on-demand` 和 `window-mode native` 关闭，`window-mode toggle` 和 `window-mode cycle` 切换。两条命令默认作用于当前工作区，也可用 `--workspace <名称>` 指定；作用于所有工作区的命令作用于每个工作区。只有 WorkspaceMenu 使用内置引擎时可用，原版 AeroSpace 不识别。结果显示在简短提示中；每次更改保持布局或布局都可**撤销**（⌘Z），准确恢复之前保存的内容。
+
+### 卷轴工作区
+
+平时的快捷键和命令照常使用，作用在这一长条上：`focus left` / `right` 到相邻的列并滚动过去；`move left` / `right` 沿长条移动窗口或整列，到了尽头再去相邻的屏幕；`join-with left` / `right` 把窗口叠进相邻的列；`resize` 改变列宽，或一叠窗口里某个窗口的高度；`fullscreen` 占满宽度，再按一次恢复；`balance-sizes`、`flatten-workspace-tree` 和 `swap` 作用于列。另有四条命令：`arrange width-next` 换下一种列宽，`arrange center-column` 让这一列居中，`arrange first-column` / `arrange last-column` 到第一列 / 最后一列。
+
+加上 `--boundaries all-monitors-outer-frame`，这些键还会去另一块显示器，去哪一块见[用户手册](manual.zh-CN.md#方向键与多块显示器)。
+
+屏幕边缘放不下的列会露出放得下的那部分。如果旁边是另一块显示器，只有超过一半在这块屏幕上时才会露出，而且要打开系统设置 → 桌面与程序坞里的**显示器具有单独的空间**（macOS 默认打开）。否则这一列先藏起来，等你过去再显示，不会出现在另一块显示器上。整排窗口会停在各列把屏幕填得最满的位置，当前窗口始终完整露出。macOS 在靠近另一块显示器的地方画不出下一列时，那里会显示它的画面，点一下就过去；这需要“录屏”权限，切换方式选滑动或柔和，画面只留在内存里。没有画面，旁边也没有别的列能露出来时，当前窗口才居中。
+
+`split`、`layout vertical` 这类指定方向的命令和 `join-with up` / `down` 在这里没有意义，不会改变任何东西，并会说明原因。用鼠标拖动窗口边缘只改变那一列；把窗口放到另一个窗口上，两者交换位置。重启应用后，列宽、叠放和滚动位置都会保留。电脑本身重启后，窗口是一个个回来的，滚动位置可能不同，但当前窗口一定露在屏幕上。
 
 ### 从三种窗口行为升级
 
@@ -363,6 +398,6 @@ These come from how AeroSpace works and cannot be bypassed reliably:
 - **独立 AeroSpace 应用不支持保持布局和布局。** 它会在外部程序响应之前平铺新窗口，其 `layout floating` 命令会把窗口恢复到旧尺寸，而且没有读取或设置浮动窗口位置的命令。请使用内置平铺；面板和设置页会在需要时提供**切换…**。固定显示器、间距、应用规则和工作区快捷键仍然可用。
 - **保持布局关时仅在工作区内是原生的。** AeroSpace 通过把隐藏工作区的普通窗口移到屏幕角落来实现工作区，切回时按比例恢复位置，并限制在屏幕范围内。浮动窗口如果落在其他显示器的可见桌面工作区上，会被移回所属工作区的显示器。把窗口拖到其他显示器会使它归入该显示器的工作区。关闭窗口后，焦点移到该工作区最近使用的窗口。
 - **保持布局关时的导航与窗口命令：** `focus left/right/up/down` 在浮动窗口间按真正的 2D 空间方向聚焦（并兼容跨屏）；`fullscreen` 干净地切换最大化与还原；`resize` 可直接缩放浮动窗口；`move` / `swap` 会沿方向移动或与相邻槽位交换（可撤销），`flatten-workspace-tree` / `balance-sizes` 会重新套用工作区布局。`focus dfs-next/dfs-prev` 仍基于平铺树顺序。
-- **重新启动：** AeroSpace 不会记住窗口原来所在的工作区。WorkspaceMenu 启动后，现有窗口会归入各显示器当前可见的桌面工作区，并使用该工作区保存的设置。
+- **重新启动：** 使用内置平铺时，WorkspaceMenu 重启后每个窗口都回到原来的工作区。电脑本身重启后，它在三分钟之内按应用、标题和大小来认窗口，所以两个看起来一样的窗口可能互换位置，详见[重启、更新或崩溃之后](manual.zh-CN.md#重启更新或崩溃之后)。独立 AeroSpace 应用不记得窗口原来在哪个工作区，窗口会归入各显示器正在显示的工作区。
 - **配置规则：** 在保持布局关的工作区中，执行 `layout tiling` 的 `on-window-detected` 规则会失败，窗口保持浮动。
 - **名称：** 设置按工作区名称保存，同名的其他工作区会沿用相同设置。

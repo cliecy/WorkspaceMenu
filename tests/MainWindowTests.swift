@@ -95,12 +95,28 @@ private func testWorkspaceTiles() {
     let shown = WorkspacesPage.split(spaces, showEmpty: true)
     checkWindow(shown.tiles.count == 4 && shown.empty.isEmpty, "Show empty makes every workspace a tile")
 
-    checkWindow(WorkspacesPage.sideBySide(displays: 2, width: 600), "Two displays sit side by side at 600 pt")
-    checkWindow(!WorkspacesPage.sideBySide(displays: 2, width: 599), "Narrower content stacks the cards")
-    checkWindow(!WorkspacesPage.sideBySide(displays: 1, width: 1200), "One display is one card")
-    checkWindow(WorkspacesPage.columns(980, inspector: true) >= 1, "At least one column")
-    checkWindow(WorkspacesPage.columns(1600, inspector: false) > WorkspacesPage.columns(980, inspector: true),
-                "A wider window fits more tiles in a row")
+    checkWindow(WorkspacesPage.sideBySide(displays: 2, width: 600, inspector: true), "Two displays sit side by side at 600 pt")
+    checkWindow(!WorkspacesPage.sideBySide(displays: 2, width: 599, inspector: true), "Narrower content stacks the cards")
+    checkWindow(!WorkspacesPage.sideBySide(displays: 1, width: 1200, inspector: true), "One display is one card")
+    // Issue 43: opening the Inspector takes its width from the page, and no display moves, whatever the window's size
+    let taken = DS.Width.inspector + DS.Space.gutter
+    for window in stride(from: CGFloat(760), through: 2400, by: 20) {
+        let closed = window - DS.Width.sidebar - DS.Space.gutter - 2 * DS.Space.xl
+        checkWindow(WorkspacesPage.sideBySide(displays: 2, width: closed, inspector: false)
+                        == WorkspacesPage.sideBySide(displays: 2, width: closed - taken, inspector: true), "The displays stay where they are at \(window)")
+    }
+
+    // Two cards beside each other: 1 2 / 3 and 4 5 / 6, with 7 as an empty pill under the first
+    func tile(_ x: CGFloat, _ y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 160, height: 88) }
+    let map = ["1": tile(0, 0), "2": tile(170, 0), "3": tile(0, 98), "4": tile(400, 0), "5": tile(570, 0), "6": tile(400, 98),
+               "7": CGRect(x: 40, y: 200, width: 30, height: 20)], all = ["1", "2", "3", "7", "4", "5", "6"]
+    func go(_ from: String, _ dx: Int, _ dy: Int) -> String? { WorkspacesPage.neighbour(of: from, dx: dx, dy: dy, frames: map, order: all) }
+    checkWindow(go("2", 1, 0) == "4" && go("4", -1, 0) == "2", "→ and ← go on to the card beside")
+    checkWindow(go("1", 0, 1) == "3" && go("4", 0, 1) == "6" && go("6", 0, -1) == "4", "↓ and ↑ stay in their column")
+    checkWindow(go("5", 0, 1) == "6" && go("3", 0, 1) == "7" && go("7", 0, -1) == "3", "↓ finds the nearest one, and an empty workspace too")
+    checkWindow(go("1", 0, -1) == nil && go("7", 0, 1) == nil, "Nothing above the first row or under the last")
+    checkWindow(go("5", 1, 0) == "6" && go("1", -1, 0) == "1", "At the end of a row → goes on, and ← stops at the start")
+    checkWindow(WorkspacesPage.neighbour(of: "9", dx: 1, dy: 0, frames: map, order: all) == nil, "One that isn't there has no neighbour")
 
     let order = ["1", "2", "3"]
     checkWindow(WorkspacesPage.step(order, from: nil, by: 1) == "1", "→ with nothing selected starts at the first")

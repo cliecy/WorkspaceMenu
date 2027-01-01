@@ -37,6 +37,11 @@ extension Workspace {
 /// Swaps two windows' slots when they are in the same workspace that keeps a layout. `swapWindows` calls it,
 /// so the swap command and dropping a window on another one keep the slot order in step with the tree.
 @MainActor func swapSlots(_ first: Window, _ second: Window) {
+    if let workspace = first.scrollingWorkspace, workspace === second.nodeWorkspace {
+        workspace.conformToLayout()
+        strips[workspace.name]?.strip.swap(first.windowId.rawId, second.windowId.rawId) // The caller swaps them in the tree
+        return
+    }
     guard let workspace = first.nodeWorkspace, workspace === second.nodeWorkspace,
           workspace.keptRecipe != nil, var order = slotOrders[workspace.name],
           let i = order.firstIndex(of: first.windowId), let j = order.firstIndex(of: second.windowId)
@@ -45,12 +50,29 @@ extension Workspace {
     slotOrders[workspace.name] = order
 }
 
+/// Two tiled windows of different workspaces take each other's places. False if one of them has no tile of its own now.
+@MainActor func swapAcrossWorkspaces(_ first: Window, _ second: Window) -> Bool {
+    guard let one = first.nodeWorkspace, let other = second.nodeWorkspace, one !== other,
+          first.parent is TilingContainer, second.parent is TilingContainer, !first.isFullscreen, !second.isFullscreen
+    else { return false }
+    for (workspace, old, new) in [(one, first, second), (other, second, first)] {
+        slotOrders[workspace.name] = slotOrders[workspace.name]?.map { $0 == old.windowId ? new.windowId : $0 }
+        noteReplaced(old.windowId, by: new.windowId, workspace.name)
+        strips[workspace.name]?.strip.renumber { $0 == old.windowId.rawId ? new.windowId.rawId : $0 }
+    }
+    swapWindows(mruDominant: first, second)
+    return true
+}
+
 /// `move <direction>` in a workspace that keeps a layout: swap with the nearest window in that direction.
 /// Returns nil when there is none, so the command can fall back to its usual boundary handling.
+/// In a scrolling workspace the strip knows what moving means.
 @MainActor func moveBySwappingSlots(_ window: Window, _ direction: CardinalDirection) -> Bool? {
-    guard let (parent, _, neighborIndex) = window.closestParent(hasInhabitedChildrenInDirection: direction, withLayout: nil),
-          let target = parent.children[neighborIndex].findInhabitedLeafWindowRecursive(snappedTo: direction.opposite)
-    else { return nil }
+    if let workspace = window.scrollingWorkspace { return moveInStrip(window, direction, workspace) }
+    guard let workspace = window.nodeWorkspace, case let seen = Surroundings(window, in: workspace).look(direction), var target = seen.window else { return nil }
+    if let back = DisplayPath.shared.swappedWith(window, direction), let (parent, index) = seen.neighbour,
+       let other = parent.children[index].allLeafWindowsRecursive.first(where: { $0.windowId == back && $0.lifeStatus.isInhabited }) { target = other }
+    DisplayPath.shared.swapped(window, target, direction)
     swapWindows(mruDominant: window, target)
     return true
 }
@@ -107,18 +129,13 @@ extension Workspace {
 /// The first slot order of a workspace whose floating windows are about to tile: each window goes to the slot
 /// nearest to where it floats. Positions are fractions of the workspace, top-left origin.
 @MainActor func seedSlotOrderFromFloating(_ workspace: Workspace, _ positions: [(id: OpaqueWindowId, x: CGFloat, y: CGFloat)]) {
-    guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
-          let slots = recipe.shape(positions.count, portrait: workspace.isPortrait)?.unitRects
-    else { return }
-    let cost = positions.map { p in
-        slots.map { slot in
-            let dx = Double(p.x - slot.minX), dy = Double(p.y - slot.minY)
-            return dx * dx + dy * dy
-        }
+    if tilingLayout(of: workspace.name) == .scrolling, strips[workspace.name] == nil {
+        slotOrders[workspace.name] = positions.sorted { ($0.x, $0.y) < ($1.x, $1.y) }.map(\.id) // Columns from left to right
+        return
     }
-    var bySlot = [OpaqueWindowId?](repeating: nil, count: positions.count)
-    for (row, slot) in LayoutShapes.assignment(cost).enumerated() { bySlot[slot] = positions[row].id }
-    slotOrders[workspace.name] = bySlot.compactMap { $0 }
+    guard let recipe = workspace.keptRecipe, slotOrders[workspace.name] == nil, positions.count > 1,
+          let order = recipe.order(of: positions, portrait: workspace.isPortrait) else { return }
+    slotOrders[workspace.name] = order
 }
 
 /// Reports workspaces whose windows changed since the last layout pass: windows opened, closed, moved in or out,

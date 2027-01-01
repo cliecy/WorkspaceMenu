@@ -13,12 +13,14 @@ struct SplitCommand: Command {
         guard let window = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
+        if window.isTabBehind { return .fail(io.err(window.isTabBehindMessage)) } // WorkspaceMenu
         switch window.windowParentCases {
             case nil: return .fail(io.err(bugPrompt()))
             case .floatingWindowsContainer:
                 // Nothing to do for floating and macOS native fullscreen windows
                 return .fail(io.err("Can't split floating windows"))
             case .tilingContainer(let parent):
+                if window.scrollingWorkspace != nil { return splitInStrip(io) } // WorkspaceMenu
                 // WorkspaceMenu: splitting reshapes the tree by hand, so a workspace that kept a layout becomes a free tree.
                 if target.workspace.keptRecipe != nil { target.workspace.chooseTilingLayout(.free) }
                 let orientation: Orientation = switch args.arg.val {

@@ -96,7 +96,7 @@ private func space(_ name: String, visible: Bool = false, focus: Bool = false, s
 
 @MainActor
 private func testMessages() {
-    let suite = "WorkspaceMenu.maximized.\(UUID().uuidString)"
+    let suite = testSuite("WorkspaceMenu.maximized")
     let defaults = UserDefaults(suiteName: suite)!
     let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     try! FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

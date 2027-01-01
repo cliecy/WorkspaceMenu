@@ -12,6 +12,17 @@ import Common
 /// only if there is no desktop window for macOS to activate.
 @MainActor public var workspaceMenuSwitchRequested: (@MainActor (Int?) -> Void)?
 
+/// An empty workspace: the invisible window on this screen gets the keyboard once our app is in front, which the engine
+/// asks for. False if there is none, or if it isn't on the Space that is showing.
+@MainActor public var workspaceMenuHoldDesktop: (@MainActor (Int) -> Bool)?
+/// The invisible window has the keyboard.
+@MainActor public var workspaceMenuDesktopHasKeyboard: (@MainActor () -> Bool)?
+/// The invisible window has got the keyboard. If the engine hasn't asked for that, for example because our settings have
+/// closed, the focused window gets it back. macOS says nothing by itself, because our app was in front already.
+@MainActor public func workspaceMenuDesktopGotKeyboard() {
+    if TrayMenuModel.shared.isEnabled { RefreshOwner.shared.request(.look, .menuBarButton) }
+}
+
 @MainActor public var workspaceMenuSpacesChanged: (@MainActor () -> Void)?
 @MainActor private var reportedSpaces = Set<OpaqueWindowId>()
 
@@ -59,8 +70,15 @@ public struct NativeSpaceWindow: Sendable {
           let window = MacWindow.allWindowsMap[OpaqueWindowId(id)], window.inNativeSpace,
           window.lifeStatus != .dead, window.macApp.pid == pid,
           window.macApp.nativeWindowId(of: window.windowId) == nativeID else { return false }
-    window.nativeFocus()
+    // The focus of the model goes there first. Otherwise the next refresh asks for the window that still has it
+    FocusOwner.shared.choose(window)
+    RefreshOwner.shared.request(.layout, .menuBarButton)
     return true
+}
+
+/// Nothing newer has been asked for since `workspaceMenuRaiseSpace`.
+@MainActor public func workspaceMenuIsStillWanted(_ id: UInt64) -> Bool {
+    FocusOwner.shared.requests.isAskedFor(OpaqueWindowId(id)) && FocusOwner.shared.requests.newest?.target?.window.rawId == id
 }
 
 /// A short-lived capability for one visible desktop. Never recreate a vanished
@@ -114,7 +132,7 @@ public struct NativeSpaceWindow: Sendable {
         guard valid, let window = resolve(item), window.inNativeSpace else { return }
         // A write may time out even when macOS accepts it. Only a later AX read counts.
         _ = try? await window.macApp.setNativeFullscreen(window.windowId, false)
-        scheduleCancellableCompleteRefreshSession(.menuBarButton)
+        RefreshOwner.shared.request(.app(item.pid), .menuBarButton)
     }
 
     public func move(_ item: NativeSpaceWindow) -> Bool {

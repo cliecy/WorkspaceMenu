@@ -62,23 +62,6 @@ struct WindowModeLayoutTest {
         try await enforceWorkspaceWindowModes()
     }
 
-    @Test func nativeSpaceClearsRecentUnhideAndRestoresFloatingParent() async throws {
-        let ws = Workspace.get(byName: "B")
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(20, 30, 600, 400))
-        try await window.hideInCorner(.bottomLeftCorner)
-        let parked = try #require(window.rect)
-        window.unhideFromCorner(now: 1)
-        window.enterNativeSpace(on: ws)
-        #expect(window.cornerSafeRect(parked, now: 1.1)?.topLeftCorner == parked.topLeftCorner)
-        guard case .macos(let kind) = window.layoutReason else {
-            Issue.record("Missing original parent")
-            return
-        }
-        try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: kind, workspace: ws, .nonCancellable)
-        #expect(window.nodeWorkspace === ws)
-        #expect(window.isFloating)
-    }
-
     @Test func collectionRequiresDesktopParentAndRespectsMode() {
         let origin = Workspace.get(byName: "origin")
         let target = Workspace.get(byName: "target")
@@ -99,14 +82,7 @@ struct WindowModeLayoutTest {
     @Test func nativeSpaceIsNotADesktopTarget() async throws {
         let ws = Workspace.get(byName: "A")
         let full = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(100, 100, 640, 480))
-        try await full.hideInCorner(.bottomRightCorner)
-        #expect(full.isHiddenInCorner)
         full.enterNativeSpace(on: ws)
-        #expect(!full.isHiddenInCorner)
-        let writes = full.frames.count
-        try await full.hideInCorner(.bottomLeftCorner)
-        full.unhideFromCorner()
-        #expect(full.frames.count == writes)
         #expect(ws.toLiveFocus().windowOrNil == nil)
         for flags in ["--fail-if-noop", "--auto-back-and-forth"] {
             #expect(full.focusWindow())
@@ -315,7 +291,7 @@ struct WindowModeLayoutTest {
         assertTrue(w1.focusWindow())
         assertTrue(ws.isVisible)
 
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         assertEquals(w1.frames.count, 0)
         assertEquals(w2.frames.count, 0)
         assertNil(w1.lastAppliedLayoutPhysicalRect)
@@ -330,7 +306,7 @@ struct WindowModeLayoutTest {
         assertTrue(w1.focusWindow())
         assertTrue(ws.isVisible)
 
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         assertEquals(w1.frames.count, 1)
         assertEquals(w2.frames.count, 1)
         assertNotNil(w1.lastAppliedLayoutPhysicalRect)
@@ -344,138 +320,10 @@ struct WindowModeLayoutTest {
         assertTrue(window.focusWindow())
         assertTrue(ws.isVisible)
 
-        try await ws.layoutWorkspace()
+        try await layOut(ws)
         assertEquals(window.frames.count, 0)
         assertEquals(window.rect?.topLeftCorner, Point(x: 200, y: 150))
         assertTrue(window.isFloating)
-    }
-
-    // MARK: - move-mouse during a workspace switch (without posting real mouse events)
-
-    @Test func mouseUsesRestoredFloatingFrameOnBothSidesOfUnhide() async throws {
-        let ws = Workspace.get(byName: name)
-        let initial = rect(480, 270, 400, 300)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: initial)
-        for corner in [OptimalHideCorner.bottomRightCorner, .bottomLeftCorner] {
-            window.rect = initial
-            try await window.hideInCorner(corner)
-            let parked = try #require(window.rect)
-            assertEquals(parked.minX, corner == .bottomRightCorner ? 1919 : -399)
-            assertEquals(parked.minY, 1079)
-            if corner == .bottomLeftCorner { window.lastFloatingSize = nil } // Exercise AX size fallback.
-            let before = await mouseTargetRect(window)
-            assertEquals(before?.center, initial.center)
-            assertEquals(before?.size, initial.size)
-            assertEquals(window.rect?.topLeftCorner, parked.topLeftCorner)
-
-            window.unhideFromCorner()
-            assertEquals(window.rect?.topLeftCorner, before?.topLeftCorner)
-            window.rect = parked // Electron still reports the previous position after the AX write.
-            assertEquals(await mouseTargetRect(window)?.center, initial.center)
-            let dragged = rect(50, 80, 500, 250)
-            window.rect = dragged
-            assertEquals(await mouseTargetRect(window)?.center, dragged.center)
-            window.rect = parked
-            assertEquals(await mouseTargetRect(window)?.center, parked.center, additionalMsg: "Live read retired the guard")
-        }
-    }
-
-    @Test func parkedWindowThatPushesBackIsNotReparked() async throws {
-        let ws = Workspace.get(byName: name)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(480, 270, 239, 531))
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 1)
-        let parked = try #require(window.rect)
-
-        // iPhone Mirroring moves itself back so a sliver stays visible: leave it there.
-        let settled = rect(parked.minX + 17, parked.minY - 77, 239, 531)
-        window.rect = settled
-        try await window.hideInCorner(.bottomLeftCorner)
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 1, additionalMsg: "No flicker loop")
-        assertEquals(window.rect?.topLeftCorner, settled.topLeftCorner)
-
-        // A window that wandered back on screen is parked again.
-        window.rect = rect(300, 200, 239, 531)
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 2)
-        assertEquals(window.rect?.topLeftCorner, parked.topLeftCorner)
-
-        // Restoring still uses the position from before the first park.
-        window.unhideFromCorner()
-        assertEquals(window.rect?.topLeftCorner, Point(x: 480, y: 270))
-    }
-
-    @Test func settledParkedWindowStillFollowsCornerSizeAndMonitorChanges() async throws {
-        let ws = Workspace.get(byName: name)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(480, 270, 239, 531))
-        try await window.hideInCorner(.bottomLeftCorner)
-        let parked = try #require(window.rect)
-        window.rect = rect(parked.minX + 17, parked.minY - 77, 239, 531) // Settled next to the corner.
-
-        // Another corner is a new target, so the window is parked there.
-        try await window.hideInCorner(.bottomRightCorner)
-        assertEquals(window.frames.count, 2)
-        assertEquals(window.rect?.topLeftCorner, Point(x: 1919, y: 1079))
-
-        // A bottom-left origin depends on the width: a resized window is parked again.
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 3)
-        window.rect = rect(window.rect!.minX, window.rect!.minY, 400, 531)
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 4)
-        assertEquals(window.rect?.topLeftCorner, Point(x: -399, y: 1079))
-
-        // The display changed size (resolution or arrangement): the corner moved, so park again.
-        unsafe testMonitorInfos = [makeTestMonitorInfo(id: 0, name: "Bigger", rect: rect(0, 0, 2560, 1440))]
-        rearrangeMonitorsForTests()
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(window.frames.count, 5)
-        assertEquals(window.rect?.topLeftCorner, Point(x: -399, y: 1439))
-    }
-
-    @Test func mouseRestoreClampsAndSurvivesAnImmediateSecondSwitch() async throws {
-        let ws = Workspace.get(byName: name)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: rect(1750, -25, 400, 250))
-        try await window.hideInCorner(.bottomRightCorner)
-        let parked = window.rect
-        let target = Point(x: 1520, y: 0)
-        assertEquals(await mouseTargetRect(window)?.topLeftCorner, target)
-        window.unhideFromCorner()
-        assertEquals(window.rect?.topLeftCorner, target)
-        window.rect = parked
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertEquals(await mouseTargetRect(window)?.topLeftCorner, target)
-    }
-
-    @Test func mouseUsesLiveFrameAfterTimeoutOrExplicitArrangement() async throws {
-        let ws = Workspace.get(byName: name)
-        let initial = rect(480, 270, 400, 300)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.floatingWindowsContainer, rect: initial)
-        assertEquals(await mouseTargetRect(window)?.center, initial.center)
-        try await window.hideInCorner(.bottomRightCorner)
-        let parked = try #require(window.rect)
-        window.unhideFromCorner(now: ProcessInfo.processInfo.systemUptime - 1)
-        window.rect = parked
-        assertEquals(await mouseTargetRect(window)?.center, parked.center)
-        window.rect = initial
-        try await window.hideInCorner(.bottomRightCorner)
-        window.unhideFromCorner()
-        assertEquals(workspaceMenuSetFrames([1: CGRect(x: 20, y: 30, width: 500, height: 400)], workspace: name), 1)
-        window.rect = parked
-        assertEquals(await mouseTargetRect(window)?.center, parked.center)
-    }
-
-    @Test func mouseAvoidsParkedTileUntilLayoutIsKnown() async throws {
-        let ws = Workspace.get(byName: name)
-        let initial = rect(200, 150, 450, 350)
-        let window = LayoutTestFrameWindow(id: 1, parent: ws.rootTilingContainer, rect: initial)
-        try await window.hideInCorner(.bottomLeftCorner)
-        assertNil(await mouseTargetRect(window))
-        window.unhideFromCorner()
-        assertNil(await mouseTargetRect(window))
-        window.lastAppliedLayoutPhysicalRect = initial
-        assertEquals(await mouseTargetRect(window)?.center, initial.center)
     }
 
     // MARK: - workspaceMenuSetFrames

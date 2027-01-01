@@ -11,6 +11,7 @@ struct MoveCommand: Command {
         guard let currentWindow = target.windowOrNil else {
             return .fail(io.err(noWindowIsFocused))
         }
+        if currentWindow.isTabBehind { return .fail(io.err(currentWindow.isTabBehindMessage)) } // WorkspaceMenu
         if await shouldFailBecauseFullscreen_nonCancellable(
             window: currentWindow,
             failIfFullscreen: args.failIfFullscreen,
@@ -24,16 +25,15 @@ struct MoveCommand: Command {
                 // WorkspaceMenu: in a workspace that keeps a layout, moving swaps slots so the layout's shape stays.
                 // With no window that way, the window is at the workspace's edge: go straight to the boundary
                 // handling, since moving out of a nested container would only be undone by the layout.
-                if let workspace = currentWindow.nodeWorkspace, workspace.keptRecipe != nil {
-                    if moveBySwappingSlots(currentWindow, direction) == true { return .succ }
+                if let workspace = currentWindow.nodeWorkspace, workspace.keepsLayout {
+                    if let moved = moveBySwappingSlots(currentWindow, direction) { return .from(bool: moved) }
                     if args.boundaries == .workspace, args.boundariesAction == .createImplicitContainer {
                         return .succ // The layout owns the tree: no implicit container. Like `stop`.
                     }
                     return hitWorkspaceBoundaries(currentWindow, workspace, io, args, direction, env)
                 }
-                guard let indexOfCurrent = currentWindow.ownIndex(in: .all) else { return .fail(io.err(bugPrompt())) }
-                if parent.orientation == direction.orientation,
-                   let siblingIndex = parent.inhabitedSiblingIndex(of: indexOfCurrent, in: direction)
+                if let (neighbourParent, siblingIndex) = Surroundings(currentWindow, in: target.workspace).look(direction).neighbour,
+                   neighbourParent === parent
                 {
                     switch parent.children[siblingIndex].tilingTreeNodeCasesOrDie().resolvedThroughMustBeFlattenedRecursive() {
                         case .tilingContainer(let topLevelSiblingTargetContainer):
@@ -47,6 +47,9 @@ struct MoveCommand: Command {
                     return moveOut(tilingWindow: currentWindow, direction: direction, io, args, env)
                 }
             case .floatingWindowsContainer: // floating window
+                if args.boundaries == .allMonitorsOuterFrame, let workspace = currentWindow.nodeWorkspace {
+                    return await moveFloating(currentWindow, in: workspace, args, io) // WorkspaceMenu
+                }
                 if let workspace = currentWindow.nodeWorkspace, workspace.windowMode == .onDemand,
                    let handler = workspaceMenuActionHandler
                 {
@@ -80,16 +83,15 @@ struct MoveCommand: Command {
                     return .succ
             }
         case .allMonitorsOuterFrame:
-            guard let (monitors, index) = window.nodeMonitorInfo?.findRelativeMonitor(inDirection: direction) else {
+            let surroundings = Surroundings(window, in: workspace)
+            let seen = surroundings.look(direction)
+            guard seen.wrappedDisplay != nil else {
                 return .fail(io.err("Should never happen. Can't find the current monitor"))
             }
 
-            if monitors.indices.contains(index) {
-                let moveNodeToMonitorArgs = MoveNodeToMonitorCmdArgs(target: .direction(direction))
-                    .with(\.windowId, window.windowId)
-                    .with(\.focusFollowsWindow, globalFocus.windowOrNil == window)
-
-                return MoveNodeToMonitorCommand(args: moveNodeToMonitorArgs).run(env, io)
+            if let targetMonitor = seen.display {
+                return moveNode(window, to: targetMonitor, direction, surroundings, io,
+                                focusFollowsWindow: globalFocus.windowOrNil == window, failIfNoop: false)
             } else {
                 return hitAllMonitorsOuterFrameBoundaries(window, workspace, args, direction)
             }
@@ -106,6 +108,7 @@ struct MoveCommand: Command {
         case .stop: return .succ
         case .fail: return .fail
         case .createImplicitContainer:
+            if workspace.keepsLayout { return .succ } // WorkspaceMenu: like `stop`
             createImplicitContainerAndMoveWindow(window, workspace, direction)
             return .succ
     }

@@ -8,6 +8,11 @@ struct ResizeCommand: Command {
     func run(_ env: CmdEnv, _ io: CmdIo) async -> BinaryExitCode {
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
 
+        // WorkspaceMenu: a scrolling workspace has widths of its own.
+        if let window = target.windowOrNil, let workspace = window.scrollingWorkspace {
+            return resizeInStrip(window, args, workspace, io)
+        }
+
         let candidates = target.windowOrNil?.parentsWithSelf
             .filter { ($0.parent as? TilingContainer)?.layout == .tiles }
             .filter {

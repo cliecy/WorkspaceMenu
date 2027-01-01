@@ -1,0 +1,43 @@
+A window whose app lets nobody picture it (sharing state 0) gives no picture, and a stored one is dropped.
+Without this the fallback pictures what lies behind the window.
+
+diff --git a/Sources/DefiMacOS/Capture/WindowCaptureBackend.swift b/Sources/DefiMacOS/Capture/WindowCaptureBackend.swift
+index 4f56097..549e42e 100644
+--- a/Sources/DefiMacOS/Capture/WindowCaptureBackend.swift
++++ b/Sources/DefiMacOS/Capture/WindowCaptureBackend.swift
+@@ -21,7 +21,7 @@ private let windowCaptureDirectRaw: (@Sendable ([CGWindowID]) -> [CGImage]?)? =
+   return { windowIDs in
+     // Only windows WindowServer shows: macOS 27 draws an alert through a separate host
+     // window, and capturing the alert's own hidden window blanks it until it redraws.
+-    var windowIDs = ribbonProxyWindowDescriptions(windowIDs)
++    var windowIDs = windowCaptureShareable(windowIDs)
+       .filter { ($0[kCGWindowIsOnscreen as String] as? Bool) == true }
+       .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+     guard !windowIDs.isEmpty else { return nil }
+@@ -48,11 +48,25 @@ private let windowCaptureCompositeRaw: (@Sendable (CGWindowID, CGRect) -> CGImag
+   let listOptions: UInt32 = (1 << 2) | (1 << 3)
+   let imageOptions: UInt32 = (1 << 0) | (1 << 3)
+   return { windowID, rect in
+-    guard rect.width >= 1, rect.height >= 1 else { return nil }
++    guard rect.width >= 1, rect.height >= 1, !windowCaptureShareable([windowID]).isEmpty else { return nil }
+     return capture(rect, listOptions, windowID, imageOptions)?.takeRetainedValue()
+   }
+ }()
+ 
++/// WorkspaceMenu: without the windows whose app lets nobody picture them (`NSWindow.SharingType.none`),
++/// and without the pictures we may have of them from before. The desktop's own windows always count.
++func windowCaptureShareable(_ numbers: [CGWindowID], store: WindowCaptureStore = .shared,
++  descriptions: ([CGWindowID]) -> [NSDictionary] = ribbonProxyWindowDescriptions) -> [NSDictionary] {
++  let windows = descriptions(numbers)
++  let protected = windows.filter {
++    ($0[kCGWindowSharingState as String] as? NSNumber)?.intValue == 0 && ($0.cgWindowLayer ?? 0) >= 0
++  }
++  guard !protected.isEmpty else { return windows }
++  let pictures = store.pictureIDs, ids = Set(protected.compactMap(\.cgWindowNumber))
++  if !pictures.isDisjoint(with: ids) { store.retainPictures(pictures.subtracting(ids)) }
++  return windows.filter { window in !protected.contains { $0 === window } }
++}
++
+ /// A capture takes tens of milliseconds; one still running past this has stalled.
+ let windowCaptureDeadline: TimeInterval = 0.25
+ 

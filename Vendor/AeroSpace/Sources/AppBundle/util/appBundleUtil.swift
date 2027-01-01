@@ -32,23 +32,10 @@ public func workspaceMenuWillQuit() {
 private struct AppServerTerminationHandler: TerminationHandler {
     @MainActor
     func beforeTermination() {
-        // Make all windows fullscreen before Quit
-        for window in MacWindow.allWindowsMap.values where !window.inNativeSpace {
-            // WorkspaceMenu: a visible window that floats because of its workspace's window mode already has
-            // the geometry the user chose. Leave it where it is.
-            if !window.isHiddenInCorner && keepsGeometryOnQuit(window.windowId) { continue }
-            // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
-            // that's why it's not allowed to use `.parent` call in here
-            let monitor = window.macApp.getAxRectForTermination(window.windowId)?.center.monitorApproximation ?? mainMonitorInfo
-            let monitorVisibleRect = monitor.visibleRect
-            let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
-            // WorkspaceMenu: include the monitor origin so windows stay on their own display.
-            let point = Point(
-                x: monitorVisibleRect.topLeftX + (monitorVisibleRect.width - windowSize.width) / 2,
-                y: monitorVisibleRect.topLeftY + (monitorVisibleRect.height - windowSize.height) / 2,
-            )
-            window.macApp.setAxFrameForTermination(window.windowId, point, windowSize)
-        }
+        // WorkspaceMenu: as when the app quits by itself
+        let main = ScreenArea(frame: mainMonitorInfo.rect.cgRect, visible: mainMonitorInfo.visibleRect.cgRect)
+        let frames = WindowPlaces.quitFrames(workspaceMenuWindowPlacements(), fallback: main)
+        workspaceMenuRestoreFramesForQuit(frames, timeout: 1)
     }
 }
 
@@ -60,6 +47,7 @@ func terminateApp() -> Never {
 
 extension String {
     func copyToClipboard() {
+        if isUnitTest { return } // WorkspaceMenu
         let pasteboard = NSPasteboard.general
         pasteboard.declareTypes([.string], owner: nil)
         pasteboard.setString(self, forType: .string)

@@ -10,7 +10,8 @@ struct MoveWorkspaceToMonitorCommand: Command {
         let focusedWorkspace = target.workspace
         let prevMonitor = focusedWorkspace.workspaceMonitorInfo
 
-        switch args.target.val.resolve(target.workspace.workspaceMonitorInfo, wrapAround: args.wrapAround) {
+        let surroundings = Surroundings(target.windowOrNil, in: target.workspace)
+        switch args.target.val.resolve(surroundings, wrapAround: args.wrapAround) {
             case .success(let targetMonitor):
                 if targetMonitor.monitorId_oneBased == prevMonitor.monitorId_oneBased {
                     return .succ
@@ -21,6 +22,9 @@ struct MoveWorkspaceToMonitorCommand: Command {
                         prevMonitor.setVisibleWorkspace(stubWorkspace),
                         "getStubWorkspace generated incompatible stub workspace (\(stubWorkspace)) for the monitor (\(prevMonitor)",
                     )
+                    if let direction = args.target.val.directionOrNil { // WorkspaceMenu
+                        DisplayPath.shared.crossed(direction, surroundings, to: targetMonitor, leaving: nil)
+                    }
                     return .succ
                 } else {
                     return .fail(io.err(

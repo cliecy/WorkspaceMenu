@@ -270,7 +270,7 @@ private final class FakeSource: WindowPictureSource, @unchecked Sendable {
 
 @MainActor
 private final class Fixture {
-    let suite = "WindowCardTests.\(UUID().uuidString)"
+    let suite = testSuite("WindowCardTests")
     let defaults: UserDefaults
     let pictures: WindowPictures
     let source: FakeSource
@@ -555,7 +555,7 @@ func testPanelCapturesOnlyWhileOpen() {
     var actions: [AppAction] = []
     model.perform = { actions.append($0) }
     model.connection = .online
-    model.axTrusted = true
+    model.noteAccess(.all)
     model.screens = { [ScreenSnapshot(number: 1, index: 0, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), builtIn: true)] }
     var one = Workspace(screen: 1, name: "1", visible: true, focus: true, display: "Built-in")
     one.windows = [Workspace.WindowEntry(id: 11, app: "A", pid: 1), Workspace.WindowEntry(id: 12, app: "A", pid: 1)]

@@ -16,7 +16,7 @@ private func checkHotkey(_ result: Bool, _ message: String, line: UInt = #line) 
 
 @MainActor
 private func withHotkeyDefaults(_ body: (UserDefaults) -> Void) {
-    let name = "WorkspaceMenuHotkeyTests.\(UUID().uuidString)"
+    let name = testSuite("WorkspaceMenuHotkeyTests")
     let defaults = UserDefaults(suiteName: name)!
     defaults.removePersistentDomain(forName: name)
     body(defaults)

@@ -42,6 +42,13 @@ final class TestWindow: Window, CustomStringConvertible {
         _rect.map { CGSize(width: $0.width, height: $0.height) }
     }
 
+    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+        guard let old = _rect ?? topLeft.flatMap({ corner in size.map { Rect(topLeftX: corner.x, topLeftY: corner.y, width: $0.width, height: $0.height) } }) else { return }
+        _rect = Rect(topLeftX: topLeft?.x ?? old.topLeftX, topLeftY: topLeft?.y ?? old.topLeftY,
+                     width: size?.width ?? old.width, height: size?.height ?? old.height)
+        SwitchDriver.shared.appears(number, at: _rect) // To be seen there at once
+    }
+
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
 }
 

@@ -14,11 +14,14 @@ var defaultConfigUrl: URL {
 }
 
 /// Parse only. Never install shortcuts, run startup commands or initialize accessibility.
-@MainActor
-public func workspaceMenuConfigErrors(_ source: String) -> [String] {
-    // The command-line entry point runs before initAppBundle sets production defaults.
+/// The engine takes itself for a unit test, and for the command line, until it is told otherwise. `initAppBundle` does that, but some ways
+/// into the app never get there or run before it (`--check-config`, `--bring-windows-back`). So the app calls this first of all.
+@MainActor public func workspaceMenuIsTheApp() {
     unsafe _isUnitTest = false
     unsafe _isCli = false
+}
+
+@MainActor public func workspaceMenuConfigErrors(_ source: String) -> [String] {
     return parseConfig(source).errors.map { $0.description(.error) }
 }
 

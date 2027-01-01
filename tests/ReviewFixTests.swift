@@ -86,7 +86,7 @@ private func testUndoReporting() {
 
 @MainActor
 private func testRecordedUndo() async {
-    let suite = "ReviewFixes.modes.\(UUID().uuidString)"
+    let suite = testSuite("ReviewFixes.modes")
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReviewFixes layouts \(UUID().uuidString)")

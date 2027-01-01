@@ -24,6 +24,8 @@ final class WindowState: ObservableObject {
     @Published var resetRequest: String?
     /// The content width, for layout decisions the status bar also makes.
     @Published var width: CGFloat = DS.Window.defaultSize.width
+    /// Where each workspace is on the page. Nothing is drawn from it.
+    var places: [String: CGRect] = [:]
 
     func focusSearch() { searchToken += 1 }
 
@@ -310,7 +312,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                                  inspectorOpen: inspectorOpen, searching: !state.search.isEmpty) {
         case .cancelChoice: model.resolvePin(nil)
         case .cancelReset: state.resetRequest = nil
-        case .closeInspector: withDSAnimation(DS.Motion.reveal) { model.selection = nil }
+        case .closeInspector: withDSAnimation(DS.Motion.reveal) { model.inspectorVisible = false }
         case .clearSearch: state.search = ""
         case .hide: hide()
         }
@@ -471,6 +473,8 @@ struct MainView: View {
         .ignoresSafeArea()
         .dsEnvironment(model)
         .onChange(of: state.focusToken) { _, _ in focus = state.focusArea }
+        // The keyboard goes back to the workspace that was inspected
+        .onChange(of: inspectorShown) { _, shown in if !shown, onWorkspaces, focus == .inspector || focus == nil { focus = .content } }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { state.width = proxy.size.width }
                 .onChange(of: proxy.size.width) { _, width in state.width = width }
@@ -484,7 +488,7 @@ struct MainView: View {
             DSDivider()
             if model.stripMayBeHidden && model.page != .menuBar {
                 DSBanner(status: .info, title: tr("Can’t see WorkspaceMenu in the menu bar?", "菜单栏里找不到 WorkspaceMenu？"),
-                         caption: L.stripPositionHint,
+                         caption: model.stripTooWide ?? L.stripPositionHint,
                          primary: (Page.menuBar.title, { state.navigate(model, to: .menuBar) }))
                     .padding(DS.Space.s)
             }
@@ -493,10 +497,10 @@ struct MainView: View {
                 .focusable()
                 .focusEffectDisabled()
                 .focused($focus, equals: .content)
-                .onKeyPress(.leftArrow) { moveSelection(-1) }
-                .onKeyPress(.rightArrow) { moveSelection(1) }
-                .onKeyPress(.upArrow) { moveSelection(-WorkspacesPage.columns(state.width, inspector: inspectorShown)) }
-                .onKeyPress(.downArrow) { moveSelection(WorkspacesPage.columns(state.width, inspector: inspectorShown)) }
+                .onKeyPress(.leftArrow) { moveSelection(dx: -1) }
+                .onKeyPress(.rightArrow) { moveSelection(dx: 1) }
+                .onKeyPress(.upArrow) { moveSelection(dy: -1) }
+                .onKeyPress(.downArrow) { moveSelection(dy: 1) }
                 .onKeyPress(.tab, phases: .down) { cycle(from: .content, back: $0.modifiers.contains(.shift)) }
         }
         .background(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous).fill(DS.card))
@@ -532,10 +536,13 @@ struct MainView: View {
     }
 
     /// Arrows on the Workspaces page move the selection.
-    private func moveSelection(_ delta: Int) -> KeyPress.Result {
+    private func moveSelection(dx: Int = 0, dy: Int = 0) -> KeyPress.Result {
         guard onWorkspaces else { return .ignored }
         let order = WorkspacesPage.order(model: model, state: state)
-        guard let next = WorkspacesPage.step(order, from: model.selection, by: delta) else { return .ignored }
+        let beside = model.selection.flatMap { WorkspacesPage.neighbour(of: $0, dx: dx, dy: dy, frames: state.places, order: order) }
+        // At the edge of the map ↑ and ↓ stay. Without a place on it, or a selection, the order decides
+        let isPlaced = model.selection.map { state.places[$0] != nil } ?? false
+        guard let next = beside ?? (isPlaced ? model.selection : WorkspacesPage.step(order, from: model.selection, by: dx + dy)) else { return .ignored }
         withDSAnimation(DS.Motion.reveal) {
             model.selection = next
             model.inspectorVisible = true

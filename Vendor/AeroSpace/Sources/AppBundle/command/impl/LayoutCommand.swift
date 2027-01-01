@@ -53,6 +53,11 @@ struct LayoutCommand: Command {
             }
         }
 
+        // WorkspaceMenu: a scrolling workspace has its own answer to these.
+        if target.workspace.scrolls, !args.toggleBetween.val.contains(where: { $0 == .floating || $0 == .tiling }) {
+            return await layoutInStrip(args.toggleBetween.val, target.workspace, failIfNoop: args.failIfNoop, io)
+        }
+
         let node: ConventionalWindowParentCases
         switch args.root ? nil : target.windowOrNil {
             case let window?:
@@ -79,6 +84,10 @@ struct LayoutCommand: Command {
             ?? args.toggleBetween.val.first.orDie()
         // WorkspaceMenu: an explicit float request, even a no-op one, keeps the window floating in every mode.
         if targetDescription == .floating, let window = target.windowOrNil, !args.root { recordExplicitFloating(window.windowId) }
+        // WorkspaceMenu: such as `layout tiling accordion` on a tiled window
+        if target.workspace.scrolls, targetDescription != .floating, targetDescription != .tiling, node.tilingContainerOrNil != nil {
+            return await layoutInStrip([targetDescription], target.workspace, failIfNoop: args.failIfNoop, io)
+        }
         // WorkspaceMenu: an explicitly requested orientation, even a no-op one, is the user's and survives monitor changes
         if targetDescription.orientation != nil { node.tilingContainerOrNil?.autoRootOrientation = nil }
         if node.matchesDescription(targetDescription) {
@@ -112,13 +121,14 @@ struct LayoutCommand: Command {
                 switch node {
                     case .tilingContainer:
                         return .succ // Nothing to do
-                    case .floatingWindowsContainer(let container):
-                        if let workspace = container.nodeWorkspace, workspace.floatsByMode {
+                    case .floatingWindowsContainer:
+                        window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
+                        // WorkspaceMenu: a newer command may have moved it meanwhile
+                        guard window.isFloating, let workspace = window.nodeWorkspace else { return .succ }
+                        if workspace.floatsByMode {
                             return .fail(io.err("Workspace '\(workspace.name)' uses \(workspace.windowMode.rawValue) window management. " +
                                 "Switch it to automatic tiling to tile windows"))
                         }
-                        window.lastFloatingSize = (try? await window.getAxSize(.nonCancellable)) ?? window.lastFloatingSize
-                        guard let workspace = container.nodeWorkspace else { return .fail(io.err(bugPrompt())) }
                         recordExplicitTiling(window.windowId) // WorkspaceMenu
                         do {
                             _ = try await window.relayoutWindow(on: workspace, .nonCancellable, forceTile: true)
@@ -130,6 +140,7 @@ struct LayoutCommand: Command {
             case .floating:
                 guard let window = target.windowOrNil else { return .fail(io.err(noWindowIsFocused)) }
                 let workspace = target.workspace
+                leavesStrip(window, in: workspace, size: window.lastFloatingSize) // WorkspaceMenu
                 window.bindAsFloatingWindow(to: workspace)
                 if let size = window.lastFloatingSize { window.setAxFrame(nil, size) }
                 return .succ

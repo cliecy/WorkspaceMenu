@@ -1,12 +1,15 @@
 name: CI
 
-# One run per change: pushes to main and release tags, and pull requests (not every branch push too).
+# One run per change: pushes to main, next (the 3.0 line), release/2.x (once it exists) and release tags, and
+# pull requests (not every branch push too). A push to next never releases: release.yml only follows CI on
+# main and release/2.x.
 # A pull request that only touches files the app build cannot see (docs, the website, the review and release
 # automation other than this file) runs the Python tests on Linux in a minute or two. Everything else,
-# and every push to main, builds and packages the app on macOS, because releases sign that build.
+# and every push to main or next, builds and packages the app on macOS, because releases sign that build.
+# The two macos-15 jobs cover the oldest macOS that GitHub offers: 15.8 today, WorkspaceMenu 3 needs 15.4.
 on:
   push:
-    branches: [main]
+    branches: [main, next, 'release/2.x']
     tags: ['v*']
   pull_request:
 
@@ -47,8 +50,8 @@ jobs:
             case "$f" in
               .github/workflows/ci.yml) build=true ;;
               .github/*|docs/*|site/*|*.md|LICENSE) ;;
-              scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py) ;;
-              tests/test_*.py) ;;
+              scripts/release.sh|scripts/sign-package.sh|scripts/pr_gate.py|scripts/pr_report.py|scripts/prepare_release.py|scripts/release_plan.py|scripts/cask.py|scripts/tap.sh) ;;
+              tests/test_*.py|tests/fixtures/release-2.x/*) ;;
               *) build=true ;;
             esac
           done <<<"$files"
@@ -84,18 +87,75 @@ jobs:
           toolchain="$(swiftly use --print-location)"
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           make test
-      - name: Package universal app
+      - name: Package app
         if: needs.changes.outputs.build == 'true'
         run: |
           toolchain="$(swiftly use --print-location)"
           export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
           "$SWIFT_EXECUTABLE" --version
+          # A test version gets its number from the tag: v3.0.0-beta.1 (AGENTS.md "Two lines").
+          case "$GITHUB_REF" in refs/tags/v*-beta.*) export WORKSPACEMENU_VERSION="${GITHUB_REF#refs/tags/v}" ;; esac
           make package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.changes.outputs.build == 'true'
         with:
-          name: WorkspaceMenu-universal
+          name: WorkspaceMenu-arm64
           path: |
-            build/WorkspaceMenu-*-macOS-universal.zip
-            build/WorkspaceMenu-*-macOS-universal.zip.sha256
+            build/WorkspaceMenu-*-macOS*-arm64.zip
+            build/WorkspaceMenu-*-macOS*-arm64.zip.sha256
           if-no-files-found: error
+
+  # The same tests on macOS 15, compiled there with the newest Xcode that runs on it.
+  test-macos-15:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install the Swift toolchain from .swift-version
+        run: |
+          HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update
+          brew install swiftly
+          swiftly init --skip-install --assume-yes --no-modify-profile
+          swiftly install --assume-yes
+      - name: Test
+        run: |
+          DEVELOPER_DIR="$(printf '%s\n' /Applications/Xcode_26.*.app | sort -V | tail -n1)/Contents/Developer"
+          export DEVELOPER_DIR
+          sw_vers
+          xcodebuild -version
+          toolchain="$(swiftly use --print-location)"
+          export SWIFT_EXECUTABLE="$toolchain/usr/bin/swift"
+          # The host tests use `xcrun swiftc`: that must be the pinned Swift too, not Xcode 26.3's older one.
+          TOOLCHAINS="$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")"
+          export TOOLCHAINS
+          xcrun swiftc --version
+          make test
+
+  # The app that would be released, not a rebuild: it must start on macOS 15 and read its config there.
+  package-on-macos-15:
+    needs: [changes, test-and-package]
+    if: needs.changes.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WorkspaceMenu-arm64
+          path: build/ci
+      - name: Check the packaged app
+        run: |
+          sw_vers
+          cd build/ci
+          shasum -a 256 -c ./*.sha256
+          ditto -x -k ./*.zip .
+          bash ../../scripts/check-app.sh "$PWD/WorkspaceMenu.app"

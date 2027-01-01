@@ -90,7 +90,7 @@ private func dumpWindowDebugInfo(_ window: Window, _ nativeWindowId: UInt32, _ c
 
     var result: [String: Json] = try await window.dumpAxInfo(cm)
 
-    let windowLevel = try await window.getWindowLevel(cm)
+    let windowLevel = window.windowLevel
     let windowLevelJson = windowLevel?.toJson() ?? .null
     result["Aero.windowLevel"] = windowLevelJson
     result["Aero.windowId_opaque"] = .string(window.windowId.description)

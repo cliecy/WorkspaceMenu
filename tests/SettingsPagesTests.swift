@@ -24,6 +24,9 @@ func testSettingsPages() {
     testUnwrappingBinding()
     testDisplayHelpers()
     testPageLabels(english: english)
+    testSwitchStyle()
+    testPointerAndWallpaper()
+    testLicenses()
 }
 
 @MainActor
@@ -51,6 +54,12 @@ private func testDiagnosticReport() {
         checkPages(text.contains(field), "Diagnostic report missing \(field)")
     }
     checkPages(text == report(), "Deterministic report")
+    context.refusedApps = [secret, secret]
+    context.accessProblem = .replaced
+    checkPages(report().contains("accessibility: true (app replaced on disk)") && report().contains("refused [warn] Apps that refuse: 2"),
+               "How many apps refuse")
+    context.accessProblem = .chosenApps
+    checkPages(report().contains("accessibility: true (chosen apps only)"), "Chosen apps")
     for state in [ConfigService.State.ready(url), .broken(url, secret), .duplicate([url]), .missing] {
         context.config = state
         let output = report()
@@ -71,6 +80,15 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.tokens("exec-and-forget open -a 'Google Chrome'") == ["exec-and-forget", "open", "-a", "Google Chrome"],
                "Single quotes group words too")
     checkPages(BindingText.describe(["mode service"]) == L.keys("service"), "Key modes use the Keys word")
+    let snapOff = GuidePage.snapStatus(drag: false, auto: true, unified: true), former = GuidePage.snapStatus(drag: false, auto: true, unified: false)
+    let newWindows = tr("Auto-snap", "新窗口")
+    checkPages(!snapOff.isOn && GuidePage.snapStatus(drag: true, auto: false, unified: true).isOn
+               && !(snapOff.title + snapOff.detail).contains(newWindows) && former.isOn && former.title.contains(newWindows),
+               "The guide doesn't show the former switch for new windows")
+    func windowTitle(_ unified: Bool) -> String {
+        GuidePage.cheatsheetSections(appShortcuts: [:], configBindings: [:], unified: unified)[1].title
+    }
+    checkPages(windowTitle(true) == tr("Window control", "窗口控制") && windowTitle(false) != windowTitle(true), "Without modes the guide names none")
     guard english else { return }
     checkPages(BindingText.describe(["move-node-to-workspace 3"]) == "Move window to workspace 3", "Moving a window")
     checkPages(BindingText.describe(["move-node-to-workspace --focus-follows-window 3"]) == "Move window to workspace 3",
@@ -80,7 +98,7 @@ private func testBindingText(english: Bool) {
     checkPages(BindingText.describe(["focus left"]) == "Focus the window left", "Focus direction")
     checkPages(BindingText.describe(["layout floating tiling"]) == "Float / Return to layout"
                && ShortcutTitles.title(for: ModeAction.toggleFloating.key) == "Float / Return to layout"
-               && ShortcutSheet(bindings: ["alt-t": ["layout floating tiling"]], app: [:], mouse: .off, held: nil, unified: true)
+               && ShortcutSheet(ShortcutCatalogue(bindings: ["alt-t": ["layout floating tiling"]], unified: true), mouse: .off, held: nil)
                    .groups.first?.rows.first?.title == "Float / Return to layout", "Float toggle, one name everywhere")
     checkPages(BindingText.describe(["window-mode toggle"], unified: true) == "Keep layout on or off", "Config rows use the current name")
     func guide(_ unified: Bool) -> [GuidePage.CheatsheetSection] {
@@ -90,10 +108,13 @@ private func testBindingText(english: Bool) {
     checkPages(guide(true)[0].items[0].label == "Keep layout on or off"
                && guide(true)[2].items.first { $0.id == "ws-mouse" }?.keys == ["Back button: Keep layout on or off"]
                && guide(false)[0].items[0].label == ModeAction.toggleAutomaticOnDemand.title, "The guide names ⌃⌥M as the panel does")
-    let menu = MouseButtonAction.menu(integrated: true, unified: true, current: .passThrough)
-    checkPages(Set(menu.map { $0.title(unified: true) }).count == menu.count, "No two mouse choices share a name")
-    checkPages(MouseButtonAction.menu(integrated: true, unified: true, current: .shortcut("cycle")).contains(.shortcut("cycle"))
-               && MouseButtonAction.menu(integrated: true, unified: false, current: .passThrough) == MouseButtonAction.choices(integrated: true),
+    func menu(_ current: MouseButtonAction, unified: Bool = true) -> [ShortcutCatalogue.Choice] {
+        ShortcutCatalogue(actions: ShortcutCatalogue.actions(integrated: true, workspaces: []), unified: unified)
+            .choices(for: MouseSlot(MouseTrigger(button: .back)), current: current).flatMap(\.choices)
+    }
+    checkPages(Set(menu(.passThrough).map(\.title)).count == menu(.passThrough).count, "No two mouse choices share a name")
+    checkPages(menu(.shortcut("cycle")).contains { $0.id == .shortcut("cycle") } && !menu(.passThrough).contains { $0.id == .shortcut("cycle") }
+               && ModeAction.bindable.allSatisfy { action in menu(.passThrough, unified: false).contains { $0.id == .shortcut(action.key) } },
                "A former action stays listed while a button has it")
     checkPages(BindingText.describe(["layout accordion horizontal vertical"]) == "Focus layout",
                "The accordion layout is called Focus")
@@ -316,4 +337,109 @@ private func testPageLabels(english: Bool) {
     guard english else { return }
     checkPages(AdvancedPage.backupCount(12) == "12 backups next to your config", "Backup count")
     checkPages(AdvancedPage.backupCount(1) == "1 backup next to your config", "One backup")
+}
+
+/// The Licenses button shows everything whose license the app carries.
+@MainActor
+private func testLicenses() {
+    let files = FileManager.default, bundle = files.temporaryDirectory.appendingPathComponent("licenses-\(UUID())")
+    defer { try? files.removeItem(at: bundle) }
+    let script = (try? String(contentsOfFile: "scripts/bundle.sh", encoding: .utf8)) ?? ""
+    for part in ["AeroSpace", "Defi"] {
+        checkPages(script.contains("\"$res/\(part)/\""), "The bundle carries \(part)")
+        try? files.createDirectory(at: bundle.appendingPathComponent(part), withIntermediateDirectories: true)
+    }
+    checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["AeroSpace", "Defi"], "Only what is there")
+    files.createFile(atPath: bundle.appendingPathComponent("LICENSE").path, contents: nil)
+    checkPages(GeneralPage.licenses(in: bundle).map(\.lastPathComponent) == ["LICENSE", "AeroSpace", "Defi"], "All three")
+}
+
+private final class FakeWallpaperClick: WallpaperClickSwitch {
+    var isOn = true
+    func set(_ on: Bool) { isOn = on }
+}
+
+/// Issues 78 and 90: the pointer stays unless somebody turns that off, and nothing of macOS changes without the user.
+@MainActor
+private func testPointerAndWallpaper() {
+    let suite = testSuite("WorkspaceMenuTests.pointerAndWallpaper"), defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window } // No heads-up on screen
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
+    let wallpaper = FakeWallpaperClick()
+    model.wallpaperClick = wallpaper
+    var told: [Bool] = []
+    model.pointerStaysChanged = { told.append($0) }
+    checkPages(model.pointerStaysOnSwitch && !model.pointerFollowsFocus(), "The pointer stays, and there is nothing to choose without move-mouse")
+    model.setPointerStaysOnSwitch(true)
+    checkPages(told.isEmpty, "Nothing changed")
+    model.setPointerStaysOnSwitch(false)
+    checkPages(!model.pointerStaysOnSwitch && told == [false], "The engine hears it")
+    feedback.current?.undo?()
+    checkPages(model.pointerStaysOnSwitch && told == [false, true], "Undo")
+
+    checkPages(wallpaper.isOn, "Opening the app changes nothing")
+    model.setWallpaperClick(false)
+    checkPages(!wallpaper.isOn, "Off when the user says so")
+    feedback.current?.undo?()
+    checkPages(wallpaper.isOn, "And back")
+}
+
+/// Switching workspaces: Slide, Soft or Instant (stored as off).
+@MainActor
+private func testSwitchStyle() {
+    let language = AppLanguage.current
+    defer { AppLanguage.current = language }
+    AppLanguage.current = .english
+    checkPages(SwitchStyle.standard == .soft, "Nobody gets pictures of all windows without choosing them")
+    for style in SwitchStyle.allCases {
+        let line = SwitchStyle.caption(style, allowed: true, reduceMotion: false)
+        checkPages((line == nil) == (style == .soft), "Slide and Instant have a line")
+    }
+    checkPages(SwitchStyle.off.title == "Instant" && SwitchStyle.off.rawValue == "off", "A name people find, stored as before")
+    for transparency in [false, true] {
+        checkPages(SwitchStyle.caption(.off, allowed: false, reduceMotion: true, reduceTransparency: transparency) == "Windows change at once, as before 3.0.",
+                   "Instant says that it is as before")
+    }
+    let pictures = SwitchStyle.caption(.slide, allowed: true, reduceMotion: false)!
+    for word in ["pictures of your windows", "only in memory", "dot"] { checkPages(pictures.contains(word), "Slide says: \(word)") }
+    checkPages(SwitchStyle.caption(.slide, allowed: false, reduceMotion: false)!.hasPrefix(pictures), "Before the permission too")
+    // Whatever keeps the choice from doing what it says is named, with what happens instead
+    func line(_ style: SwitchStyle, allowed: Bool = true, motion: Bool = false, power: Bool = false, transparency: Bool = false) -> String {
+        SwitchStyle.caption(style, allowed: allowed, reduceMotion: motion, lowPower: power, reduceTransparency: transparency) ?? ""
+    }
+    for (text, cause) in [(line(.slide, allowed: false), "Screen Recording"), (line(.slide, motion: true), "Reduce Motion"), (line(.slide, power: true), "Low Power Mode")] {
+        checkPages(text.contains(cause) && text.hasSuffix("Soft is used."), "Slide falls back: \(text)")
+    }
+    for text in [line(.slide, allowed: false, transparency: true), line(.slide, motion: true, transparency: true), line(.slide, power: true, transparency: true),
+                 line(.soft, transparency: true)] {
+        checkPages(text.hasSuffix("windows change at once.") && !text.contains("Soft"), "No blur with Reduce Transparency: \(text)")
+    }
+    checkPages(line(.slide, transparency: true) == pictures, "Pictures don't need it")
+    checkPages(line(.soft, allowed: false, motion: true, power: true).isEmpty, "Soft does what it says")
+    checkPages(SwitchStyle.caption(.slide, allowed: true, reduceMotion: true) != SwitchStyle.caption(.slide, allowed: false, reduceMotion: true),
+               "The missing permission goes before Reduce Motion")
+
+    let suite = testSuite("WorkspaceMenuTests.switchStyle"), defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let feedback = FeedbackCenter()
+    feedback.surface = { .window } // No heads-up on screen
+    let model = AppModel(config: ConfigService(), health: HealthModel(), feedback: feedback, defaults: defaults)
+    var told: [SwitchStyle?] = [], asked = 0
+    model.switchStyleChanged = { told.append($0) }
+    model.perform = { if case .allowSliding = $0 { asked += 1 } }
+    checkPages(model.switchStyle == nil, "Nothing is stored before the user chooses")
+    model.setSwitchStyle(.slide)
+    model.setSwitchStyle(.slide)
+    model.setSwitchStyle(.off)
+    checkPages(told == [.slide, .off] && model.switchStyle == .off && SwitchStyle.load(defaults) == .off, "The engine hears each change once")
+    feedback.current?.undo?()
+    checkPages(told.last == .slide && model.switchStyle == .slide, "Undo brings the last choice back")
+    checkPages(asked == 0, "Choosing Slide asks for nothing")
+    checkPages(PanelState.leavesPanel(.allowSliding), "Like the button for window pictures")
+    defaults.set("something newer", forKey: SwitchStyle.key)
+    checkPages(model.switchStyle == nil, "An unknown value counts as no choice")
 }

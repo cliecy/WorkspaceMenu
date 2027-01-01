@@ -15,7 +15,7 @@ test:
 	@sh scripts/test.sh
 
 package:
-	@bash scripts/build.sh universal
+	@bash scripts/build.sh native
 	@sh scripts/package.sh
 
 cheatsheet:

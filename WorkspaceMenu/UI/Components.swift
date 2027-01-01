@@ -545,6 +545,8 @@ struct LayoutThumb: View {
         case spec(LayoutSpec)
         /// Free tiling in the unified window mode: a tree split wherever windows open.
         case free
+        /// Columns in a row that is wider than the display.
+        case scrolling
         /// Follow screen in the unified window mode, drawn as the layout it uses on the workspace's display.
         case followScreen(LayoutSpec)
         /// A cell that isn't a layout (More, Custom…), drawn as a symbol.
@@ -562,6 +564,8 @@ struct LayoutThumb: View {
     var reason: String?
     /// Replaces the layout's own name, such as a family name.
     var titleOverride: String?
+    /// Shown under an elastic drawing when the title doesn't fit.
+    var narrowTitle: String?
     /// Grows with the width it is offered (up to `maxElastic`), with a one-line title, instead of 44×28.
     var elastic = false
     /// A small symbol in the drawing's lower corner, such as the chevron that says More opens.
@@ -573,7 +577,7 @@ struct LayoutThumb: View {
     static let maxElastic: CGFloat = 112
 
     init(kind: Kind, chosen: Bool = false, enabled: Bool = true, showsTitle: Bool = false, dimmed: Bool = false,
-         reason: String? = nil, title: String? = nil, elastic: Bool = false, badge: String? = nil,
+         reason: String? = nil, title: String? = nil, narrowTitle: String? = nil, elastic: Bool = false, badge: String? = nil,
          onHover: ((Bool) -> Void)? = nil, action: @escaping () -> Void) {
         self.kind = kind
         self.chosen = chosen
@@ -582,6 +586,7 @@ struct LayoutThumb: View {
         self.dimmed = dimmed
         self.reason = reason
         self.titleOverride = title
+        self.narrowTitle = narrowTitle
         self.elastic = elastic
         self.badge = badge
         self.onHover = onHover
@@ -601,6 +606,7 @@ struct LayoutThumb: View {
         case .tiling(let id): return LayoutSpec.tilingTitle(id)
         case .spec(let spec): return spec.title
         case .free: return L.freeTiling
+        case .scrolling: return LayoutFamily.scrolling.title
         case .followScreen: return LayoutSpec.followScreenShortTitle
         }
     }
@@ -615,6 +621,9 @@ struct LayoutThumb: View {
         case .free:
             return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
                     CGRect(x: 0.5, y: 0.5, width: 0.25, height: 0.5), CGRect(x: 0.75, y: 0.5, width: 0.25, height: 0.5)]
+        case .scrolling: // The outer columns go on beyond the edges
+            return [CGRect(x: -0.5, y: 0, width: 0.7, height: 1), CGRect(x: 0.2, y: 0, width: 0.6, height: 1),
+                    CGRect(x: 0.8, y: 0, width: 0.7, height: 1)]
         case .tiling(let id):
             switch id {
             case "h_tiles": return [CGRect(x: 0, y: 0, width: 0.5, height: 1), CGRect(x: 0.5, y: 0, width: 0.5, height: 1)]
@@ -634,8 +643,11 @@ struct LayoutThumb: View {
         if elastic {
             VStack(spacing: DS.Space.xxs) {
                 thumb
-                Text(title).font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted)
-                    .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).lineLimit(1)
+                    Text(narrowTitle ?? title).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                    .font(DS.Font.caption).foregroundStyle(chosen ? DS.text : DS.textMuted).frame(maxWidth: .infinity)
                     .opacity(dimmed ? 0.6 : 1)
                     .accessibilityHidden(true)
             }
@@ -679,6 +691,7 @@ struct LayoutThumb: View {
                         .position(x: rect.midX, y: rect.midY)
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.keyCap + 1, style: .continuous))
                 if case .symbol(let name) = kind {
                     Image(systemName: name).font(.system(size: elastic ? 15 : 13, weight: .medium))
                         .foregroundStyle(DS.textMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
