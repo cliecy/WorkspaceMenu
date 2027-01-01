@@ -300,7 +300,7 @@ import Testing
             if before == "old tabs" { window.tabs = 3 }
             var world = world([takes(cost.ms), usual, usual], [window, w(1, 1), w(2, 2)] + (before == "native" || before == "minimise -4" ? [w(0, 1)] : []))
             world.habits.fadesFor = fades?.ms
-            on(world) { run in
+            on(world, allows: before == "minimise -4" ? [.keysLate] : []) { run in
                 run.does("click -\(before == "old tabs" ? 3 : 1); wait \(1500 + cost * 25)")
                 if before == "native" { run.does("click -4; wait 1500; native; wait 2500; click 1; wait 1500") } else if before != "old tabs" { run.does("\(before); wait 1500") }
                 run.does("click -\(before == "old tabs" ? 3 : 1); wait 1500; close --quit-if-last-window; wait 3000")
@@ -436,7 +436,7 @@ import Testing
         on(world([usual, usual, usual, usual], [w(0, 1), w(1, 3), w(2, 3), w(3, 4)])) { run in
             run.does("\(step); wait 2000")
             run.expect(step == "workspace 2" ? 2 : 1, nil)
-            #expect(run.mac.isProgramInFront)
+            #expect(run.hasNobodyTheKeys)
         }
     }
 
@@ -1816,7 +1816,7 @@ import Testing
         }
     }
 
-    /// The same with Command kept down in between: Cmd-W, and then only Tab. Nobody hears of a new Command then.
+    /// The same with Command kept down in between: Cmd-W, and then only Tab. Nobody hears of a new Command then. The app comes when Command goes up.
     @Test(arguments: ["shut -1", "minimise -1", "hide 3", "quits 3"], [false, true]) func d6AnotherAppWithCommandStillDown(_ step: String, _ stays: Bool) {
         for (seed, cost) in [1, 10, 40, 100].enumerated() {
             for pause in [100, 200, 400, 800] {
@@ -1824,7 +1824,10 @@ import Testing
                 world.seed = UInt64(seed)
                 (world.habits.holdsCommandFor, world.habits.keepsCommand, world.habits.tellsMinimisedAfter) = (2000.ms, true, 330.ms)
                 on(world) { run in
-                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause); tab 1; wait 3000")
+                    run.does("workspace 2; wait 1000; workspace 1; wait 2000; \(step); wait \(pause)")
+                    if run.mac.front === run.mac.apps[1] { return } // macOS has brought it itself
+                    run.chooses(run.mac.apps[1], held: 60, comes: 10)
+                    run.does("wait 3000")
                     #expect(run.focused == "3" && run.mac.keyWindow?.id == 3, "\(cost) ms, stays: \(stays), \(pause) ms later")
                 }
             }
@@ -2563,6 +2566,38 @@ import Testing
         }
     }
 
+    /// The other way round: Cmd-Tab to the app whose window stays on top, and `close`. As long as macOS names the app before, that window looks like one that
+    /// another app keeps on top, and the one below it like the window in front. `workspace`: theirs, or one that isn't in view yet. Seeds 120044 and 120229.
+    @Test(arguments: [1, 15, 40], [1, 2]) func e71ToAWindowOnTop(_ cost: Int, _ workspace: Int) {
+        for (later, level) in [(0, 3), (20, 3), (40, 3), (40, 8)] {
+            for pause in [1, 10, 20, 30, 45, 80, 150, 300] {
+                var onTop = usual
+                onTop.tellsAfter = later.ms ... later.ms
+                on(world([takes(cost.ms), onTop, usual], [w(0, 1), w(1, workspace), w(2, 3)])) { run in
+                    run.window(2).level = level
+                    run.does("click -1; wait \(1500 + cost * 25); tab 1")
+                    for _ in 0 ..< 200 where run.mac.keyWindow?.id != 2 { run.does("wait 1") }
+                    run.does("wait \(pause); close; wait \(3000 + cost * 20)")
+                    #expect(run.gone.allSatisfy { $0 == 2 }, "\(pause) ms after window 2 has come, and closed: \(run.gone)")
+                }
+            }
+        }
+    }
+
+    /// Cmd-` to another window of the same app, one that stays on top on a workspace that isn't in view yet. The list has the window before in front, and macOS
+    /// names the same app. Only the app can say it. Seeds 120104 and 120131.
+    @Test(arguments: [1, 15, 40, 120]) func e72ToAWindowOnTopOfTheSameApp(_ cost: Int) {
+        for pause in [1, 10, 30, 60, 120, 300, 800] {
+            on(world([takes(cost.ms), usual], [w(0, 1), w(0, 2), w(1, 1), w(1, 2)])) { run in
+                run.window(2).level = 3
+                run.does("click -1; wait \(1500 + cost * 25); cycle; wait \(pause)")
+                let front = run.mac.keyWindow?.id
+                run.does("close; wait \(3000 + cost * 20)")
+                #expect(run.gone.allSatisfy { $0 == front }, "\(pause) ms: window \(front ?? 0) had the keys, and closed: \(run.gone)")
+            }
+        }
+    }
+
     /// "Open…" of a slow app, and `close` twice. It may close the dialog or nothing, never the window below as long as the dialog is there. On hosted Macs
     /// 13 of 198 tries closed that one. They had come to it with a command, and that one was still on its way for the engine.
     @Test(arguments: [1, 40, 100, 150], ["dialog", "dialog, no button", "no window", "no window, no button"]) func e69CloseWithAFileDialogInFront(_ cost: Int, _ kind: String) {
@@ -2583,7 +2618,7 @@ import Testing
                     var world = world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(0, 1), w(1, 2)])
                     world.habits.fadesFor = fades?.ms
                     // What is no window for Accessibility is on no workspace, and as long as it stays in front nothing else gets the keys
-                    on(world, allows: [.lost, .keysWrong, .waiting], test: test) { run in
+                    on(world, allows: [.lost, .keysWrong, .keysLate, .waiting], test: test) { run in
                         run.does("click -3; wait \(1500 + cost * 25); \(way)")
                         for _ in 0 ..< 1000 where run.mac.keyWindow?.id != 1 { run.does("wait 1") }
                         run.does("wait \(before); dialog")
@@ -2848,9 +2883,9 @@ import Testing
             // App 0 has another window on workspace 2
             on(world([takes(cost.ms), usual, usual, usual], [w(0, 1), w(1, 1), w(0, 2), w(2, 3), w(3, 4)])) { run in
                 run.does("click -1; wait 1500; changeTab front; wait \(1500 + cost * 25); \(away); wait 1500; click -2; wait 500; \(step); wait 3000")
-                #expect(run.mac.isProgramInFront && run.focused == "1")
+                #expect(run.hasNobodyTheKeys && run.focused == "1")
                 run.does("workspace 2; wait 1500; workspace 1; wait 1500")
-                #expect(run.mac.isProgramInFront && run.focused == "1")
+                #expect(run.hasNobodyTheKeys && run.focused == "1")
             }
         }
     }
@@ -3669,6 +3704,8 @@ extension MacRun {
         judge.pauses()
         mac.main.post("pause") { [engine] in engine.enable(false) }
     }
+    /// Our empty desktop is in front, or the app whose last window has closed: macOS leaves that one in front, without a window that anybody could type in.
+    fileprivate var hasNobodyTheKeys: Bool { mac.isProgramInFront || mac.keyWindow == nil && mac.front.map { $0.windows.allSatisfy { !$0.isOnScreen } } == true }
     fileprivate var gone: [UInt32] { mac.windows.values.filter { $0.place == .closed }.map(\.id).sorted() }
     fileprivate func listsNoTabs() {
         let windows = nativeTabsServerForTests!.windows
