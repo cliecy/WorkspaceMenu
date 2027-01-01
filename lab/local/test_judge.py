@@ -434,6 +434,9 @@ class FakeTool(gate.Tool):
                     m.asleep.add(w)
                     if code == "46":
                         m.said.append({"t": self.t(), "e": "mini", "w": w, "v": "on", "app": app})
+                elif code == "12":
+                    m.windows = {o: v for o, v in m.windows.items() if v[2] != app}
+                    self.on[w] = 0
                 elif code == "13" and not m.clings:
                     del m.windows[w]
                     m.kept.add(w)
@@ -838,7 +841,7 @@ class Flow(unittest.TestCase):
         with unittest.mock.patch.object(gate, "TRIES", 3):
             g, stopped, said = self.run_gate(Mac(), ["tab"])
         self.assertIsNone(stopped, said)
-        self.assertEqual([(r[0], r[3]) for r in g.rows if r[0].startswith("14")], [("14 Cmd-W and Tab with Command held: the chosen app is followed", "pass")], said)
+        self.assertEqual([(r[0], r[3]) for r in g.rows if r[0].startswith("14")], [(f"14 Cmd-{key} and Tab with Command held: the chosen app is followed", "pass") for key in "WQH"], said)
 
     def test_a_display_without_a_free_key_daily(self):
         g, text = self.keyless(["daily"], empty=True)

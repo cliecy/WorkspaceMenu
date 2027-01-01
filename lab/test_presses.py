@@ -22,6 +22,13 @@ class Presses(unittest.TestCase):
         self.assertEqual(self.judged([press(A, B), press(B)], [A]), ({"closed the one in front": 1, "second press closed nothing": 1}, set(), [(2, B)]))
         self.assertEqual(self.judged([press(A, B), press(A, B)], []), ({"first press closed nothing": 1, "second press closed nothing": 1}, set(), [(1, A), (2, A)]))
 
+    def test_two_more_presses_after_something_else_came_to_the_front(self):
+        self.assertEqual(self.judged([press(A, B, C), press(A, B, C), press(C, B), press(B)], [A, C]),
+                         ({"closed the one in front": 2, "during the close before": 1, "fourth press closed nothing": 1}, set(), [(4, B)]))
+
+    def test_a_window_kept_on_top_was_never_meant(self):
+        self.assertEqual(self.judged([press(A, B)], [A, OTHER])[1], {OTHER})
+
     def test_another_window_than_the_one_in_front(self):
         n, wrong, idle = self.judged([press(A, B, C), press(A, B, C)], [B])
         self.assertEqual((n["WRONG window closed"], wrong, idle), (1, {B}, [(1, A), (2, A)]))

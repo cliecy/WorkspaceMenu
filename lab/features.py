@@ -2,13 +2,13 @@
 change of tab, and a scrolling row beside another display. Only on a hosted Mac.
 
 features.py --candidate <label>=<app bundle> [--also <label>=<app bundle> ...] [--parts mouse directions close edge] [--styles slide off] [--tries 10] --out <folder>"""
-import argparse, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, traceback
+import argparse, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time, traceback
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(here / "local"), str(here)]
 from drive import CHROMIUM
 from managers import WorkspaceMenu, home, run
-from presses import COUNTS, judge
+from presses import COUNTS, NTH, judge
 
 PARTS = ["mouse", "close", "tab", "edge", "directions", "bystander", "clicks", "chrome", "clicked", "browser", "dialogs"]
 WORK = pathlib.Path("/tmp/lab/features")
@@ -175,6 +175,18 @@ class Lab:
 
     def key(self, code, modifiers):
         return self.hands.do(f"key {code} {modifiers}")
+
+    def log_size(self):
+        log = home / "Library/Logs/WorkspaceMenu/switches.log"
+        return log.stat().st_size if log.exists() else 0
+
+    def keep_log(self, name, since):
+        """What WorkspaceMenu did in a try that went wrong: the whole log is too long to be kept."""
+        time.sleep(0.5)
+        with (home / "Library/Logs/WorkspaceMenu/switches.log").open("rb") as log:
+            log.seek(since if since <= self.log_size() else 0)  # A new file began meanwhile
+            (self.out / "wrong").mkdir(exist_ok=True)
+            (self.out / "wrong" / (re.sub("[^A-Za-z0-9]+", "-", name) + ".log")).write_bytes(log.read())
 
     def row(self, name, tries):
         """tries: [(None or what was wrong, milliseconds or None)]"""
@@ -484,7 +496,7 @@ class Lab:
             a = self.app("a", 1, windows=3, delay=delay)
             for kind in ("open", "save", "sheet"):
                 rows = []
-                for i in range(max(6, self.tries // 6)):
+                for i in range(max(6, self.tries // 2)):
                     while len(a.look()["windows"]) < 3:
                         a.tell("open")
                         time.sleep(0.5)
@@ -501,7 +513,7 @@ class Lab:
                         continue
                     time.sleep(wait)
                     at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
-                    since = len(a.events)
+                    since, logged = len(a.events), self.log_size()
                     presses = [self.hands.do(f"press {KEY['w']} alt")]
                     time.sleep((0.1, 0.35, 0.6)[i % 3])
                     presses.append(self.hands.do(f"press {KEY['w']} alt"))
@@ -510,6 +522,8 @@ class Lab:
                     # A press after the dialog has gone may close the window that is in front then, one at most
                     asked = [e["n"] for e in a.of("asked", since)]
                     most = len([u for u in up if not u])
+                    if len(asked) > most:
+                        self.keep_log(f"dialog {kind} {delay} {i}", logged)
                     rows.append((f"{at}, {wait * 1000:.0f} ms after the dialog came: windows {asked} were told to close, the dialog was there at the presses: {up}" if len(asked) > most else None, None))
                     a.tell("endpanel")
                     time.sleep(0.5)
@@ -590,14 +604,18 @@ class Lab:
             b, e = self.app("b", "5", windows=3), self.app("e", "6", windows=2)
             there = lambda: set(listed()) & set(self.hands.do("windows")["windows"])
             gaps, waits = (0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.6), (0.03, 0.06, 0.1, 0.2, 0.3, 0.6)
-            for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab", "with a file dialog", "under a note and a window kept on top"):
+            for kind in ("twice", "after a tab change", "after a click in the Dock", "after Cmd-Tab", "with a file dialog", "twice, a click in the Dock and twice more",
+                         "leaving a window kept on top with Cmd-Tab", "under a note and a window kept on top"):
                 if not any(word in kind for word in self.kinds or [""]):
                     continue
                 if kind.startswith("under"):
                     f.tell("note 2300 300")  # Over the windows of workspace 5
                     around |= {"f": f.ids[1], "note": f.wait(lambda x: x["e"] == "note")["n"]}
+                four, leaves = kind.startswith("twice,"), kind.startswith("leaving")
+                if leaves:  # It has the keyboard first, and stays over everything when the browser gets it
+                    around["f"] = f.ids[1]
                 n = dict.fromkeys(COUNTS, 0)
-                other, idle, broken = [], {1: [], 2: []}, 0
+                other, idle, broken = [], {1: [], 2: [], 3: [], 4: []}, 0
                 while n["tries"] < self.tries and broken < 10:
                     i = n["tries"]
                     try:
@@ -617,21 +635,35 @@ class Lab:
                         turn = i % 4  # From the browser to b on the same workspace, to e on another one, and from those to the browser
                         first = mine[i % len(mine)] if kind in ("twice", "after a tab change", "with a file dialog") or kind.startswith("under") or turn < 2 else list((b if turn == 2 else e).look()["windows"].values())[0]
                         app = b if turn in (0, 2) else e
+                        if leaves:
+                            first = f.ids[1]
                         self.cli("focus", "--window-id", around["c"])
-                        if kind in ("after Cmd-Tab", "after a click in the Dock"):  # Cmd-Tab takes the app used before, and the Dock the window of it used last
+                        if leaves:
+                            self.cli("focus", "--window-id", mine[0])
+                            time.sleep(0.5)
+                        elif four or kind in ("after Cmd-Tab", "after a click in the Dock"):  # Cmd-Tab takes the app used before, and the Dock the window of it used last
                             self.cli("focus", "--window-id", list(app.look()["windows"].values())[0] if turn < 2 else mine[0])
                             time.sleep(0.5)
                         self.cli("focus", "--window-id", first)
                         front = lambda some: next((w for w in some if w in known), None)
                         known = set(listed())
-                        if self.until(lambda: front(self.hands.do("front")["windows"]) == first and self.focused() == first, 5) is None:
+                        if self.until(lambda: (leaves or front(self.hands.do("front")["windows"]) == first) and self.focused() == first, 5) is None:
                             raise RuntimeError(f"window {first} did not come to the front")
                         time.sleep(0.7)
                         before = there()
-                        wait, gap = waits[i % len(waits)], gaps[i % len(gaps)]
+                        wait, gap = (0.03, 0.3)[i % 2] if leaves else waits[i % len(waits)], gaps[i % len(gaps)]
+                        presses = []
+
+                        def press_twice():
+                            one = self.hands.do(f"press {KEY['w']} alt")
+                            time.sleep(max(0, one["pressed"] + gap - one["t"]))
+                            presses.extend((one, self.hands.do(f"press {KEY['w']} alt")))
+                        since = self.log_size()
+                        if four:
+                            press_twice()
                         if kind == "after a tab change":
                             self.key((18, 19, 20)[i % 3], "cmd")
-                        elif kind == "after a click in the Dock":
+                        elif four or kind == "after a click in the Dock":
                             name = "Google Chrome" if turn >= 2 else f"Lab-{app.name}"
                             icon = self.hands.do(f"dock {name}")["icon"]
                             if not icon:
@@ -643,15 +675,13 @@ class Lab:
                         elif kind == "with a file dialog":  # Open or Save as
                             self.key(*((31, "cmd") if i % 2 else (1, "cmd")))
                             wait = (0.1, 0.3, 0.6, 1, 1.5, 2)[i % 6]
-                        elif kind == "after Cmd-Tab":
+                        elif leaves or kind == "after Cmd-Tab":
                             self.hands.do("command 48 0 60")
                         if kind != "twice" and not kind.startswith("under"):
                             time.sleep(wait)
                         at = time.strftime("%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03}"
-                        one = self.hands.do(f"press {KEY['w']} alt")
-                        time.sleep(max(0, one["pressed"] + gap - one["t"]))
-                        two = self.hands.do(f"press {KEY['w']} alt")
-                        self.until(lambda: len(before - there()) >= 2, 1.6)
+                        press_twice()
+                        self.until(lambda: len(before - there()) >= len(presses), 1.6)
                         time.sleep(0.3)
                         gone = before - there()
                         if kind == "with a file dialog":
@@ -662,29 +692,32 @@ class Lab:
                         print(f"     a try that broke off: {error}", flush=True)
                         continue
                     # The Dock can bring the browser's window on the other display, which is then in front for the person, too
-                    brought = kind == "after a click in the Dock" and turn >= 2
-                    some, wrong, nothing = judge([one, two], gone, known, set(around.values()), brought, kind == "with a file dialog")
+                    brought = (four or kind == "after a click in the Dock") and turn >= 2
+                    some, wrong, nothing = judge(presses, gone, known, set(around.values()), brought, kind == "with a file dialog")
                     n = {what: n[what] + some[what] for what in n}
+                    one, two = presses[-2:]
                     real = two["pressed"] - one["pressed"]
                     when = f"{at}, " + ("" if kind == "twice" or kind.startswith("under") else f"{wait * 1000:.0f} ms after it, ") + f"{real * 1000:.0f} ms between"
-                    fault = f"{when}: closed {sorted(wrong)}, in front {front(one['before'])}, then {front(two['before'])}" if wrong else None
+                    fault = f"{when}: closed {sorted(wrong)}, in front {', then '.join(str(front(p['before'])) for p in presses)}" if wrong else None
                     if fault:
+                        self.keep_log(f"{kind}-{i}", since)
                         print(f"     WRONG {kind}, try {i}: {fault}; around {around}", flush=True)
                     other.append((fault, None))
                     windows = listed()
-                    for number in (1, 2):
+                    for number in range(1, len(presses) + 1):
                         x = next((x for k, x in nothing if k == number), None)
                         idle[number].append((x and f"{when}: window {x} ({now_name(windows, x)}) was in front", None))
-                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "gone": sorted(gone), "known": sorted(known), "wrong": sorted(wrong), "nothing": nothing, "around": dict(around)})
+                    raw.append({"kind": kind, "try": i, "at": at, "wait": wait, "gap": real, "one": one, "two": two, "presses": presses, "gone": sorted(gone), "known": sorted(known), "wrong": sorted(wrong), "nothing": nothing, "around": dict(around)})
                     if around.get("f") in gone or around.get("note") in gone:
-                        raise RuntimeError("the note or the window kept on top is gone, so this kind ends here")
+                        print("     the note or the window kept on top is gone, so this kind ends here", flush=True)
+                        break
                     for name, ws in (("c", "3"), ("d", "4")):
                         if around[name] in gone:
                             around[name] = more(1, ws).pop()
                 counted[kind] = n
                 print(f"     {kind}: {n}", flush=True)
                 self.row(f"real browser, close {kind}: a window that was not in front closed", other or [("no try worked", None)])
-                for number, name in ((1, "first"), (2, "second")):
+                for number, name in enumerate(NTH[:4 if four else 2], 1):
                     self.row(f"real browser, close {kind}: the {name} press closed nothing", idle[number] or [("no try worked", None)])
                 (self.out / "browser.json").write_text(json.dumps({"counted": counted, "raw": raw}))  # Now, in case the run is ended
         finally:

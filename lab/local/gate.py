@@ -1154,7 +1154,7 @@ class Gate:
             self.a_day(*some, f", display {place(some[0]) + 1}" if several else "")
 
     def part_tab(self):
-        """Only the row with Cmd-W and Tab, many times. For a fault that comes now and then."""
+        """Only the rows with Cmd-W, Cmd-Q or Cmd-H and Tab, many times. For a fault that comes now and then."""
         one, two, single = "chat", "mate", "slider"
         self.a_day(one, two, single, "", chosen_only=TRIES)
 
@@ -1173,7 +1173,7 @@ class Gate:
         t, w = self.tool, self.windows
         c, a = self.lab_ws(one), self.lab_ws(single)
         b = next(ws for ws in self.own_ws if ws not in (a, c)) if len(self.own_ws) > 2 else c
-        H, W, M, TAB = 4, 13, 46, 48
+        H, Q, W, M, TAB = 4, 12, 13, 46, 48
         def name(pid):
             known = next((n for n, p in self.pids.items() if p == pid), None)
             return known or "another app (" + pathlib.Path(gate_name(pid)).name + ")"
@@ -1307,15 +1307,15 @@ class Gate:
                 self.cli("move-node-to-workspace", "--window-id", w[n], b if so else a)
             cleared[:] = [a] if so else []
 
-        def last_window(tab, found, tries):
-            """Cmd-W of the only window of a workspace, and with `tab` also Tab before Command goes up."""
+        def last_window(tab, found, tries, key=W):
+            """Cmd-W of the only window of a workspace, and with `tab` also Tab before Command goes up. `key`: or Cmd-Q or Cmd-H of its app."""
             for _ in range(tries):
                 extra(a)
                 focus(c, one)  # The app before this one, so Command and Tab choose it
                 focus(a, "extra")
-                doing[0] = f"Cmd-W{' and Tab' if tab else ' of the last window'}"
+                doing[0] = f"Cmd-{'WQH'[(W, Q, H).index(key)]}{' and Tab' if tab else ' of the last window'}"
                 since = clock()
-                pressed = press(*([W, TAB] if tab else [W]))
+                pressed = press(*([key, TAB] if tab else [key]))
                 t.sleep(1.5)
                 if not pressed:
                     found.append(None)
@@ -1326,7 +1326,7 @@ class Gate:
                     lost = next((name(p) for p in reversed(fronts) if p in self.pids.values() and p != self.pids["extra"]), None)
                     found.append([f"{lost} came to the front and WorkspaceMenu took it back" if lost else "WorkspaceMenu is in front, not the chosen app"])
                 elif t.front not in self.pids.values() or t.front == self.pids["extra"]:
-                    self.notes.append(f"daily: Command, W and Tab chose {name(t.front)}.")
+                    self.notes.append(f"daily: {doing[0]} chose {name(t.front)}.")
                     found.append(None)
                 else:
                     app = name(t.front)
@@ -1339,14 +1339,16 @@ class Gate:
                 away()
 
         if chosen_only:
-            chosen = Tries()
-            empty(True)
-            still()
-            last_window(True, chosen, chosen_only)
-            empty(False)
-            self.visit(a)
-            self.settle()
-            return self.tally(f"14 Cmd-W and Tab with Command held: the chosen app is followed{where}", chosen, chosen_only)
+            for letter, key in (("W", W), ("Q", Q), ("H", H)):
+                chosen = Tries()
+                empty(True)
+                still()
+                last_window(True, chosen, chosen_only, key)
+                empty(False)
+                self.visit(a)
+                self.settle()
+                self.tally(f"14 Cmd-{letter} and Tab with Command held: the chosen app is followed{where}", chosen, chosen_only)
+            return
 
         # 1 One of two is hidden, and comes back with Command and Tab, or at once if the owner has set that
         hidden, back = Tries(), Tries()

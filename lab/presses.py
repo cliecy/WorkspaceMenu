@@ -1,6 +1,7 @@
-"""Judges two presses of `close` by what the window server said was in front. Starts nothing; features.py has the tries."""
+"""Judges up to four presses of `close` by what the window server said was in front. Starts nothing; features.py has the tries."""
 
-COUNTS = ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", "first press closed nothing", "second press closed nothing",
+NTH = ("first", "second", "third", "fourth")
+COUNTS = ("tries", "presses", "closed the one in front", "during the close before", "WRONG window closed", *(f"{x} press closed nothing" for x in NTH),
           "front changed at the press", "only a window of the other display in view", "a dialog was in front")
 
 
@@ -33,7 +34,7 @@ def judge(presses, gone, known, around, brought=False, dialog=False):
             n["closed the one in front"] += 1
             due.add(x if x in gone else y)
         else:
-            n[("first" if number == 1 else "second") + " press closed nothing"] += 1
+            n[f"{NTH[number - 1]} press closed nothing"] += 1
             idle.append((number, x))
     wrong = gone - allowed | (set() if brought else gone & around)
     n["WRONG window closed"] = len(wrong)
