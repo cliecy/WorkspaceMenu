@@ -191,7 +191,7 @@ final class FakeApp: @unchecked Sendable {
         listener = nil
     }
 
-    var windows: [FakeWindow] { mac.order.filter { $0.app === self } }
+    var windows: [FakeWindow] { mac.order.filter { $0.app === self && $0.place != .closed } }
     var isHung: Bool { mac.clock.now < hungUntil }
     var openRequests: Int { backlog.count }
 
@@ -772,6 +772,7 @@ extension FakeMac {
         guard let time = habits.fadesFor else { return }
         window.stillSeen = true
         later(time) { [self] in
+            order.removeAll { $0 === window && window.place == .closed }
             if window.stillSeen == nil { return }
             window.stillSeen = false
             watcher?.screenChanged()
@@ -938,7 +939,8 @@ extension FakeMac {
 
     private func leaves(_ window: FakeWindow) {
         let app = window.app, hadKeys = front === app && app.mainWindow === window
-        order.removeAll { $0 === window && window.place == .closed }
+        // While it fades, the list has it where it was
+        if window.stillSeen != true { order.removeAll { $0 === window && window.place == .closed } }
         if app.mainWindow === window { app.mainWindow = nil }
         watcher?.screenChanged()
         if hadKeys { watcher?.keysChanged() }

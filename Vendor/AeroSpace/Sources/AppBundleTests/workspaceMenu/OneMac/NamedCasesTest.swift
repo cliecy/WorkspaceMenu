@@ -2564,20 +2564,39 @@ import Testing
     }
 
     /// "Open…" of a slow app, and `close` twice. It may close the dialog or nothing, never the window below as long as the dialog is there. On hosted Macs
-    /// 13 of 198 tries closed that one.
+    /// 13 of 198 tries closed that one. They had come to it with a command, and that one was still on its way for the engine.
     @Test(arguments: [1, 40, 100, 150], ["dialog", "dialog, no button", "no window", "no window, no button"]) func e69CloseWithAFileDialogInFront(_ cost: Int, _ kind: String) {
-        for level in [0, 8] {
-            for wait in [300, 600, 1000, 2000] {
-                for pause in [30, 100, 350, 600, 1200] {
-                    on(world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(0, 1), w(1, 2)])) { run in
-                        run.does("click -1; wait \(1500 + cost * 25); dialog")
+        for way in ["click -1", "focus --window-id 1", "focus --window-id 2; wait 60; focus --window-id 1"] {
+            closesWithADialog(cost, kind, way, level: 8, fades: nil)
+        }
+    }
+
+    /// The same with a dialog that isn't above the others, and with one that still shows for a moment after it has closed.
+    @Test(arguments: [1, 40, 100], ["dialog", "dialog, no button", "no window", "no window, no button"]) func e70CloseWithAnotherDialogInFront(_ cost: Int, _ kind: String) {
+        for (level, fades) in [(0, nil), (0, 230), (8, 230)] { closesWithADialog(cost, kind, "focus --window-id 1", level: level, fades: fades) }
+    }
+
+    private func closesWithADialog(_ cost: Int, _ kind: String, _ way: String, level: Int, fades: Int?, test: String = #function) {
+        for before in [60, 1000] {
+            for wait in [100, 300, 1000, 2000] {
+                for pause in [100, 350, 600, 3000] {
+                    var world = world([takes(cost.ms), usual], [w(0, 1), w(0, 1), w(0, 1), w(1, 2)])
+                    world.habits.fadesFor = fades?.ms
+                    // What is no window for Accessibility is on no workspace, and as long as it stays in front nothing else gets the keys
+                    on(world, allows: [.lost, .keysWrong, .waiting], test: test) { run in
+                        run.does("click -3; wait \(1500 + cost * 25); \(way)")
+                        for _ in 0 ..< 1000 where run.mac.keyWindow?.id != 1 { run.does("wait 1") }
+                        run.does("wait \(before); dialog")
                         guard let dialog = run.mac.windows.values.first(where: { $0.isDialog }) else { return #expect(Bool(false), "no dialog") }
                         (dialog.level, dialog.hasNoCloseButton, dialog.isNoWindow) = (level, kind.hasSuffix("no button"), kind.hasPrefix("no window"))
-                        run.does("wait \(wait); close; wait \(pause)")
-                        let isThere = dialog.isOnScreen
+                        run.does("wait \(wait)")
+                        let isThereFirst = dialog.isOnScreen
+                        run.does("close; wait \(pause)")
+                        // While it fades the window below can come before it. Then that one is in front
+                        let isThere = dialog.isOnScreen || run.mac.stacked.first { $0.stillSeen ?? $0.isOnScreen } === dialog
                         run.does("close; wait \(3000 + cost * 20)")
                         let others = run.gone.filter { $0 != dialog.id }
-                        #expect(others.count <= (isThere ? 0 : 1), "level \(level), \(wait) ms after it came, \(pause) ms between two, it was \(isThere ? "there" : "gone"): \(run.gone)")
+                        #expect(others.count <= (isThere ? 0 : 1) + (isThereFirst ? 0 : 1), "WRONG \(way), \(before) ms; level \(level), \(wait) ms after it came, \(pause) ms between two, it was \(isThere ? "there" : "gone"): \(run.gone)")
                     }
                 }
             }

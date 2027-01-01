@@ -29,6 +29,8 @@ final class FocusOwner {
     fileprivate var closeEndedAt: ContinuousClock.Instant?
     /// The last request that a command has made by picking a window or a workspace.
     fileprivate var requestOfCommand: Int?
+    /// The person has picked it. If not, it is what a `close` has left.
+    fileprivate var isRequestPicked = false
     /// The window of that one, as long as it is on its way.
     fileprivate var askedByCommand: OpaqueWindowId? {
         guard let newest = requests.newest, newest.number == requestOfCommand, let target = newest.target, target != .desktop, requests.isComing(target) else { return nil }
@@ -778,6 +780,8 @@ final class OrderPlace {
         /// The window that a command before has asked for, if its app wasn't in front with it yet. Nil also if something else has come to the
         /// front since then: a new window, or the next one of the app that they left.
         let ledTo: OpaqueWindowId?
+        /// The person has picked that one, and not a `close` by closing the one before it.
+        let isPicked: Bool
         let workspace: String = currentFocus.workspaceName
         /// The first of the windows was in a corner: its workspace is hidden, and its app is in front all the same.
         let isFirstAway: Bool
@@ -786,7 +790,10 @@ final class OrderPlace {
             let first = FocusTurn.first(of: order, appInFront).map { OpaqueWindowId(UInt64($0.id)) }
             isFirstAway = first.flatMap { Window.get(byId: $0) }?.nodeWorkspace?.isVisible == false
             let asked = FocusOwner.shared.askedByCommand, left = FocusOwner.shared.leftByCommand
-            ledTo = first == nil || first == asked || left.isEmpty || first.map(left.contains) == true ? asked : nil
+            // Nobody knows what that command has left. Then only a window that is out of sight isn't what the person has in front
+            let isLeft = left.isEmpty ? isFirstAway : first.map(left.contains) == true
+            ledTo = first == nil || first == asked || isLeft ? asked : nil
+            isPicked = ledTo != nil && FocusOwner.shared.isRequestPicked
         }
     }
 
@@ -1022,6 +1029,14 @@ final class FocusTurn {
     /// Anything in doubt closes nothing. What has the focus by now doesn't count: the app in front can have ended while this waited, and then it
     /// is a window that nobody meant.
     func windowToClose() async -> Window? {
+        guard let window = await windowMeant() else { return nil }
+        // The one in front at the press was closing, and it still showed: a dialog, for example. Its app, and the engine, had gone on to the one below
+        let isPicked = isAfterPick || place.press?.isPicked == true
+        if !isPicked, let first = first.map({ OpaqueWindowId(UInt64($0.id)) }), first != window.windowId, RefreshOwner.shared.isClosedByCommand(first) { return nil }
+        return window
+    }
+
+    private func windowMeant() async -> Window? {
         if isDuringClose { return nil }
         let ledTo = place.press?.ledTo
         if isAfterPick || ledTo != nil {
@@ -1032,6 +1047,7 @@ final class FocusTurn {
                 if EngineTime.current.now() >= deadline { return nil }
                 await EngineTime.current.sleep(EngineTime.current.now() + .milliseconds(10))
             }
+            if isUnderDialog(picked) { return nil }
             return picked.lifeStatus == .dead ? nil : picked
         }
         guard order != nil else { return globalFocus.windowOrNil.flatMap { wasThere($0) && isInFront($0) ? $0 : nil } }
@@ -1053,6 +1069,12 @@ final class FocusTurn {
         return isWhereTheyAre(window) ? window : nil
     }
     private static let pickLimit: Duration = .milliseconds(500)
+
+    /// "Open…", "Save as…" or an alert of its app lies over it, as `NSWindow.Level.modalPanel`. The person means that one, whatever a command before has
+    /// picked.
+    private func isUnderDialog(_ window: Window) -> Bool {
+        Self.orderInView()?.prefix { UInt64($0.id) != window.windowId.rawId }.contains { $0.pid == window.app.pid && $0.layer == Int(NSWindow.Level.modalPanel.rawValue) } == true
+    }
 
     /// The person can see this window in front. The model can be elsewhere: with the next window while the one before is still closing, or with
     /// the last one while an app without any has come.
@@ -1201,7 +1223,7 @@ final class FocusTurn {
         left.formUnion([before?.windowId, owner.requests.windowInFront?.window].compactMap(\.self))
         // From a native fullscreen Space macOS switches the Space first. Nothing slides in sight there.
         owner.ask(focus, raises: focus != nil && (leavesNativeSpace || entersNativeSpace || goesBehind), waitsForFrame: before?.inNativeSpace != true)
-        if picksWorkspace != nil || picksFocus || hasDecided { (owner.requestOfCommand, owner.leftByCommand) = (owner.requests.newest?.number, left) }
+        if picksWorkspace != nil || picksFocus || hasDecided { (owner.requestOfCommand, owner.leftByCommand, owner.isRequestPicked) = (owner.requests.newest?.number, left, picksWorkspace != nil || picksFocus) }
     }
 
     /// Nobody has to wait for it any more.
