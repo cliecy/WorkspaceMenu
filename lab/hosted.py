@@ -15,7 +15,7 @@ STYLES = ["slide", "soft", "off"]
 LOGS = home / "Library/Logs/WorkspaceMenu"
 WALL = (245, 245, 245)  # Far from every test app
 TIMED = re.compile(r"^(3|4|5 (New window in front|Keyboard|First key))")  # Rows with milliseconds
-WHY = "The owner's windows and a second display do not exist here, so their rows are missing. macOS has no public way to make a virtual display."
+WHY = "The owner's windows and a second display do not exist here, so their rows are missing. What happens with two displays is tried by features.py."
 
 
 def day(uptime, offset):
@@ -83,6 +83,8 @@ def moments(name, judged, faulty):
         return [tell(w, ", ".join(f"{r} {x['steps']} steps in {x['slide_ms']} ms" for r, x in w["windows"].items() if x["steps"] > 1)) for w in single if any(x["steps"] > 1 for x in w["windows"].values())]
     if title == "12 Cover missing or late":
         return [tell(w, "no cover" if not w["cover"] else "late") for w in single if not w["cover"] or not w["cover"]["in_time"]]
+    if title == "12 Blur missing":
+        return [tell(w, "no blur") for w in single if not w["cover"]]
     if title == "12 Cover up but nothing drawn":
         return [tell(w, "nothing drawn") for w in single if w["cover"] and w["cover"]["drawn"] is False]
     if title == "12 Longest cover":

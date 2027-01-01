@@ -90,7 +90,7 @@ class Judging(unittest.TestCase):
         r = judged(bad + cover, SEEN)
         self.assertEqual((r["bare_sure"], r["slides"], r["first"]), (None, 0, (52, 60)))
         self.assertEqual(judged(bad + cover)["bare_span"], (0, 0))  # Without pictures the list alone says so
-        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "blur": False, "in_time": True, "drawn": True})
+        self.assertEqual(r["cover"], {"longest": 290, "count": 1, "by_colour": False, "blur": False, "in_time": True, "after": 0, "drawn": True})
 
     def blurred(self, steps, colours, on=10.01, off=10.3, **more):
         """A switch under the soft style's blur. `colours`: what the four points show while it is up."""
@@ -191,8 +191,16 @@ class Judging(unittest.TestCase):
         r = self.blurred(GOOD, WALL)
         late = {**r, "names": {}, "cover": {**r["cover"], "in_time": False}}
         rows = lambda slide: {x[0]: x for x in judge.switch_rows([late], "g", 1, slide=slide) if x[0].startswith(("12 Soft", "12 Cover missing"))}
-        self.assertEqual({k: v[3] for k, v in rows(False).items()}, {"12 Cover missing or late, g": "FAIL"})
+        self.assertEqual(rows(False), {})  # With the soft style a late blur is meant so
         self.assertEqual({k: v[1::2][:2] for k, v in rows(True).items()}, {"12 Soft blur instead of the slide, g": ["1 of 1", "info"]})
+
+    def test_a_soft_blur_may_come_after_the_keys_but_not_stay_away(self):
+        late = {**self.blurred(GOOD, WALL, on=10.05), "names": {}}
+        self.assertEqual((late["cover"]["in_time"], late["cover"]["after"]), (False, 30))
+        rows = lambda *some: {x[0]: x for x in judge.switch_rows(list(some), "g", 1) if x[0].startswith("12 Blur")}
+        self.assertEqual({k: v[1::2][:2] for k, v in rows(late).items()},
+                         {"12 Blur missing, g": ["0 of 1", "pass"], "12 Blur up after the first window moved, g": ["median 30 ms, longest 30 ms", "info"]})
+        self.assertEqual(rows(late, {**late, "cover": None})["12 Blur missing, g"][3], "FAIL")
 
     def test_with_a_slide_the_places_are_timed_beneath_it(self):
         slide = [{"t": 10 + t, "e": "seen", "d": 0, "c": [c]} for t, c in ((0.01, [120, 120, 120]), (0.3, [0, 0, 200]))]

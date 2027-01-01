@@ -472,7 +472,8 @@ def switch(events, app_events, scene, w):
         r["cover"] = {"longest": round(max(b - a for a, b, _ in cover) * 1000), "count": len(cover), "by_colour": by_colour,
                       "blur": blur, "drawn": drawn,
                       # Late only if it was not there yet at the look before, when the first window had moved already
-                      "in_time": moved is None or p_of(cover[0][0], "cover") <= moved + 0.001}
+                      "in_time": moved is None or p_of(cover[0][0], "cover") <= moved + 0.001,
+                      "after": 0 if moved is None else max(0, round((cover[0][0] - moved) * 1000))}
     other = [elsewhere(everything, scene, w, n) for n in range(len(scene["displays"])) if n != d]
     r["other"] = [f for during, atend in other for f in during + atend] if other else None
     r["other_end"] = [f for _, atend in other for f in atend]
@@ -615,8 +616,15 @@ def switch_rows(found, title, need, hz=60, slide=False):
         drawn = [x["drawn"] for x in listed if x["drawn"] is not None]
         longest = max(x["longest"] for x in listed)
         if not (found[0].get("group") == "owner" and all(x["blur"] for x in listed)):  # A blur over windows that are not in the pictures
-            rows += [*([] if instead else [count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a)]),
-                     count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a)]
+            # Since 3.0.0 the blur waits until the keys have been asked for, so only a missing one is a fault
+            soft = not slide and all(x["blur"] for x in listed)
+            if soft:
+                after = sorted(x["after"] for x in listed)
+                rows += [count(f"12 Blur missing, {title}", "0", of - len(listed), of, need, **a),
+                         [f"12 Blur up after the first window moved, {title}", f"median {middle(after):g} ms, longest {after[-1]} ms", "after the keys, meant so", "info", title]]
+            elif not instead:
+                rows.append(count(f"12 Cover missing or late, {title}", "0", of - sum(x["in_time"] for x in listed), of, need, **a))
+            rows.append(count(f"12 Cover up but nothing drawn, {title}", "0", sum(not d for d in drawn), len(drawn), 1, **a))
         rows += [[f"12 Longest cover, {title}", f"{longest} ms", f"{MOST_COVER} ms", "FAIL" if longest > MOST_COVER else "pass", title]]
     # Pictures say that something lay on top, but not to the millisecond since when, so this is no judgement
     coloured = [w["cover"]["longest"] for w in found if w["cover"] and w["cover"]["by_colour"]]
