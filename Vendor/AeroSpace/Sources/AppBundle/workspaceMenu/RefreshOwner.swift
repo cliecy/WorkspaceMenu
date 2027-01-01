@@ -347,12 +347,17 @@ final class RefreshOwner {
     }
 
     /// A command has closed it, or is about to.
-    func isClosedByCommand(_ id: OpaqueWindowId) -> Bool { closings[id] != nil }
+    func isClosedByCommand(_ id: OpaqueWindowId) -> Bool { closings[id] != nil || popupsToClose[id] != nil }
+    /// Dialogs and the like that a command has told to close. The engine keeps no place for them, and the next `close` can come while they still show.
+    private var popupsToClose: [OpaqueWindowId: ContinuousClock.Instant] = [:]
 
     /// `close`: the window counts as closed at once, unless another tab may take its place. If its app refuses, it comes back to it.
     func closing(_ window: Window, isAppQuitting: Bool = false) {
-        if window.parent is MacosPopupWindowsContainer { return } // It has no place, and no keys to hand on
         let id = window.windowId
+        if window.parent is MacosPopupWindowsContainer { // It has no place, and no keys to hand on
+            popupsToClose = popupsToClose.filter { now < $0.value + .seconds(10) }
+            return popupsToClose[id] = now
+        }
         doubts.closing(id, now: now)
         FocusOwner.shared.closing(window)
         let keepsPlace = !isAppQuitting && NativeTabs.shared.mayHaveTabBehind(window)

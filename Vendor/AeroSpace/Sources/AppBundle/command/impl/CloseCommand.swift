@@ -15,6 +15,7 @@ struct CloseCommand: Command {
         }
         // WorkspaceMenu: the window that the person sees in front can be one that has no workspace
         let isNamed = args.windowId != nil || args.workspaceName != nil || env.windowId != nil || env.workspaceName != nil
+        if !isNamed, let turn = FocusTurn.current, await turn.isInDoubtAboutWhatIsOnTop() { return .fail(io.err("Another app has come to the front")) }
         if !isNamed, let turn = FocusTurn.current, let other = turn.otherInFront {
             switch other {
                 case .popup(let window): window.closeAxWindow()

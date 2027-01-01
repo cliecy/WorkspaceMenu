@@ -578,10 +578,8 @@ struct FocusBenchTest {
             if !isAlone { bench.window("beside", on: "1") }
             bench.pressCommand(held: gap + 30)
             bench.close(bench.windows[1])
-            await bench.pass(gap)
-            bench.pressTab() // Nobody hears of it
-            await bench.pass(30)
-            bench.mac.bringToFrontForTests(bench.windows[0]) // Command is let go
+            await bench.pass(gap + 31) // Nobody hears of the Tab. Command is let go
+            bench.mac.bringToFrontForTests(bench.windows[0])
             try await bench.settle()
             expectEnd("7", bench, "Tab after \(gap) ms")
             try await bench.finish()
@@ -1137,17 +1135,17 @@ struct FocusBenchTest {
         try await bench.finish()
     }
 
-    /// Some apps hand over to the next one with their last window, and don't quit. Its window is on another workspace.
-    @Test(arguments: [5, 80]) func anAppThatHandsOverWithItsLastWindowChangesNoWorkspace(_ gap: Int) async throws {
+    /// macOS goes on with an app of another workspace only if the first one has ended. One that still runs would stay in front.
+    @Test(arguments: [(5, true), (5, false), (80, false)]) func anotherAppAfterTheLastWindow(_ gap: Int, ends: Bool) async throws {
         let bench = try await bench(["2", "1"])
         bench.refresh()
         try await bench.settle()
         bench.pressCommand()
-        bench.close(bench.windows[1])
+        bench.close(bench.windows[1], quits: ends)
         await bench.pass(gap)
         bench.mac.bringToFrontForTests(bench.windows[0])
         try await bench.settle()
-        #expect(globalFocus.workspace.name == "1" && bench.mac.isDesktop, "\(bench.log.text)")
+        #expect(globalFocus.workspace.name == (ends ? "1" : "2") && bench.mac.isDesktop == ends, "\(bench.log.text)")
         try await bench.finish()
     }
 
@@ -1464,13 +1462,13 @@ struct FocusBenchTest {
         }
     }
 
-    /// But after ⌘W and ⌘H macOS picks the next app, and the user has not.
-    @Test(arguments: ["w", "h"], [5, 80]) func whatFollowsAButtonsCloseOrHideIsNotChosen(_ key: String, _ gap: Int) async throws {
+    /// But after ⌘Q and ⌘H macOS picks the next app, and the user has not.
+    @Test(arguments: ["q", "h"], [5, 80]) func whatFollowsAButtonsCloseOrHideIsNotChosen(_ key: String, _ gap: Int) async throws {
         let bench = try await bench(["2", "1"])
         bench.refresh()
         try await bench.settle()
         workspaceMenuPressesKeys(isCommand: true)
-        if key == "w" { bench.close(bench.windows[1]) } else { bench.hide(bench.app("w1")) }
+        if key == "q" { bench.close(bench.windows[1], quits: true) } else { bench.hide(bench.app("w1")) }
         await bench.pass(gap)
         bench.mac.bringToFrontForTests(bench.windows[0])
         try await bench.settle()

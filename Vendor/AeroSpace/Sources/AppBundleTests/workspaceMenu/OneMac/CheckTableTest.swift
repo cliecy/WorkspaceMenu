@@ -11,7 +11,6 @@ import Testing
     private static func measured(_ seed: UInt64) -> MacWorld {
         func app(_ cost: FakeApp.Cost, comes: ClosedRange<Micro> = 5.ms ... 20.ms, _ more: (inout FakeApp.Traits) -> Void = { _ in }) -> MacWorld.App {
             var traits = FakeApp.Traits(cost: cost, showsAfter: 0 ... 8.ms, comesAfter: comes, tellsAfter: 0 ... 3.ms)
-            traits.leavesWithLastWindow = false
             more(&traits)
             return MacWorld.App(traits: traits, flag: true)
         }

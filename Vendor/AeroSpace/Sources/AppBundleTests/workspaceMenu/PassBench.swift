@@ -1280,10 +1280,7 @@ final class PassBench {
         FocusOwner.shared.windows = { [weak self] tell in tell(self.map { Set($0.windows.filter { !$0.isClosed }.map(\.number)) }) }
         FocusOwner.shared.appInFront = { [weak self] in self?.mac.frontPid }
         FocusOwner.shared.app = { [weak self] pid in self?.apps.first { $0.pid == pid } }
-        FocusOwner.shared.keys = { [weak self] in
-            guard let self else { return (false, .seconds(3600)) }
-            return (isCommandDown, .milliseconds(typedAt.map { clock.now - $0 } ?? 3_600_000))
-        }
+        FocusOwner.shared.isCommandDown = { [weak self] in self?.isCommandDown == true }
         FocusOwner.shared.withdraw = { [weak self] in self?.mac.withdrawFocus() }
         SwitchDriver.shared = SwitchDriver(outside)
         nameDisplays()
@@ -1578,7 +1575,7 @@ final class PassBench {
         if let newest = requests.newest, newest.state == .sent, newest.target?.pid == window.app.pid { wish = nil }
         if requests.onTheWay.contains(where: { $0.pid == window.app.pid }) { wish = nil }
         if windows.contains(where: { $0.isClosed && $0.isBound }) { wish = nil } // The engine hears of the closed window only later: as after Cmd-W, see `close`
-        if isHeard { (typedAt, _) = (clock.now, FocusOwner.shared.pressed(isCommand: true)) }
+        if isHeard { FocusOwner.shared.pressed(isCommand: true) }
         mac.bringToFront(window)
     }
 
@@ -1714,23 +1711,17 @@ final class PassBench {
     func end(_ app: BenchApp) { quit(app) }
 
     private var isCommandDown = false
-    /// When the last key went down. macOS says so when it is asked, and nobody hears of it.
-    private var typedAt: Int?
 
     /// Command goes down, and another key with it. Command is let go after `held` ms.
-    func pressCommand(typing: Bool = true, held: Int = 60) {
+    func pressCommand(held: Int = 60) {
         isCommandDown = true
         FocusOwner.shared.commandChanged(isDown: true)
         FocusOwner.shared.pressed(isCommand: true)
-        if typing { typedAt = clock.now }
         clock.after(held) { [self] in
             isCommandDown = false
             FocusOwner.shared.commandChanged(isDown: false)
         }
     }
-
-    /// Tab with Command kept down. Nobody hears of it.
-    func pressTab() { typedAt = clock.now }
 
     /// Cmd-H as the keys: Command goes down first, and is what the engine hears of it.
     func pressCmdH(saysSoAfter delay: Int = 0) {
