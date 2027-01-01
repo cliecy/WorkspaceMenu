@@ -1,0 +1,28 @@
+# The config for hosted.py: every workspace the gate knows, plain tiling, Option and a key to switch.
+config-version = 2
+start-at-login = false
+auto-reload-config = false
+persistent-workspaces = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'S']
+default-root-container-layout = 'tiles'
+default-root-container-orientation = 'horizontal'
+
+[gaps]
+inner.horizontal = 10
+inner.vertical = 10
+outer.left = 10
+outer.right = 10
+outer.top = 10
+outer.bottom = 10
+
+[mode.main.binding]
+alt-1 = 'workspace 1'
+alt-2 = 'workspace 2'
+alt-3 = 'workspace 3'
+alt-4 = 'workspace 4'
+alt-5 = 'workspace 5'
+alt-6 = 'workspace 6'
+alt-7 = 'workspace 7'
+alt-8 = 'workspace 8'
+alt-9 = 'workspace 9'
+alt-0 = 'workspace 10'
+alt-s = 'workspace S'
