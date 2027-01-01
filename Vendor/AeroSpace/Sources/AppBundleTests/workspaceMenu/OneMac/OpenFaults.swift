@@ -11,7 +11,7 @@ enum OpenFaults {
 
     private static let cases: [String: Comment] = [
         // Which window has the keyboard
-        "d28AnotherAppWhileTheClosedWindowFades": "⌘W closes the only window of a workspace, and with Command still down Tab takes another app. That app is taken back: the empty workspace stays, without a keyboard. A real Mac does it each time. This one names the moment of a key exactly, so here only a window that fades for a quarter of a second shows it",
+        "d28AnotherAppWhileTheClosedWindowFades": "⌘W closes the last window of an app that ends with it, and 0.06 s later, with Command still down, Tab takes another app. That one is taken back: the empty workspace stays, without a keyboard",
         "d20TwoAppsGoInARow": "An app is hidden, and 0.1 s later the next one, which is slow, quits. The person is taken to another workspace",
         "d39AnotherAppWhileOneEnds": "⌘W closes the last window of an app that ends with it, and with Command still down Tab takes another app. If the first one ends just as the chosen one comes, that one is taken back",
         "j53ANewTabWhereAWindowHasJustClosed": "A new tab in a window that has opened right after another one closed waits 0.9 s for the keyboard",
@@ -19,7 +19,7 @@ enum OpenFaults {
         "k1TheNextWindowOfTheSameApp": "⌘` to a window on another workspace, in an app that takes 0.12 s for each answer. Its workspace comes only after 1.5 s",
         // `close`
         "e64TheAnswerComesTooLate": "A slow app has just opened a window or a dialog, `close` comes, and before the app has answered they go on with ⌘`. Nothing wrong closes, but the keyboard goes to another window of the app than the one they chose",
-        "e68CloseAfterAClickInTheDock": "`close` closes the right window each time, but then its app puts another of its windows in front than the one they used last, and the keyboard stays there",
+        "e68CloseAfterAClickInTheDock": "`close` closes no wrong window, but then its app puts another of its windows in front than the one they used last, and the keyboard stays there. With an app that takes 0.04 s for each answer, one press in two of the 72 runs closes nothing",
         // After a restart
         "r10ARuleForTheAppInFront": "An update, and the window in front belongs to an app with the rule that it always opens on another workspace. That workspace is in view, and the window is hidden on its own",
         // New windows
